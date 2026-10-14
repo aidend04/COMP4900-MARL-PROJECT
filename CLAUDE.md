@@ -16,8 +16,13 @@ A cooperative heist under degraded communication, built as a custom grid world. 
 |---|---|---|---|
 | Communicator | No | Transmit, receive, update its map | Starts with an outdated map; updates it only from the ground agents' reports |
 | Hacker | Yes | Move, transmit, hack a control point (disable an alarm or trip it as a decoy) | Invisible to alarms, visible to the guard; hacking freezes it for k steps; cannot steal the goal |
-| Thief | Yes | Move, transmit, steal the goal | The only agent that can steal the goal |
+| Thief | Yes | Move, transmit, steal the goal | The only agent that can steal the goal, needs hacker to disable alarm on goal as goal always has alarm |
 | Guard | Yes | Scripted, not learned | See below |
+
+Flow at the very least:
+1. Hacker hacks the goal's alarm
+2. Thief steals safely
+3. Both begin to escape
 
 ### Radio rule
 
@@ -30,7 +35,7 @@ A cooperative heist under degraded communication, built as a custom grid world. 
 ### Guard (scripted)
 
 - Patrols randomly until it hears a tripped alarm.
-- Then it takes the shortest path (Dijkstra) to the alarm at 1.5x agent speed, moving 1, 2, 1, 2 cells on alternating steps.
+- Then it takes the shortest path (Dijkstra or A*) to the alarm at 1.5x agent speed, moving 1, 2, 1, 2 cells on alternating steps.
 - Catching either ground agent ends the episode as a team loss.
 
 ### Map staleness
@@ -40,7 +45,7 @@ A cooperative heist under degraded communication, built as a custom grid world. 
 ### Episode end
 
 - Loss: the guard catches the hacker or the thief.
-- Loss: an agent leaves before the thief has stolen the goal.
+- Loss: any agent leaves via extraction point before the goal is stolen.
 - Win: the thief steals the goal and the agents reach an extraction point safely.
 
 ## Learning approach (decided)

@@ -6,9 +6,9 @@ This is our running record of AI assistance used in the project. It supports the
 
 Replace the placeholder row below with real entries. Use one row per distinct use; several entries can link to the same pull request.
 
-| Entry ID | Date / contributor | AI tool / model | Purpose and prompt reference | Contribution / affected files | Kanban card | Pull request / commit | Human review and verification |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| AI-001 | 2026-10-14 / Ethan Abraham | Anthropic, Claude Code (cloud session, then desktop app); model: Not shown (cloud session), Claude Opus 5.5 (desktop app) | Built and refined CLAUDE.md with Claude. Used proposal document as a baseline for Claude to recreate as context for it to help us with quick access our research points.| `CLAUDE.md`, `docs/ai-use.md` | Make a CLAUDE.md file | Pending | Pending: Ethan to review the diff before opening the PR; Aiden to review the PR |
+| Entry ID | Date / contributor | AI tool / model | Purpose and prompt reference | Contribution / affected files |
+| --- | --- | --- | --- | --- |
+| AI-001 | 2026-10-14 / Ethan Abraham | Anthropic, Claude Code (cloud session, then desktop app); model: Not shown (cloud session), Claude Opus 5.5 (desktop app) | Built and refined CLAUDE.md with Claude. Used proposal document as a baseline for Claude to recreate as context for it to help us with quick access our research points.| `CLAUDE.md`, `docs/ai-use.md` |
 
 ## Keeping the log up to date
 
