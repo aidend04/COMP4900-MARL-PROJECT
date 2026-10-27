@@ -17,7 +17,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - Cell types and colours: Floor (white), Wall (black), Entrance/Exit (green), Painting (blue), Alarm (red).
 - Drawing always uses a 16x12 frame; smaller maps are padded. Padding is not walkable and exists only to fill the frame. A legend maps each colour to its cell type.
 - One entrance, on the border. It is also the only exit.
-- A BFS path must exist entrance -> painting -> entrance. A map that fails is regenerated.
+- A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
 - **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random, not overlapping the painting's alarm.
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting.
