@@ -2,7 +2,7 @@
 
 COMP 4900I (Multiagent Aspects of Deep RL, Carleton, Fall 2026) term project by Ethan Abraham and Aiden D'Souza. Instructor: Zinovi Rabinovich. Full title: *Heist on a Budget: A MARL-Based Heist Game with Suboptimal Communication*.
 
-This file is the source of truth for the project spec. Both of our Claude Code sessions read it. Change it only through a pull request.
+This Google Docs Project Spec and Requirements, titled: COMP 4900 - Project Proposal and Heist on a Budget — Requirements and Attributes are always the sources of truth. This md is derived from both documents. Both of our Claude Code sessions will read it. Change it only through a pull request.
 
 It merges the **Final proposal** (Oct 20) with the decisions in the **task review** (Oct 26) and the answers in **"Heist on a Budget — Requirements and Attributes"** (Oct 27). Where the proposal and the requirements doc differ, the requirements doc wins and this file follows it. The matching docs live in the shared Drive folder; update them together with this file.
 
