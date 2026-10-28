@@ -8,6 +8,21 @@
 | Aiden Dsouza | 101263725 | aidendsouza@cmail.carleton.ca |
 
 
+## Tests and linting
+
+Install our package with its dev tools (pytest, Black, flake8), then run all
+three from the repo root. `codebase/` is excluded from Black and flake8, and
+pytest only collects `tests/`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m black --check .
+.\.venv\Scripts\python.exe -m flake8
+.\.venv\Scripts\python.exe -m pytest
+```
+
+Run `black .` (without `--check`) to reformat before committing.
+
 ## Smoke run
 
 A quick end-to-end check that the environment and training loop work: about 20k

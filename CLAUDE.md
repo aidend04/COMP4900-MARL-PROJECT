@@ -365,7 +365,10 @@ Everything else in this file is decided. If a question comes up that this file d
 
 ## How to run and test
 
-TBD once the fork and the environment skeleton exist. Fill in: install command, how to run a training run, how to run the evaluation script on the hand-crafted maps, and how to run the tests. The README must reproduce a main run and its evaluation from a fresh clone.
+- Install: `pip install -e ".[dev]"` (our package plus pytest, Black, flake8). The codebase's own install is in the README's Smoke run section.
+- Tests: `python -m pytest` from the repo root (collects `tests/` only).
+- Format and lint: `python -m black --check .` and `python -m flake8`. Both skip `codebase/`.
+- Training: TBD once the environment skeleton exists. Fill in: install command, how to run training, how to run tests.
 
 ## AI use
 
