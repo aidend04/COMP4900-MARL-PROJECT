@@ -8,8 +8,14 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = ["gymnasium<1.0.0"]
 
+[project.optional-dependencies]
+dev = ["pytest", "black", "flake8"]
+
 [tool.setuptools]
 packages = ["heist_env"]
 
 [tool.black]
 extend-exclude = "^/codebase/"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
