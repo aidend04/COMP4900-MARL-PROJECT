@@ -1,4 +1,5 @@
 from enum import IntEnum
+from types import MappingProxyType
 
 
 class Tile(IntEnum):
@@ -30,27 +31,31 @@ WALKABLE_TILES = frozenset({Tile.FLOOR, Tile.ENTRANCE_EXIT, Tile.PAINTING, Tile.
 # A colour map that can be used to visualise a map.
 # The colours are using hex codes in the format #RRGGBB.
 
-GRID_COLOURS = {
-    Tile.FLOOR: "#FFFFFF",  # white
-    Tile.WALL: "#000000",  # black
-    Tile.ENTRANCE_EXIT: "#73EA66",  # green
-    Tile.PAINTING: "#3258DF",  # blue
-    Tile.ALARM: "#E43232",  # red
-    Tile.PADDING: "#4C4A4E",  # grey
-}
+GRID_COLOURS = MappingProxyType(
+    {
+        Tile.FLOOR: "#FFFFFF",  # white
+        Tile.WALL: "#000000",  # black
+        Tile.ENTRANCE_EXIT: "#73EA66",  # green
+        Tile.PAINTING: "#3258DF",  # blue
+        Tile.ALARM: "#E43232",  # red
+        Tile.PADDING: "#4C4A4E",  # grey
+    }
+)
 
 # The legend's label for each cell type. The renderer draws each label beside its
 # colour from GRID_COLOURS.
-TILE_NAMES = {
-    Tile.FLOOR: "Floor",
-    Tile.WALL: "Wall",
-    Tile.ENTRANCE_EXIT: "Entrance/Exit",
-    Tile.PAINTING: "Painting",
-    Tile.ALARM: "Alarm",
-    Tile.PADDING: "Padding",
-}
+TILE_NAMES = MappingProxyType(
+    {
+        Tile.FLOOR: "Floor",
+        Tile.WALL: "Wall",
+        Tile.ENTRANCE_EXIT: "Entrance/Exit",
+        Tile.PAINTING: "Painting",
+        Tile.ALARM: "Alarm",
+        Tile.PADDING: "Padding",
+    }
+)
 
 
-def is_walkable(tile):
+def is_walkable(tile: int) -> bool:
     """Return True if a cell of this type can be stood on."""
     return Tile(tile) in WALKABLE_TILES

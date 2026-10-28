@@ -75,3 +75,11 @@ def test_is_walkable_accepts_grid_values():
     grid = np.array([[Tile.FLOOR, Tile.WALL]], dtype=np.int8)
     assert is_walkable(grid[0, 0])
     assert not is_walkable(grid[0, 1])
+
+
+@pytest.mark.parametrize(
+    "mapping", [GRID_COLOURS, TILE_NAMES], ids=["colours", "names"]
+)
+def test_colour_and_name_maps_are_read_only(mapping):
+    with pytest.raises(TypeError):
+        mapping[Tile.FLOOR] = "changed"
