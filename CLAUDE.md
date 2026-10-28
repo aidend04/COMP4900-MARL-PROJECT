@@ -361,7 +361,7 @@ Everything else in this file is decided. If a question comes up that this file d
 - Lint with flake8, configured to agree with Black: `max-line-length = 88`, `extend-ignore = E203, W503`.
 - Editor: VS Code with the Microsoft Python extension (`ms-python.python`), plus the Microsoft Black Formatter (`ms-python.black-formatter`) and Flake8 (`ms-python.flake8`) extensions.
 - Tests use pytest.
-- Repo layout (where the fork, the environment code and the tests go) is not decided yet. Don't create a layout without asking.
+- Repo layout is decided: see "Where the environment code and tests live" under Open design questions. Ask before adding new top-level folders.
 
 ## How to run and test
 
