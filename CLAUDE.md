@@ -331,6 +331,12 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
 
 Everything else in this file is decided. If a question comes up that this file does not answer, settle it in the requirements doc first, then bring it here in a pull request.
+## Codebase
+
+- `codebase/` holds the MARL book codebase: https://github.com/marl-book/codebase, master at commit 23a5ed2, downloaded Oct 28 2026.
+- Citation: Albrecht, Christianos & Schäfer (2024), *Multi-Agent Reinforcement Learning: Foundations and Modern Approaches*, MIT Press.
+- `codebase/` stays unchanged from upstream except through its own PRs, so every change we make shows as a diff.
+- `codebase/` is excluded from Black (`pyproject.toml`) and flake8 (`.flake8`) at the repo root.
 
 ## Repo workflow
 

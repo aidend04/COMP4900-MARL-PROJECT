@@ -222,3 +222,4 @@ __marimo__/
 # MARL book codebase run outputs (Hydra)
 outputs/
 multirun/
+evals/
