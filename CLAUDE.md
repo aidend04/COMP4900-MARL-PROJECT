@@ -1,103 +1,342 @@
-# CLAUDE.md: Heist Under Degraded Communication
+# CLAUDE.md: Heist on a Budget
 
-COMP 4900I (Multiagent Aspects of Deep RL, Carleton, Fall 2026) term project by Ethan Abraham and Aiden D'Souza. Instructor: Zinovi Rabinovich.
+COMP 4900I (Multiagent Aspects of Deep RL, Carleton, Fall 2026) term project by Ethan Abraham and Aiden D'Souza. Instructor: Zinovi Rabinovich. Full title: *Heist on a Budget: A MARL-Based Heist Game with Suboptimal Communication*.
 
-This file is the source of truth for the project spec. Both of our Claude Code sessions read it. Change it only through a pull request, and update the design doc in the shared Drive folder to match.
+This Google Docs Project Spec and Requirements, titled: COMP 4900 - Project Proposal and Heist on a Budget — Requirements and Attributes are always the sources of truth. This md is derived from both documents. Both of our Claude Code sessions will read it. Change it only through a pull request.
+
+It merges the **Final proposal** (Oct 20) with the decisions in the **task review** (Oct 26) and the answers in **"Heist on a Budget — Requirements and Attributes"** (Oct 27). Where the proposal and the requirements doc differ, the requirements doc wins and this file follows it. The matching docs live in the shared Drive folder; update them together with this file.
 
 ## Project in one paragraph
 
-A cooperative heist under degraded communication, built as a custom grid world. A communicator with an outdated map coordinates a hacker and a thief over a shared radio channel against a scripted guard. The team learns to steal the goal without getting caught. The research is about how communication constraints, the hacker's freeze and map staleness affect success, and what communication behaviour the team learns.
+A cooperative heist under degraded communication, built as a custom grid world. A communicator with an incomplete map coordinates a hacker and a thief over a half-duplex radio, one line per ground agent, against a scripted guard. The thief must steal the painting and both ground agents must get out without being seen. The research is about whether the team learns to hold an alarm disabled long enough to cross its zone, when to transmit and when to stay silent, and whether it learns to use false-alarm decoys.
 
-## Environment spec (decided)
+## Grid and maps
 
-### Agents
+Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and one painting and a guaranteed path between them.
 
-| Agent | In the grid? | Can do | Constraints |
-|---|---|---|---|
-| Communicator | No | Transmit, receive, update its map | Starts with an outdated map; updates it only from the ground agents' reports |
-| Hacker | Yes | Move, transmit, hack a control point (disable an alarm or trip it as a decoy) | Invisible to alarms, visible to the guard; hacking freezes it for k steps; cannot steal the goal |
-| Thief | Yes | Move, transmit, steal the goal | The only agent that can steal the goal, needs hacker to disable alarm on goal as goal always has alarm |
-| Guard | Yes | Scripted, not learned | See below |
+- Cell types and colours: Floor (white), Wall (black), Entrance/Exit (green), Painting (blue), Alarm (red).
+- Drawing always uses a 16x12 frame; smaller maps are padded. Padding is not walkable and exists only to fill the frame. A legend maps each colour to its cell type.
+- One entrance, on the border. It is also the only exit.
+- A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
+- One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
+- **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random, not overlapping the painting's alarm.
+- **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting.
+- **Evaluation maps**: 5 hand-crafted files, one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable). Never used in training. Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone.
+- The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
 
-Flow at the very least:
-1. Hacker hacks the goal's alarm
-2. Thief steals safely
-3. Both begin to escape
+## Alarms, painting and line of sight
 
-### Radio rule
+Every alarm watches a square zone that walls can cut. Only the thief can set an alarm off, and only the hacker can hold one disabled.
 
-- The communicator hears both ground agents, even when they transmit in the same step. There is no collision loss.
-- The ground agents hear each other but cannot address each other. Their messages go to the communicator.
-- While the communicator is transmitting, neither ground agent can transmit that step. The action is unavailable, not lost.
-- When the communicator transmits, both ground agents hear it.
-- Message format is fixed. What is learned is when to transmit. Learning what to say is an extension if time allows.
+- **Line of sight**: draw a straight Bresenham line from the centre cell to the target cell. Any wall cell on that line blocks it. The check gives the same answer in both directions.
+- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
+- A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
+- The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
+- Only the thief sets off an alarm. The hacker is invisible to alarms.
+- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. Each such alert costs -0.25.
+- A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.25.
+- A hacker HACK inside a zone disables that alarm for as long as it keeps choosing HACK. RELEASE re-arms it. There is **no fixed freeze length k**: the hold lasts exactly as long as the hacker holds it.
 
-### Guard (scripted)
+Alarm states:
 
-- Patrols randomly until it hears a tripped alarm.
-- Then it takes the shortest path (Dijkstra or A*) to the alarm at 1.5x agent speed, moving 1, 2, 1, 2 cells on alternating steps.
-- Catching either ground agent ends the episode as a team loss.
+| State | Enters when | Leaves when |
+| --- | --- | --- |
+| Armed | Start of episode; one step after an alert; on RELEASE | Thief enters the zone, hacker TRIPs, or hacker HACKs |
+| Alert | Thief enters an Armed zone, or hacker TRIPs | After one step, back to Armed. The guard gets one notification |
+| Disabled | Hacker HACKs while inside the zone | Hacker chooses RELEASE |
 
-### Map staleness
+## Scripted guard
 
-- The communicator's map is outdated. It learns about alarms and guard positions only from the agents' reports.
+The guard walks at random until an alarm goes off, then runs to each alarm in turn at 1.5x agent speed. Seeing a ground agent ends the episode.
 
-### Episode end
+- One guard. It is part of the environment, not a learning agent.
+- **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8). On the baseline map, see above.
+- **Patrol**: one cell per step to a random walkable neighbour. Over a long run it covers every floor cell.
+- Hears every alert on the map, at any distance. Cannot hear the radio.
+- **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached.
+- **Queue**: alarms are visited oldest first. On reaching an alarm with an empty queue, the guard goes back to patrol from that cell.
+- **Sight**: the 3x3 square around the guard (r = 1), cut by walls using the line-of-sight rule.
+- Sight is checked after every cell the guard moves, so twice on a 2-cell step.
+- Any ground agent in sight is caught, including the hacker. One catch ends the episode as a loss (-1).
 
-- Loss: the guard catches the hacker or the thief.
-- Loss: any agent leaves via extraction point before the goal is stolen.
-- Win: the thief steals the goal and the agents reach an extraction point safely.
+## Agents and actions
 
-## Learning approach (decided)
+Three learning agents each pick exactly one action per step, and sending a message uses up that step's action. Each agent has its own GRU actor and no shared parameters.
 
-- Baseline: Independent A2C. Fewest hyperparameters and cheap updates, but no multi-agent coordination.
-- Main solution: A2C with a centralized critic (centralized training, decentralized execution). During training the critic sees the true map and the guard's position. At run time each agent acts only on its own view: what the ground agents see and report, plus the communicator's guidance.
-- Backup: PPO with a centralized critic (MAPPO), then QMIX. PPO's clipping is more stable but has more hyperparameters to tune. QMIX's monotonic mixing may struggle with decoy timing (like the climbing game from class).
-- All methods are recurrent: each agent runs a GRU over its history of observations and messages.
+| Agent | Where | Actions | Count |
+| --- | --- | --- | --- |
+| Thief | On the grid | UP, DOWN, LEFT, RIGHT, STAY, STEAL, EXIT, REPORT_ALARM, REPORT_GUARD, REPORT_DONE | 10 |
+| Hacker | On the grid | UP, DOWN, LEFT, RIGHT, STAY, HACK, RELEASE, TRIP, EXIT, REPORT_ALARM, REPORT_GUARD, REPORT_DONE | 12 |
+| Communicator | Off the grid | SILENT; GO_PAINTING, GO_EXIT, WAIT, GUARD_WARNING to the thief or the hacker; GO_ALARM to the hacker | 10 |
+
+Action rules and masks:
+
+- A move goes one cell. Moving into a wall or padding cell leaves the agent where it is (this is **not** masked). Both ground agents may stand on the same cell.
+- STEAL: thief only, only on the painting cell, only while not carrying.
+- EXIT: only on the exit cell.
+- HACK to start holding: hacker only, only inside an alarm zone.
+- While holding, the hacker's only actions are HACK (keep holding) and RELEASE. It cannot move or transmit.
+- TRIP: hacker only, only inside an alarm zone, only while not holding.
+- GO_ALARM exists for the hacker only, so the thief never receives it.
+- After a safe exit (after the steal), the agent leaves the grid, cannot come back, and can no longer move or use the radio.
+- The environment returns each agent's mask in `info["action_mask"]` every step.
+
+### Action IDs
+
+These IDs are fixed here so the environment, the configs and the tests agree. They follow the order of the tables above.
+
+| ID | Thief | Hacker | Communicator |
+| --- | --- | --- | --- |
+| 0 | UP | UP | SILENT |
+| 1 | DOWN | DOWN | GO_PAINTING -> thief |
+| 2 | LEFT | LEFT | GO_EXIT -> thief |
+| 3 | RIGHT | RIGHT | WAIT -> thief |
+| 4 | STAY | STAY | GUARD_WARNING -> thief |
+| 5 | STEAL | HACK | GO_PAINTING -> hacker |
+| 6 | EXIT | RELEASE | GO_EXIT -> hacker |
+| 7 | REPORT_ALARM | TRIP | WAIT -> hacker |
+| 8 | REPORT_GUARD | EXIT | GUARD_WARNING -> hacker |
+| 9 | REPORT_DONE | REPORT_ALARM | GO_ALARM -> hacker |
+| 10 | — | REPORT_GUARD | — |
+| 11 | — | REPORT_DONE | — |
+
+## Communication protocol
+
+Agents learn **when and to whom** to talk, not what to say: each message has a fixed type, and the environment fills in any coordinates.
+
+| Message | Sender | Receiver | Environment fills in |
+| --- | --- | --- | --- |
+| REPORT_ALARM | Thief or hacker | Communicator | Position of the visible alarm nearest to the sender (inside its 5x5 window). If none is visible, it is still allowed and carries no position |
+| REPORT_GUARD | Thief or hacker | Communicator | The guard's position, if the sender can see it. Otherwise it is still allowed and carries no position |
+| REPORT_DONE | Thief or hacker | Communicator | Nothing. Hacker: alarm disabled. Thief: painting stolen |
+| GO_PAINTING | Communicator | Thief or hacker | The painting's position |
+| GO_EXIT | Communicator | Thief or hacker | The exit's position |
+| GO_ALARM | Communicator | Hacker only | The known alarm nearest to the hacker. If no alarm is known, it is still allowed and carries no position |
+| WAIT | Communicator | Thief or hacker | Nothing |
+| GUARD_WARNING | Communicator | Thief or hacker | The guard's last reported position |
+
+Line rules:
+
+- Each ground agent has its own line to the communicator.
+- Both ground agents can transmit in the same step; both messages are delivered.
+- The communicator transmits to one agent per step.
+- If a ground agent transmits on its line in the same step the communicator transmits on that line, **both messages on that line are dropped**, and both the ground agent and the communicator see "dropped".
+- A message sent at step t arrives at step t+1.
+- Ground agents never hear each other, and never hear the other agent's line.
+- A frozen (holding) hacker cannot transmit.
+- Sent and dropped counts are kept per agent for the metrics.
+- Ablation switches: **no communication** (every message action masked; the communicator can only choose SILENT) and **full-duplex** (the drop rule never fires).
+
+### Message IDs
+
+Used for the message slot in every observation. Fixed here so the environment, the configs and the tests agree.
+
+| ID | Message |
+| --- | --- |
+| 0 | NONE (nothing received this step) |
+| 1 | REPORT_ALARM |
+| 2 | REPORT_GUARD |
+| 3 | REPORT_DONE |
+| 4 | GO_PAINTING |
+| 5 | GO_EXIT |
+| 6 | GO_ALARM |
+| 7 | WAIT |
+| 8 | GUARD_WARNING |
+| 9 | DROPPED (a collision on this line) |
+
+## Observations and true state
+
+Ground agents see a 5x5 window around themselves, the communicator sees the map without alarms or the guard, and only the critics see the true state, only during training. Every observation carries the normalised time tau = t / T_max.
+
+| Who | Sees |
+| --- | --- |
+| Thief and hacker | A 5x5 window centred on itself, cut by walls using the line-of-sight rule, with channels for wall, floor, exit, painting, alarm zone and its state (Armed or Disabled), the other ground agent and the guard (each only if inside the window); its own (x, y); carrying the painting (thief); holding an alarm (hacker); the message received this step, or none, or dropped; tau |
+| Communicator | The 16x12 padded layout (walls, exit, painting); alarms it has been told about; the guard's last reported position; both ground agents' positions; messages received this step on each line, or none, or dropped; tau |
+| Critics (training only) | The true state: layout; every alarm's position and state; the guard's position and alert queue; both ground agents' positions; whether the painting is carried; whether the hacker is holding; t. Passed through `info` |
+
+### Observation layout
+
+Written out so both sessions build the same tensors.
+
+**Ground agent** (thief and hacker), a tuple of:
+
+1. A 5x5 grid with 8 channels, centred on the agent: `wall`, `floor`, `exit`, `painting`, `alarm_zone`, `alarm_disabled`, `other_ground_agent`, `guard`. Cells outside the map count as wall. Cells that fail the line-of-sight check from the agent read as all-zero (unseen). `alarm_disabled` is only meaningful where `alarm_zone` is set.
+2. A scalar vector: own x, own y (normalised by the 16x12 frame), `carrying` (thief; always 0 for the hacker), `holding` (hacker; always 0 for the thief), tau.
+3. A message slot: a one-hot over the 10 message IDs, plus the payload (x, y, `has_position`). The payload is all zeros when the message carries no position.
+
+**Communicator**, a tuple of:
+
+1. A 16x12 grid with 7 channels: `wall`, `exit`, `painting`, `known_alarm`, `guard_last_reported`, `thief`, `hacker`.
+2. A scalar vector: tau.
+3. Two message slots, one per line (thief line, then hacker line), each in the same format as the ground agent's slot.
+
+### What goes in `info`
+
+Every step, for every agent:
+
+- `info["action_mask"]`: that agent's mask over its own action set.
+- `info["state"]`: the true state above, for the critics during training only.
+
+On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count), which is what the evaluation script reads.
+
+## Step order, episode end, rewards and time limit
+
+Every step runs the same 9 stages in order:
+
+1. All agents choose their actions at the same time.
+2. Messages are resolved: if a ground agent and the communicator transmit on the same line this step, both messages are dropped. Delivered messages arrive next step.
+3. Moves.
+4. STEAL, HACK, RELEASE, TRIP and EXIT.
+5. Alarm checks.
+6. The guard moves 1 or 2 cells and checks its sight after each cell.
+7. Catch check.
+8. Win, loss and time-limit checks.
+9. New observations are sent.
+
+Episode end:
+
+| Outcome | When | Reward | Ends the episode |
+| --- | --- | --- | --- |
+| Win | The thief has the painting and both ground agents have used EXIT, nobody caught | +1 | Yes |
+| Caught | The guard sees a ground agent | -1 | Yes |
+| Timeout | t reaches `T_max` without a win | -1 | Yes |
+| Early exit | Any ground agent uses EXIT before the painting is stolen | -2 | Yes, at once |
+| Safe exit | An agent uses EXIT after the steal | 0 | No: the agent leaves the grid and is safe; the episode goes on until both are out |
+
+Per-step rewards, added on top: -c every step (c = 0.001), and -0.25 each time the thief sets off an alarm. **All three agents get the same reward each step.**
+
+Time limit, where N is the number of non-wall cells:
+
+```
+T_max = 2N + ceil(N / 4)
+```
+
+The environment ends the episode at `T_max` itself, and the codebase's time-limit wrapper is turned off. The total step cost of a full timeout, c x `T_max`, must stay at or below 0.5 on every map size. The largest map (16x12, no walls, N = 192) gives `T_max` = 432 and c x `T_max` = 0.432.
+
+## Configuration values
+
+Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm.
+
+| Setting | Value | Tunable range |
+| --- | --- | --- |
+| Baseline grid | 10x10 | Fixed |
+| Largest grid | 16 wide x 12 high | Fixed |
+| Hall alarms per training map | 0 to `N_max` | — |
+| `N_max` | 2 | 0 to 3 |
+| `D_min` (guard spawn distance) | 6 | 4 to 8 |
+| Painting minimum distance from entrance | 10 | Steps of 1 |
+| Alarm radius r | 1 (both sides 12 or less), 2 (wider) | Fixed |
+| Guard sight radius | 1 | Fixed |
+| Guard search pace | 1, 2, 1, 2 cells per step | Fixed |
+| Ground observation window | 5x5 | Fixed |
+| `T_max` | 2N + ceil(N / 4) | Leeway can be tuned |
+| Step cost c | 0.001 | c x `T_max` <= 0.5 |
+| Win reward | +1 | — |
+| Caught or timeout | -1 | — |
+| Early exit | -2 | — |
+| Thief sets off an alarm | -0.25 | — |
+| No-communication switch | off | on for its ablation |
+| Full-duplex switch | off | on for its ablation |
+| GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
+| Seeds per configuration | 5 | Fixed |
+| Evaluation episodes per seed per map | 500 | Fixed |
+| t-value for a 95% CI with 5 seeds | 2.776 | Fixed |
+
+## Framework
+
+The learning side is the **MARL book's codebase** (Albrecht, Christianos & Schäfer, 2024), forked into the project and cited in the README and the report. We take it as it comes: IA2C, MAA2C, MAPPO and QMIX, Hydra configs, CSV or Weights & Biases logging, checkpoints, the evaluation script, and imageio video.
+
+- **Environment API**: Gymnasium, below 1.0 as the codebase pins it, written in the codebase's style: tuple observation spaces, a list of rewards (one per agent), and masks in `info["action_mask"]`.
+- **Libraries**: Python 3.12.10, Black, flake8, pytest (required). Optional: pygame-ce (live window) and scipy. **Not used: PettingZoo.**
+- **Compute**: Ethan's PC with an RTX 5070.
+
+Changes we make inside the codebase:
+
+| # | Change |
+| --- | --- |
+| 10.1 | `get_value`: the critic takes its own agent's history plus the true state, not all agents' observations joined |
+| 10.2 | A GRU switch per agent instead of one switch for all actors |
+| 10.3 | Turn off the time-limit wrapper; the environment ends at `T_max` |
+| 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
+| 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
+
+## Learning approach
+
+IA2C and MAA2C differ **only** in what the critic sees; everything else (actors, environment steps, tuning budget) is identical so the comparison is fair.
+
+| Algorithm | Role | Critic input |
+| --- | --- | --- |
+| IA2C | Baseline | The agent's own history only |
+| MAA2C | Main solution | The agent's own history plus the true state |
+| MAPPO | First backup | Same as MAA2C |
+| QMIX | Last backup | Mixer reads the true state |
+
+- Formal model: a partially observable stochastic game with a common reward (Albrecht et al., 2024, §3.4–3.5). Each agent sees part of the state, all three act at the same time, and all get the same reward. Each agent has its own actor and its own critic.
+- All methods are recurrent: every agent runs a GRU over its history of observations and messages.
+- **Backup gate (Nov 21)**: if MAA2C fails to learn, or its mean win rate is below IA2C's with non-overlapping 95% CIs, switch to MAPPO and tune it. If MAPPO also fails, try QMIX. If all fail, the report concludes IA2C is better in this setting.
+- Both algorithms get the same environment steps and the same tuning budget. Nothing is tuned on the evaluation maps.
+- Reproducibility: fixed seeds in config; a README whose commands reproduce a main run and its evaluation from a fresh clone; the book's codebase and every AI use cited.
 
 Key references (details in the design doc's literature review):
 
-- Albrecht, Christianos & Schäfer (2024), *Multi-Agent Reinforcement Learning*, §3.5, §9.3.2, §9.4.2, §9.5.3
+- Albrecht, Christianos & Schäfer (2024), *Multi-Agent Reinforcement Learning*, §3.4–3.5, §9.3.2, §9.4.2, §9.5.3
 - Mnih et al. (2016), A3C (we use the synchronous A2C)
-- Lowe et al. (2017), MADDPG (centralized critic)
+- Lowe et al. (2017), MADDPG (centralized critic); the speaker-listener game our environment extends
 - Yu et al. (2022), MAPPO
-- Rashid et al. (2018), QMIX
+- Rashid et al. (2020), QMIX
+- Foerster et al. (2016) learned messages; Kim et al. (2019) channel scheduling; Singh et al. (2018) learned silence; Xiao et al. (2022) multi-step actions
+
+## Experiments and metrics
+
+25 training runs: 10 to compare IA2C with MAA2C, and 15 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 5 hand-crafted maps.
+
+| Run set | Configurations | Seeds | Runs |
+| --- | --- | --- | --- |
+| Main | IA2C, MAA2C | 5 each | 10 |
+| Ablations (MAA2C only) | No communication; memoryless ground agents; full-duplex radio | 5 each | 15 |
+
+If the backup gate triggers, the backup takes MAA2C's place in both rows.
+
+Evaluation: each seed's final checkpoint plays 500 episodes on each of the 5 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
+
+Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count.
+
+Charts for the report and the defence: learning curves (win rate against environment steps, both algorithms, 95% CI band); win rate per evaluation map; ablation comparison; secondary metrics table; one figure per research question.
+
+## Research questions
+
+| # | Question | Measured by |
+| --- | --- | --- |
+| 1 | Does the hacker learn how long to hold an alarm disabled so the thief can cross the whole zone? | Hold length against the steps the thief needs to cross the zone |
+| 2 | Does the team learn when to transmit and when to stay silent? | Messages per agent, drop rate, and the no-communication win rate |
+| 3 | Does the team learn to use false-alarm decoys? | TRIP count, and win rate in episodes with a TRIP |
+
+Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning adversary) is a possible extension, not part of the base project.
 
 ## Out of scope for the base project
 
 - Vents (possible later extension)
 - Learning message content (Zinovi said a fixed format is fine; extension if time allows)
 - A per-agent memory limit (removed)
+- Map staleness levels: the communicator's marks never fade
 - A learned guard (possible extension, stub F; Zinovi confirmed we don't have to train it)
 - VMAS (Zinovi approved a custom grid)
-
-## Research questions
-
-1. How does heist success rate vary with freeze length k and map staleness?
-2. Does the team learn when to transmit, and does the communicator learn when to stay silent so it can receive reports?
-3. Does the team learn to use the false-alarm decoy against the scripted guard?
-
-Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning adversary) is a possible extension, not part of the base project.
+- PettingZoo
 
 ## Open design questions (not decided yet; do not assume an answer in code)
 
-- [ ] Grid size and map layout(s); fixed or randomized per episode?
-- [ ] How map staleness is parameterized (e.g. number or fraction of alarms missing from the old map)
-- [ ] Values of k to sweep
-- [ ] Can the hacker transmit while frozen? (The brainstorm said hacking equipment blocks the radio.)
-- [ ] Does the thief trip alarms? (Implied, since only the hacker is invisible to them.)
-- [ ] Guard vision: range and line of sight
-- [ ] Observation spaces for each agent
-- [ ] Fixed message format: which fields (position, alarm sighting, guard sighting, ...)
-- [ ] Reward design (shared team reward? shaping?)
-- [ ] RL framework / libraries
-- [ ] Where the environment code and tests live in the repo
+- [ ] Where the forked codebase, the environment code and the tests live in the repo
+- [ ] Logging: CSV or Weights & Biases
+- [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
+- [ ] The install, training and evaluation commands for "How to run and test" and the README
+
+Everything else in this file is decided. If a question comes up that this file does not answer, settle it in the requirements doc first, then bring it here in a pull request.
 
 ## Repo workflow
 
 - `main` always works. Never commit to `main` directly.
 - Before starting a card: `git checkout main` then `git pull`.
-- Branch per card, named `<name>/<topic>`, e.g. `aiden/vmas-baseline`.
+- Branch per card, named `<name>/<topic>`, e.g. `aiden/update-claude-md`.
 - Commit small working steps and push at least daily.
 - Open a pull request into `main` when the card is ready; the other person reviews it. Each of us must be able to explain all the code in Q&A.
 - Squash and merge, then delete the branch.
@@ -109,11 +348,12 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - Format with Black (default line length 88). Run it before every commit.
 - Lint with flake8, configured to agree with Black: `max-line-length = 88`, `extend-ignore = E203, W503`.
 - Editor: VS Code with the Microsoft Python extension (`ms-python.python`), plus the Microsoft Black Formatter (`ms-python.black-formatter`) and Flake8 (`ms-python.flake8`) extensions.
-- Repo layout (where the environment code and tests go) is not decided yet. Don't create a layout without asking.
+- Tests use pytest.
+- Repo layout (where the fork, the environment code and the tests go) is not decided yet. Don't create a layout without asking.
 
 ## How to run and test
 
-TBD once the environment skeleton exists. Fill in: install command, how to run training, how to run tests.
+TBD once the fork and the environment skeleton exist. Fill in: install command, how to run a training run, how to run the evaluation script on the hand-crafted maps, and how to run the tests. The README must reproduce a main run and its evaluation from a fresh clone.
 
 ## AI use
 
@@ -124,11 +364,12 @@ TBD once the environment skeleton exists. Fill in: install command, how to run t
 ## Where things live
 
 - This repo: code, README, CONTRIBUTING.md, this file, technical notes, `docs/ai-use.md`.
-- Shared Google Drive folder "COMP4900 Project": project brief, setup guide, design doc ("MARL - Project Proposal"), slides, recordings.
+- Shared Google Drive folder "COMP4900 Project": project brief, setup guide, design doc ("MARL - Project Proposal"), the requirements doc ("Heist on a Budget — Requirements and Attributes"), slides, recordings.
 - TickTick "COMP4900 Project Kanban": tasks and owners.
 
 ## Key dates
 
-- Tue Oct 20, 11:59 PM: Preliminary Project Design PDF (plus the video proposal Zinovi confirmed is required)
+- Tue Oct 20, 11:59 PM: Preliminary Project Design PDF (plus the video proposal Zinovi confirmed is required) — submitted
+- Nov 21: backup decision gate (see Learning approach)
 - Dec 6, 11:59 PM: outcome defence video and slides
 - Dec 11, 11:59 PM: Project RnD report and GitHub link
