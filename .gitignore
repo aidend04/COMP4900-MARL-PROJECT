@@ -223,3 +223,11 @@ __marimo__/
 outputs/
 multirun/
 evals/
+
+# Training artefacts
+results/
+checkpoints/
+videos/
+
+# configs/env/ is ours; keep it tracked even though ENV/ above matches it on case-insensitive filesystems
+!configs/env/

@@ -329,6 +329,12 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
+- [x] Where the environment code and tests live in the repo (decided):
+  - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
+  - `tests/`: pytest tests for `heist_env`.
+  - `configs/env/`: our Hydra env configs, added on top of the codebase's with `--config-dir configs`.
+  - `pyproject.toml`: makes `heist_env` installable (`pip install -e .`) and excludes `codebase/` from Black.
+  - `run.py` finds the environment through `env.name: heist_env:Heist-v0`; gymnasium imports `heist_env` before `gym.make`.
 
 Everything else in this file is decided. If a question comes up that this file does not answer, settle it in the requirements doc first, then bring it here in a pull request.
 ## Codebase
@@ -355,7 +361,7 @@ Everything else in this file is decided. If a question comes up that this file d
 - Lint with flake8, configured to agree with Black: `max-line-length = 88`, `extend-ignore = E203, W503`.
 - Editor: VS Code with the Microsoft Python extension (`ms-python.python`), plus the Microsoft Black Formatter (`ms-python.black-formatter`) and Flake8 (`ms-python.flake8`) extensions.
 - Tests use pytest.
-- Repo layout (where the fork, the environment code and the tests go) is not decided yet. Don't create a layout without asking.
+- Repo layout is decided: see "Where the environment code and tests live" under Open design questions. Ask before adding new top-level folders.
 
 ## How to run and test
 
