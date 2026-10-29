@@ -14,7 +14,10 @@ MIN_DISTANCE = 10
 
 # The same limits as configs/env/heist.yaml.
 LIMITS = dict(
-    painting_min_distance=MIN_DISTANCE, min_map_size=(10, 10), max_map_size=(16, 12)
+    painting_min_distance=MIN_DISTANCE,
+    min_map_size=(10, 10),
+    max_map_size=(16, 12),
+    n_max_hall_alarms=2,
 )
 
 
@@ -268,3 +271,67 @@ def test_blank_lines_around_the_map_are_ignored():
         1,
         0,
     )
+
+
+# Hall alarm tests
+
+
+def with_hall_alarms(*cells: tuple[int, int]) -> str:
+    """
+    Return the GOOD map with a hall alarm ("A") on each given cell.
+
+    Parameters:
+        cells: (row, col) of each hall alarm.
+
+    Returns:
+        str: The map text.
+    """
+    lines = list(GOOD)
+
+    for row, col in cells:
+        lines[row] = lines[row][:col] + "A" + lines[row][col + 1 :]
+
+    return "\n".join(lines)
+
+
+def test_hall_alarms_up_to_n_max_are_allowed():
+    """
+    Test that a map with exactly N_max hall alarms parses, and that the alarm
+    list puts the painting's alarm first, then the hall alarms.
+    """
+    grid_map = parse_map(with_hall_alarms((3, 3), (3, 5)), **LIMITS)
+
+    assert grid_map.alarms == ((8, 8), (3, 3), (3, 5))
+
+
+def test_too_many_hall_alarms_are_rejected():
+    """
+    Test that a map with more than N_max hall alarms raises a ValueError.
+    """
+    with pytest.raises(ValueError, match="3 hall alarms, it must have at most 2"):
+        parse_map(with_hall_alarms((3, 3), (3, 5), (3, 7)), **LIMITS)
+
+
+def test_painting_alarm_is_not_counted():
+    """
+    Test that the painting's alarm does not count towards N_max: with N_max = 0,
+    a map with no hall alarms parses, and one hall alarm is too many.
+    """
+    limits = {**LIMITS, "n_max_hall_alarms": 0}
+
+    assert parse_map("\n".join(GOOD), **limits).alarms == ((8, 8),)
+
+    with pytest.raises(ValueError, match="at most 0"):
+        parse_map(with_hall_alarms((3, 3)), **limits)
+
+
+def test_load_map_checks_hall_alarms(tmp_path):
+    """
+    Test that load_map passes N_max on to the check, so a map file with too
+    many hall alarms is rejected.
+    """
+    path = tmp_path / "map.txt"
+    path.write_text(with_hall_alarms((3, 3), (3, 5), (3, 7)))
+
+    with pytest.raises(ValueError, match="at most 2"):
+        load_map(path, **LIMITS)

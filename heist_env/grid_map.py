@@ -162,6 +162,7 @@ def parse_map(
     painting_min_distance: int,
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
+    n_max_hall_alarms: int,
 ) -> GridMap:
     """
     Build a GridMap from map-file text, checking every map rule.
@@ -171,6 +172,7 @@ def parse_map(
         painting_min_distance: Minimum distance from entrance to painting.
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
+        n_max_hall_alarms: Maximum number of hall alarms allowed.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -236,7 +238,12 @@ def parse_map(
 
     hall_alarms = tuple((int(r), int(c)) for r, c in np.argwhere(grid == Tile.ALARM))
 
-    # TODO: check alarm requirements do not pass > N_Max
+    # A map has 0 to N_max hall alarms; the painting's alarm is not counted.
+    if len(hall_alarms) > n_max_hall_alarms:
+        raise ValueError(
+            f"the map has {len(hall_alarms)} hall alarms, "
+            f"it must have at most {n_max_hall_alarms}"
+        )
 
     grid.flags.writeable = False
 
@@ -248,6 +255,7 @@ def load_map(
     painting_min_distance: int,
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
+    n_max_hall_alarms: int,
 ) -> GridMap:
     """
     Load a map file from disk.
@@ -257,6 +265,7 @@ def load_map(
         painting_min_distance: Minimum distance from entrance to painting.
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
+        n_max_hall_alarms: Maximum number of hall alarms allowed.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -267,13 +276,16 @@ def load_map(
     """
     # utf-8-sig reads the same on every platform
     text = Path(path).read_text(encoding="utf-8-sig")
-    return parse_map(text, painting_min_distance, min_map_size, max_map_size)
+    return parse_map(
+        text, painting_min_distance, min_map_size, max_map_size, n_max_hall_alarms
+    )
 
 
 def load_baseline_map(
     painting_min_distance: int,
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
+    n_max_hall_alarms: int,
 ) -> GridMap:
     """
     Load the fixed 10x10 baseline map that ships with the package.
@@ -285,6 +297,7 @@ def load_baseline_map(
         painting_min_distance: Minimum distance from entrance to painting.
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
+        n_max_hall_alarms: Maximum number of hall alarms allowed.
 
     Returns:
         A GridMap object representing the parsed baseline map.
@@ -295,7 +308,10 @@ def load_baseline_map(
     """
     # Hydra passes lists, which cannot be cache keys, so turn them into tuples
     return _load_baseline_map(
-        painting_min_distance, tuple(min_map_size), tuple(max_map_size)
+        painting_min_distance,
+        tuple(min_map_size),
+        tuple(max_map_size),
+        n_max_hall_alarms,
     )
 
 
@@ -304,10 +320,13 @@ def _load_baseline_map(
     painting_min_distance: int,
     min_map_size: tuple[int, int],
     max_map_size: tuple[int, int],
+    n_max_hall_alarms: int,
 ) -> GridMap:
     baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
     text = baseline.read_text(encoding="utf-8-sig")
-    grid_map = parse_map(text, painting_min_distance, min_map_size, max_map_size)
+    grid_map = parse_map(
+        text, painting_min_distance, min_map_size, max_map_size, n_max_hall_alarms
+    )
 
     # Only the baseline map has a fixed guard start: the floor cell furthest from
     # both the entrance and the painting
