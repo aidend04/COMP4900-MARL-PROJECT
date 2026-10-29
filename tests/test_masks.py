@@ -24,8 +24,8 @@ DEFAULTS = dict(
     holding=False,
     thief_exited=False,
     hacker_exited=False,
-    painting=PAINTING,
-    exit_cell=EXIT,
+    painting_position=PAINTING,
+    entrance_exit_cell=EXIT,
     alarm_zones=(PAINTING_ZONE,),
     no_communication=False,
 )
@@ -65,6 +65,10 @@ def test_masks_have_one_entry_per_action_in_agent_order():
     """
     result = masks()
 
+    # TODO: action_masks() returns each agent's own length, as CLAUDE.md
+    # specifies. The card "Action masks reach the actors" decides where the
+    # masks get padded to 12 for the codebase; if that lands in action_masks(),
+    # update this test.
     assert [m.shape for m in result] == [(10,), (12,), (10,)]
     assert all(m.dtype == bool for m in result)
     assert len(result[Agent.HACKER]) == len(HackerAction)
@@ -172,10 +176,7 @@ def test_a_holding_hacker_can_only_hack_or_release():
 def test_an_exited_agent_cannot_move_or_transmit(agent, actions, exited):
     """
     Test that a ground agent that has exited after the steal can no longer move
-    or use the radio. It keeps only STAY, so its mask is never empty.
-
-    Which action stays valid is an open question in CLAUDE.md; update this test
-    when it is settled.
+    or use the radio. It keeps only STAY, a no-op, so its mask is never empty.
     """
     mask = masks(carrying=True, **{exited: True})[agent]
 

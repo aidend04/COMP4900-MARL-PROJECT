@@ -59,16 +59,32 @@ class CommunicatorAction(IntEnum):
     GO_ALARM_HACKER = 9
 
 
-# The (row, col) step for each move action. The thief and the hacker share the
-# IDs 0 to 4 for these, and an IntEnum looks up by its value, so
-# MOVES[HackerAction.UP] works as well as MOVES[ThiefAction.UP].
+class GroundAgentAction(IntEnum):
+    """
+    The actions the thief and the hacker share with the same ID: the five moves
+    (IDs 0 to 4). An IntEnum compares by its value, so GroundAgentAction.UP ==
+    ThiefAction.UP == HackerAction.UP.
+
+    EXIT and the REPORT_* actions are also on both agents, but with different
+    IDs (EXIT is 6 for the thief and 8 for the hacker), so they are not here.
+    """
+
+    UP = 0
+    DOWN = 1
+    LEFT = 2
+    RIGHT = 3
+    STAY = 4
+
+
+# The (row, col) step for each move action. Because an IntEnum looks up by its
+# value, MOVES[ThiefAction.UP] and MOVES[HackerAction.UP] work as well.
 MOVES = MappingProxyType(
     {
-        ThiefAction.UP: (-1, 0),
-        ThiefAction.DOWN: (1, 0),
-        ThiefAction.LEFT: (0, -1),
-        ThiefAction.RIGHT: (0, 1),
-        ThiefAction.STAY: (0, 0),
+        GroundAgentAction.UP: (-1, 0),
+        GroundAgentAction.DOWN: (1, 0),
+        GroundAgentAction.LEFT: (0, -1),
+        GroundAgentAction.RIGHT: (0, 1),
+        GroundAgentAction.STAY: (0, 0),
     }
 )
 

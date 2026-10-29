@@ -92,7 +92,7 @@ Action rules and masks:
 - While holding, the hacker's only actions are HACK (keep holding) and RELEASE. It cannot move or transmit.
 - TRIP: hacker only, only inside an alarm zone, only while not holding.
 - GO_ALARM exists for the hacker only, so the thief never receives it.
-- After a safe exit (after the steal), the agent leaves the grid, cannot come back, and can no longer move or use the radio.
+- After a safe exit (after the steal), the agent leaves the grid, cannot come back, and can no longer move or use the radio. Its mask keeps only STAY, a no-op, because a mask with no valid action breaks the policy's sampling.
 - The environment returns each agent's mask in `info["action_mask"]` every step.
 
 ### Action IDs
@@ -360,7 +360,6 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Map selection: the names of the 5 evaluation map files, and which runs use the baseline map
 - [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?
 - [ ] Messages to an agent that has exited: can the communicator still send to it, or are those actions masked?
-- [ ] An exited agent's mask: which action stays valid (a mask with no valid action breaks the policy's sampling), e.g. STAY as a no-op?
 - [x] Where the environment code and tests live in the repo (decided):
   - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
   - `heist_env/maps/`: the map files (`baseline.txt`, and the evaluation maps when they exist), shipped with the package.

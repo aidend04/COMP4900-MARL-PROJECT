@@ -1,6 +1,12 @@
 import pytest
 
-from heist_env.actions import MOVES, CommunicatorAction, HackerAction, ThiefAction
+from heist_env.actions import (
+    MOVES,
+    CommunicatorAction,
+    GroundAgentAction,
+    HackerAction,
+    ThiefAction,
+)
 
 # The expected IDs are copied from the Action IDs table in CLAUDE.md.
 
@@ -75,6 +81,20 @@ def test_action_counts_match_the_spec():
     assert len(CommunicatorAction) == 10
 
 
+def test_ground_agent_actions_are_the_shared_moves():
+    """
+    Test that GroundAgentAction is exactly the actions the thief and the hacker
+    share with the same name and ID: the five moves. EXIT and the REPORT_*
+    actions share a name but not an ID, so they are left out.
+    """
+    thief = {(a.name, a.value) for a in ThiefAction}
+    hacker = {(a.name, a.value) for a in HackerAction}
+    shared = thief & hacker
+
+    assert {(a.name, a.value) for a in GroundAgentAction} == shared
+    assert shared == {("UP", 0), ("DOWN", 1), ("LEFT", 2), ("RIGHT", 3), ("STAY", 4)}
+
+
 @pytest.mark.parametrize(
     "name, step",
     [("UP", (-1, 0)), ("DOWN", (1, 0)), ("LEFT", (0, -1)), ("RIGHT", (0, 1))]
@@ -85,6 +105,7 @@ def test_moves_step_one_cell_or_stay(name, step):
     Test that UP, DOWN, LEFT and RIGHT each step exactly one cell as (row, col),
     STAY does not move, and the thief's and hacker's move IDs are the same.
     """
+    assert MOVES[GroundAgentAction[name]] == step
     assert MOVES[ThiefAction[name]] == step
     assert MOVES[HackerAction[name]] == step
     assert ThiefAction[name] == HackerAction[name]
@@ -95,7 +116,7 @@ def test_only_move_actions_are_in_moves():
     Test that MOVES holds exactly the five move actions, so `action in MOVES`
     tells a move apart from every other action.
     """
-    assert len(MOVES) == 5
+    assert set(MOVES) == set(GroundAgentAction)
     assert HackerAction.HACK not in MOVES
     assert ThiefAction.STEAL not in MOVES
 

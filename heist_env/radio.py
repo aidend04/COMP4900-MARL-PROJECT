@@ -53,18 +53,42 @@ HACKER_MESSAGES = MappingProxyType(
 # message goes on.
 COMMUNICATOR_MESSAGES = MappingProxyType(
     {
-        CommunicatorAction.GO_PAINTING_THIEF: (Message.GO_PAINTING, Agent.THIEF),
-        CommunicatorAction.GO_EXIT_THIEF: (Message.GO_EXIT, Agent.THIEF),
-        CommunicatorAction.WAIT_THIEF: (Message.WAIT, Agent.THIEF),
-        CommunicatorAction.GUARD_WARNING_THIEF: (Message.GUARD_WARNING, Agent.THIEF),
-        CommunicatorAction.GO_PAINTING_HACKER: (Message.GO_PAINTING, Agent.HACKER),
-        CommunicatorAction.GO_EXIT_HACKER: (Message.GO_EXIT, Agent.HACKER),
-        CommunicatorAction.WAIT_HACKER: (Message.WAIT, Agent.HACKER),
+        CommunicatorAction.GO_PAINTING_THIEF: (
+            Message.GO_PAINTING,
+            Agent.THIEF,
+        ),
+        CommunicatorAction.GO_EXIT_THIEF: (
+            Message.GO_EXIT,
+            Agent.THIEF,
+        ),
+        CommunicatorAction.WAIT_THIEF: (
+            Message.WAIT,
+            Agent.THIEF,
+        ),
+        CommunicatorAction.GUARD_WARNING_THIEF: (
+            Message.GUARD_WARNING,
+            Agent.THIEF,
+        ),
+        CommunicatorAction.GO_PAINTING_HACKER: (
+            Message.GO_PAINTING,
+            Agent.HACKER,
+        ),
+        CommunicatorAction.GO_EXIT_HACKER: (
+            Message.GO_EXIT,
+            Agent.HACKER,
+        ),
+        CommunicatorAction.WAIT_HACKER: (
+            Message.WAIT,
+            Agent.HACKER,
+        ),
         CommunicatorAction.GUARD_WARNING_HACKER: (
             Message.GUARD_WARNING,
             Agent.HACKER,
         ),
-        CommunicatorAction.GO_ALARM_HACKER: (Message.GO_ALARM, Agent.HACKER),
+        CommunicatorAction.GO_ALARM_HACKER: (
+            Message.GO_ALARM,
+            Agent.HACKER,
+        ),
     }
 )
 
