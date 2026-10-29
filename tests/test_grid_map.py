@@ -14,7 +14,10 @@ MIN_DISTANCE = 10
 
 # The same limits as configs/env/heist.yaml.
 LIMITS = dict(
-    painting_min_distance=MIN_DISTANCE, min_map_size=(10, 10), max_map_size=(16, 12)
+    painting_min_distance=MIN_DISTANCE,
+    min_map_size=(10, 10),
+    max_map_size=(16, 12),
+    n_max_hall_alarms=2,
 )
 
 
