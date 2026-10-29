@@ -1,0 +1,215 @@
+import numpy as np
+import pytest
+
+from heist_env.grid_map import bfs_distances, load_baseline_map, load_map, parse_map
+from heist_env.tiles import Tile
+
+MIN_DISTANCE = 10
+
+
+@pytest.fixture
+def baseline():
+    """
+    Fixture to load the baseline map for testing.
+    """
+    return load_baseline_map(MIN_DISTANCE)
+
+
+# Baseline Tests
+
+
+def test_baseline_is_10x10(baseline):
+    """
+    Test that the baseline map is 10x10.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    assert baseline.grid.shape == (10, 10)
+
+
+def test_baseline_has_one_entrance_on_the_edge(baseline):
+    """
+    Test that the baseline map has exactly one entrance and that it is located
+    on the edge of the grid.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    row, col = baseline.entrance
+    assert np.count_nonzero(baseline.grid == Tile.ENTRANCE_EXIT) == 1
+    assert row in (0, 9) or col in (0, 9)
+
+
+def test_baseline_painting_is_far_enough_and_reachable(baseline):
+    """
+    Test that the painting in the baseline map is reachable from the entrance
+    and meets the minimum distance requirement.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    distance = bfs_distances(baseline.grid, baseline.entrance)[baseline.painting]
+    assert distance >= MIN_DISTANCE
+
+
+def test_baseline_has_no_hall_alarms(baseline):
+    """
+    Test that the baseline map has no hall alarms and that the alarms tuple only
+    contains the painting.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    assert not np.any(baseline.grid == Tile.ALARM)
+    assert baseline.alarms == (baseline.painting,)
+
+
+def test_baseline_guard_start(baseline):
+    """
+    Test that the guard's starting position in the baseline map is on a floor tile
+    and is the furthest floor cell from the painting.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    assert baseline.grid[baseline.guard_start] == Tile.FLOOR
+    # (1, 8) and (8, 1) tie on both distances (8 from the entrance, 7 from the
+    # painting), so the tie-break picks the lower row.
+    assert baseline.guard_start == (1, 8)
+
+
+# Grid object tests
+def test_grid_is_read_only(baseline):
+    """
+    Test that the grid in the baseline map is read-only and cannot be modified.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    with pytest.raises(ValueError):
+        baseline.grid[1, 1] = Tile.WALL
+
+
+def test_loading_twice_gives_the_same_map():
+    """
+    Test that loading the baseline map twice results in identical grid maps.
+    """
+    a, b = load_baseline_map(MIN_DISTANCE), load_baseline_map(MIN_DISTANCE)
+    assert np.array_equal(a.grid, b.grid)
+    assert (a.entrance, a.painting, a.guard_start) == (
+        b.entrance,
+        b.painting,
+        b.guard_start,
+    )
+
+
+# A valid 10x10 map, so each bad-map test changes one thing.
+GOOD = [
+    "##########",
+    "E........#",
+    "#........#",
+    "#........#",
+    "#........#",
+    "#........#",
+    "#........#",
+    "#........#",
+    "#.......P#",
+    "##########",
+]
+
+
+def with_cell(row: int, col: int, char: str):
+    """
+    Replace the character at the specified position in the grid with a new character.
+
+    Parameters:
+        row (int): The row index of the cell to replace.
+        col (int): The column index of the cell to replace.
+        char (str): The new character to place in the cell.
+
+    Returns:
+        str: The modified grid as a string with the specified cell replaced.
+    """
+    lines = list(GOOD)
+    lines[row] = lines[row][:col] + char + lines[row][col + 1 :]
+
+    return "\n".join(lines)
+
+
+def test_good_map_parses():
+    """
+    Test that a good map can be parsed without errors.
+    """
+    parse_map("\n".join(GOOD), MIN_DISTANCE)
+
+
+# Bad map variants, each with a single error, and the expected error message substring.
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        (with_cell(0, 5, "E"), "exactly one entrance"),
+        (with_cell(8, 8, "."), "exactly one painting"),
+        (with_cell(1, 5, "?"), "unknown character"),
+        (
+            with_cell(1, 0, "#").replace("#.......P#", "E.......P#", 0),
+            "exactly one entrance",
+        ),
+        ("\n".join(GOOD[:5]), "10x10 to 16x12"),
+    ],
+)
+def test_bad_maps_are_rejected(text: str, message: str):
+    """
+    Test that invalid maps raise a ValueError with the expected message.
+
+    Parameters:
+        text (str): The map text to parse.
+        message (str): The expected substring in the ValueError message.
+    """
+    with pytest.raises(ValueError, match=message):
+        parse_map(text, MIN_DISTANCE)
+
+
+def test_entrance_not_on_edge_is_rejected():
+    """
+    Test that a map with an entrance not on the edge raises a ValueError.
+    """
+    text = with_cell(1, 0, "#")
+    text = text.replace("#........#", "#...E....#", 1)
+
+    with pytest.raises(ValueError, match="not on the edge"):
+        parse_map(text, MIN_DISTANCE)
+
+
+def test_unreachable_painting_is_rejected():
+    """
+    Test that a map with a painting that cannot be reached from the entrance
+    raises a ValueError.
+    """
+    lines = list(GOOD)
+    lines[7] = "##########"
+    lines[8] = "#######.P#"
+
+    with pytest.raises(ValueError, match="cannot be reached"):
+        parse_map("\n".join(lines), MIN_DISTANCE)
+
+
+def test_painting_too_close_is_rejected():
+    """
+    Test that a map with a painting that is too close to the entrance raises a
+    ValueError.
+    """
+    with pytest.raises(ValueError, match="at least"):
+        parse_map(
+            with_cell(8, 8, ".").replace("E........#", "E..P.....#"), MIN_DISTANCE
+        )
+
+
+def test_load_map_reads_a_file(tmp_path):
+    """
+    Test that load_map reads a map file from disk.
+    """
+    path = tmp_path / "map.txt"
+    path.write_text("\n".join(GOOD))
+
+    assert load_map(path, MIN_DISTANCE).entrance == (1, 0)

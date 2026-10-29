@@ -12,7 +12,10 @@ dependencies = ["gymnasium<1.0.0"]
 dev = ["pytest", "black", "flake8"]
 
 [tool.setuptools]
-packages = ["heist_env"]
+packages = ["heist_env", "heist_env.maps"]
+
+[tool.setuptools.package-data]
+"heist_env.maps" = ["*.txt"]
 
 [tool.black]
 extend-exclude = "^/codebase/"
