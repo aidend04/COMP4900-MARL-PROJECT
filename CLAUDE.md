@@ -121,6 +121,7 @@ Agents learn **when and to whom** to talk, not what to say: each message has a f
 
 | Message (ID) | Sender (action ID) | Receiver | Environment fills in | Receiver sees at t+1 |
 | --- | --- | --- | --- | --- |
+| NONE (0) | Nobody: nothing was sent on that line (the ground agent didn't report and the communicator didn't send to it, e.g. SILENT (0)) | The agent at each end of the line | Nothing | NONE in the slot for that line, all-zero payload |
 | REPORT_ALARM (1) | Thief (7) or hacker (9) | Communicator | Position of the visible alarm nearest to the sender (inside its 5x5 window). If none is visible, it is still allowed and carries no position | REPORT_ALARM in the slot for the sender's line, with that alarm's position or no position. A delivered position marks the alarm on the communicator's map |
 | REPORT_GUARD (2) | Thief (8) or hacker (10) | Communicator | The guard's position, if the sender can see it. Otherwise it is still allowed and carries no position | REPORT_GUARD in the slot for the sender's line, with the guard's position or no position. A delivered position becomes the guard's last reported position |
 | REPORT_DONE (3) | Thief (9) or hacker (11) | Communicator | Nothing. Hacker: alarm disabled. Thief: painting stolen | REPORT_DONE in the slot for the sender's line, no position. The line tells the communicator which of the two meanings it is |
@@ -129,6 +130,7 @@ Agents learn **when and to whom** to talk, not what to say: each message has a f
 | GO_ALARM (6) | Communicator (9) | Hacker only | The known alarm nearest to the hacker. If no alarm is known, it is still allowed and carries no position | GO_ALARM in the hacker's slot, with that alarm's position or no position |
 | WAIT (7) | Communicator (3 to the thief, 7 to the hacker) | Thief or hacker | Nothing | WAIT in the receiver's slot, no position |
 | GUARD_WARNING (8) | Communicator (4 to the thief, 8 to the hacker) | Thief or hacker | The guard's last reported position | GUARD_WARNING in the receiver's slot, with that position |
+| DROPPED (9) | Nobody: the ground agent and the communicator transmitted on the same line in the same step (not with the full-duplex switch) | Both: the ground agent on that line and the communicator | Nothing | DROPPED in the slot for that line, all-zero payload, on both sides |
 
 What the receiver sees: every delivered message shows up one step later in the receiver's message slot (see Observation layout), as a one-hot over the 10 message IDs plus the payload (x, y, `has_position`). A message with no position has an all-zero payload. A ground agent has one slot, for its own line. The communicator has two, thief line then hacker line. A slot reads NONE when nothing arrived on that line and DROPPED after a collision on it.
 
