@@ -234,8 +234,9 @@ Keys already in `configs/env/heist.yaml`: `name: heist_env:Heist-v0`, `painting_
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
-| Smallest grid (and baseline grid) | 10x10 | Fixed |
-| Largest grid | 16 wide x 12 high | Fixed |
+| Baseline grid | 10x10 | Fixed |
+| Smallest grid (`min_map_size`) | (10, 10) as (width, height) | Fixed |
+| Largest grid (`max_map_size`) | 16 wide x 12 high; (16, 12) as (width, height) | Fixed |
 | Hall alarms per training map | 0 to `N_max` | — |
 | `N_max` | 2 | 0 to 3 |
 | `D_min` (guard spawn distance) | 6 | 4 to 8 |
