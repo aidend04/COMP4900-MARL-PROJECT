@@ -1,10 +1,21 @@
 import numpy as np
 import pytest
 
-from heist_env.grid_map import bfs_distances, load_baseline_map, load_map, parse_map
+from heist_env.grid_map import (
+    GridMap,
+    bfs_distances,
+    load_baseline_map,
+    load_map,
+    parse_map,
+)
 from heist_env.tiles import Tile
 
 MIN_DISTANCE = 10
+
+# The same limits as configs/env/heist.yaml.
+LIMITS = dict(
+    painting_min_distance=MIN_DISTANCE, min_map_size=(10, 10), max_map_size=(16, 12)
+)
 
 
 @pytest.fixture
@@ -12,7 +23,7 @@ def baseline():
     """
     Fixture to load the baseline map for testing.
     """
-    return load_baseline_map(MIN_DISTANCE)
+    return load_baseline_map(**LIMITS)
 
 
 # Baseline Tests
@@ -68,7 +79,7 @@ def test_baseline_has_no_hall_alarms(baseline):
 def test_baseline_guard_start(baseline):
     """
     Test that the guard's starting position in the baseline map is on a floor tile
-    and is the furthest floor cell from the painting.
+    and is the floor cell furthest from both the entrance and the painting.
 
     Parameters:
         baseline: The baseline GridMap object.
@@ -95,13 +106,25 @@ def test_loading_twice_gives_the_same_map():
     """
     Test that loading the baseline map twice results in identical grid maps.
     """
-    a, b = load_baseline_map(MIN_DISTANCE), load_baseline_map(MIN_DISTANCE)
-    assert np.array_equal(a.grid, b.grid)
-    assert (a.entrance, a.painting, a.guard_start) == (
-        b.entrance,
-        b.painting,
-        b.guard_start,
+    a, b = load_baseline_map(**LIMITS), load_baseline_map(**LIMITS)
+    assert a == b
+    assert hash(a) == hash(b)
+
+
+def test_maps_with_different_grids_are_not_equal(baseline):
+    """
+    Test that two maps with the same positions but different grids are not equal.
+    """
+    grid = baseline.grid.copy()
+    grid[2, 2] = Tile.WALL
+    changed = GridMap(
+        grid,
+        baseline.entrance,
+        baseline.painting,
+        baseline.alarms,
+        baseline.guard_start,
     )
+    assert changed != baseline
 
 
 # A valid 10x10 map, so each bad-map test changes one thing.
@@ -141,7 +164,7 @@ def test_good_map_parses():
     """
     Test that a good map can be parsed without errors.
     """
-    parse_map("\n".join(GOOD), MIN_DISTANCE)
+    parse_map("\n".join(GOOD), **LIMITS)
 
 
 # Bad map variants, each with a single error, and the expected error message substring.
@@ -151,11 +174,13 @@ def test_good_map_parses():
         (with_cell(0, 5, "E"), "exactly one entrance"),
         (with_cell(8, 8, "."), "exactly one painting"),
         (with_cell(1, 5, "?"), "unknown character"),
-        (
-            with_cell(1, 0, "#").replace("#.......P#", "E.......P#", 0),
-            "exactly one entrance",
-        ),
+        (with_cell(1, 0, "#"), "exactly one entrance"),
+        (with_cell(1, 5, "P"), "exactly one painting"),
         ("\n".join(GOOD[:5]), "10x10 to 16x12"),
+        ("\n".join(GOOD[:5] + ["#......#"] + GOOD[6:]), "not all the same length"),
+        ("\n".join(GOOD[:5] + [""] + GOOD[5:]), "not all the same length"),
+        ("", "the map is empty"),
+        ("\n  \n", "the map is empty"),
     ],
 )
 def test_bad_maps_are_rejected(text: str, message: str):
@@ -167,7 +192,7 @@ def test_bad_maps_are_rejected(text: str, message: str):
         message (str): The expected substring in the ValueError message.
     """
     with pytest.raises(ValueError, match=message):
-        parse_map(text, MIN_DISTANCE)
+        parse_map(text, **LIMITS)
 
 
 def test_entrance_not_on_edge_is_rejected():
@@ -178,7 +203,7 @@ def test_entrance_not_on_edge_is_rejected():
     text = text.replace("#........#", "#...E....#", 1)
 
     with pytest.raises(ValueError, match="not on the edge"):
-        parse_map(text, MIN_DISTANCE)
+        parse_map(text, **LIMITS)
 
 
 def test_unreachable_painting_is_rejected():
@@ -191,7 +216,7 @@ def test_unreachable_painting_is_rejected():
     lines[8] = "#######.P#"
 
     with pytest.raises(ValueError, match="cannot be reached"):
-        parse_map("\n".join(lines), MIN_DISTANCE)
+        parse_map("\n".join(lines), **LIMITS)
 
 
 def test_painting_too_close_is_rejected():
@@ -200,9 +225,7 @@ def test_painting_too_close_is_rejected():
     ValueError.
     """
     with pytest.raises(ValueError, match="at least"):
-        parse_map(
-            with_cell(8, 8, ".").replace("E........#", "E..P.....#"), MIN_DISTANCE
-        )
+        parse_map(with_cell(8, 8, ".").replace("E........#", "E..P.....#"), **LIMITS)
 
 
 def test_load_map_reads_a_file(tmp_path):
@@ -212,4 +235,24 @@ def test_load_map_reads_a_file(tmp_path):
     path = tmp_path / "map.txt"
     path.write_text("\n".join(GOOD))
 
-    assert load_map(path, MIN_DISTANCE).entrance == (1, 0)
+    assert load_map(path, **LIMITS).entrance == (1, 0)
+
+
+def test_load_map_skips_a_byte_order_mark(tmp_path):
+    """
+    Test that a map file saved with a UTF-8 byte order mark still loads.
+    """
+    path = tmp_path / "map.txt"
+    path.write_text("\n".join(GOOD), encoding="utf-8-sig")
+
+    assert load_map(path, **LIMITS).entrance == (1, 0)
+
+
+def test_blank_lines_around_the_map_are_ignored():
+    """
+    Test that blank lines before and after the map rows are ignored.
+    """
+    assert parse_map("\n\n" + "\n".join(GOOD) + "\n\n", **LIMITS).entrance == (
+        1,
+        0,
+    )

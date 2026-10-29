@@ -2,8 +2,9 @@ from collections import deque
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from functools import lru_cache
 from types import MappingProxyType
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -19,10 +20,6 @@ CHAR_TO_TILE = MappingProxyType(
         "A": Tile.ALARM,
     }
 )
-
-# Map size limits from the spec (fixed, not tunable).
-MIN_WIDTH, MIN_HEIGHT = 10, 10
-MAX_WIDTH, MAX_HEIGHT = 16, 12
 
 # Up, down, left, right as (row, col) steps.
 MOVES = ((-1, 0), (1, 0), (0, -1), (0, 1))
@@ -42,6 +39,21 @@ class GridMap:
     painting: tuple[int, int]
     alarms: tuple[tuple[int, int], ...]
     guard_start: tuple[int, int]
+
+    # Override == and hash so GridMap is comparable and hashable (np.ndarray is not).
+    def _positions(self) -> tuple:
+        return (self.entrance, self.painting, self.alarms, self.guard_start)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, GridMap):
+            return NotImplemented
+        return (
+            np.array_equal(self.grid, other.grid)
+            and self._positions() == other._positions()
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.grid.shape, self.grid.tobytes(), self._positions()))
 
 
 def bfs_distances(grid: np.ndarray, start: tuple[int, int]) -> np.ndarray:
@@ -142,20 +154,33 @@ def _only_cell(grid: np.ndarray, tile: Tile, name: str) -> tuple[int, int]:
     return int(cells[0][0]), int(cells[0][1])
 
 
-def parse_map(text: str, painting_min_distance: int) -> GridMap:
+def parse_map(
+    text: str,
+    painting_min_distance: int,
+    min_map_size: Sequence[int],
+    max_map_size: Sequence[int],
+) -> GridMap:
     """
     Build a GridMap from map-file text, checking every map rule.
 
     Parameters:
         text: The map file text.
         painting_min_distance: Minimum distance from entrance to painting.
+        min_map_size: Smallest allowed (width, height).
+        max_map_size: Largest allowed (width, height).
 
     Returns:
         A GridMap object representing the parsed map.
     """
 
-    # Read the map text
-    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    # Read the map text. Blank lines are trimmed from the start and end only, so a
+    # blank line between rows fails the row-length check instead of vanishing.
+    lines = [line.rstrip() for line in text.splitlines()]
+
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
 
     if not lines:
         raise ValueError("the map is empty")
@@ -165,8 +190,14 @@ def parse_map(text: str, painting_min_distance: int) -> GridMap:
     if any(len(line) != width for line in lines):
         raise ValueError("map rows are not all the same length")
 
-    if not (MIN_WIDTH <= width <= MAX_WIDTH and MIN_HEIGHT <= height <= MAX_HEIGHT):
-        raise ValueError(f"a map must be 10x10 to 16x12, this one is {width}x{height}")
+    # Check that the map is within the allowed size limits.
+    (min_width, min_height), (max_width, max_height) = min_map_size, max_map_size
+
+    if not (min_width <= width <= max_width and min_height <= height <= max_height):
+        raise ValueError(
+            f"a map must be {min_width}x{min_height} to {max_width}x{max_height}, "
+            f"this one is {width}x{height}"
+        )
 
     # Create the grid array and fill it with tile values
     grid = np.empty((height, width), dtype=np.int8)
@@ -202,7 +233,7 @@ def parse_map(text: str, painting_min_distance: int) -> GridMap:
 
     hall_alarms = tuple((int(r), int(c)) for r, c in np.argwhere(grid == Tile.ALARM))
 
-    # Find the furthest floor cell from the painting
+    # Find the floor cell furthest from both the entrance and the painting
     guard_start = furthest_floor_cell(
         grid, from_entrance, bfs_distances(grid, painting)
     )
@@ -215,13 +246,20 @@ def parse_map(text: str, painting_min_distance: int) -> GridMap:
     return GridMap(grid, entrance, painting, (painting, *hall_alarms), guard_start)
 
 
-def load_map(path: str | Path, painting_min_distance: int) -> GridMap:
+def load_map(
+    path: str | Path,
+    painting_min_distance: int,
+    min_map_size: Sequence[int],
+    max_map_size: Sequence[int],
+) -> GridMap:
     """
     Load a map file from disk.
 
     Parameters:
         path: Path to the map file.
         painting_min_distance: Minimum distance from entrance to painting.
+        min_map_size: Smallest allowed (width, height).
+        max_map_size: Largest allowed (width, height).
 
     Returns:
         A GridMap object representing the parsed map.
@@ -230,15 +268,26 @@ def load_map(path: str | Path, painting_min_distance: int) -> GridMap:
         ValueError: If the map is invalid or does not meet the requirements.
         FileNotFoundError: If the map file is not found.
     """
-    return parse_map(Path(path).read_text(), painting_min_distance)
+    # utf-8-sig reads the same on every platform
+    text = Path(path).read_text(encoding="utf-8-sig")
+    return parse_map(text, painting_min_distance, min_map_size, max_map_size)
 
 
-def load_baseline_map(painting_min_distance: int) -> GridMap:
+def load_baseline_map(
+    painting_min_distance: int,
+    min_map_size: Sequence[int],
+    max_map_size: Sequence[int],
+) -> GridMap:
     """
     Load the fixed 10x10 baseline map that ships with the package.
 
+    The map is parsed once per set of limits and then reused, which is safe
+    because a GridMap and its grid are read-only.
+
     Parameters:
         painting_min_distance: Minimum distance from entrance to painting.
+        min_map_size: Smallest allowed (width, height).
+        max_map_size: Largest allowed (width, height).
 
     Returns:
         A GridMap object representing the parsed baseline map.
@@ -247,6 +296,18 @@ def load_baseline_map(painting_min_distance: int) -> GridMap:
         ValueError: If the map is invalid or does not meet the requirements.
         FileNotFoundError: If the baseline map file is not found.
     """
+    # Hydra passes lists, which cannot be cache keys, so turn them into tuples
+    return _load_baseline_map(
+        painting_min_distance, tuple(min_map_size), tuple(max_map_size)
+    )
 
-    text = resources.files("heist_env.maps").joinpath("baseline.txt").read_text()
-    return parse_map(text, painting_min_distance)
+
+@lru_cache
+def _load_baseline_map(
+    painting_min_distance: int,
+    min_map_size: tuple[int, int],
+    max_map_size: tuple[int, int],
+) -> GridMap:
+    baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
+    text = baseline.read_text(encoding="utf-8-sig")
+    return parse_map(text, painting_min_distance, min_map_size, max_map_size)
