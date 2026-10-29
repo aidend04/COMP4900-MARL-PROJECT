@@ -1,4 +1,96 @@
+# Hydra config for the Heist environment. Every number the environment uses lives
+# here. the code holds none of them (see "Configuration values" in CLAUDE.md).
+#
+# Select it with `--config-dir configs +env=heist`. These keys merge into the
+# codebase's `env:` block in default.yaml. The codebase passes every key it does
+# not use itself to `gym.make`, so each one below except `name` and `time_limit`
+# reaches `HeistEnv.__init__` as a keyword argument.
+
+# --- Codebase keys -------------------------------------------------------------
+
+# Gymnasium id. gymnasium imports heist_env (which registers Heist-v0) first.
 name: heist_env:Heist-v0
+
+# Required by the codebase's run.py, which also sizes the A2C rollout buffer
+# with it. Set to the largest possible T_max: a 16x12 map with no walls.
+time_limit: 432
+
+# --- Maps ----------------------------------------------------------------------
+
+# Which map each episode uses (requirements 2.7-2.9, 10.4). null: a new random
+# map from the seed every episode (training). Otherwise the name of a file in
+# heist_env/maps/ without ".txt", used every episode: "baseline" (fixed guard
+# start, rule 2.8) or one of the 5 evaluation maps (guard spawns at random,
+# rule 4.2).
+map: null
+
+# Allowed map sizes as (width, height). The baseline map is 10x10. Smaller
+# maps are padded to max_map_size for drawing and for the communicator's
+# observation, so network input size never changes between maps.
+min_map_size: [10, 10]
+max_map_size: [16, 12]
+
+# Minimum BFS steps from the entrance to the painting. Tunable in steps of 1.
 painting_min_distance: 10
-min_map_size: [10, 10] # (width, height)
-max_map_size: [16, 12] # (width, height)
+
+# Most hall alarms on a random training map; each map gets 0 to this many,
+# plus the painting's alarm, which every map has.
+n_max_hall_alarms: 2
+
+# --- Alarms --------------------------------------------------------------------
+
+# Zone radius r: a zone is the (2r+1) x (2r+1) square around the alarm, cut by
+# walls. r is alarm_radius_small when both map sides are alarm_radius_max_side
+# or less, and alarm_radius_large otherwise.
+alarm_radius_small: 1
+alarm_radius_large: 2
+alarm_radius_max_side: 12
+
+# --- Guard ---------------------------------------------------------------------
+
+# Spawn on a random floor cell at least this many BFS steps from the entrance.
+# Not used on the baseline map, where the guard starts on the floor cell
+# farthest from both the entrance and the painting. Tunable 4 to 8.
+guard_spawn_min_distance: 6
+
+# Sight is the (2r+1) x (2r+1) square around the guard, cut by walls.
+guard_sight_radius: 1
+
+# Cells moved per step while searching, repeated in order (1, 2, 1, 2, ...).
+# The pattern restarts only after every queued alarm has been reached.
+guard_search_pace: [1, 2]
+
+# --- Observations --------------------------------------------------------------
+
+# Side length of the square window each ground agent sees (5 means 5x5).
+ground_observation_window: 5
+
+# --- Time limit ----------------------------------------------------------------
+
+# T_max = t_max_cells_multiplier * N + ceil(N / t_max_leeway_divisor), where N
+# is the number of non-wall cells. The leeway term is the tunable part.
+t_max_cells_multiplier: 2
+t_max_leeway_divisor: 4
+
+# --- Rewards -------------------------------------------------------------------
+
+# Cost taken every step. step_cost * T_max must stay at or below 0.5 on every
+# map size; the largest map gives 0.001 * 432 = 0.432.
+step_cost: 0.001
+
+# Every agent gets the same reward each step.
+rewards:
+  win: 1                  # thief has the painting and both ground agents exited
+  caught: -1              # the guard sees a ground agent; episode ends
+  timeout: -1             # t reaches T_max without a win; episode ends
+  early_exit: -2          # a ground agent uses EXIT before the steal; ends at once
+  safe_exit: 0            # an agent uses EXIT after the steal; episode goes on
+  alarm_triggered: -0.25  # each alert the thief sets off (added on top)
+
+# --- Ablation switches ---------------------------------------------------------
+
+# Mask every message action; the communicator can only choose SILENT.
+no_communication: false
+
+# Turn off the collision rule, so messages on the same line are never dropped.
+full_duplex: false
