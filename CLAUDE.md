@@ -24,6 +24,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - **Evaluation maps**: 5 hand-crafted files, one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable). Never used in training. Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone.
 - The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
 - **Coordinates**: the code stores every position as `(row, col)`, with (0, 0) at the top left. Where the spec says (x, y), x is the column and y is the row.
+- **Map selection**: the `map` key in `configs/env/heist.yaml` picks each episode's map. `null` (the default) gives a new random map from the seed every episode, for training. Otherwise it is the name of a file in `heist_env/maps/` without `.txt`, used every episode: `baseline` uses the fixed guard start above, and every other map spawns the guard at random (see Scripted guard). Maps are chosen by name, not by path, because Hydra changes into the run's output folder before the environment is built. Still to settle: the names of the 5 evaluation map files, and which runs use the baseline map.
 
 ### Map file format
 
@@ -226,33 +227,38 @@ T_max = 2N + ceil(N / 4)
 
 The environment ends the episode at `T_max` itself, and the codebase's time-limit wrapper is turned off. The total step cost of a full timeout, c x `T_max`, must stay at or below 0.5 on every map size. The largest map (16x12, no walls, N = 192) gives `T_max` = 432 and c x `T_max` = 0.432.
 
+The codebase still needs its own `time_limit` key: `run.py` refuses to start without it, and `ac/train.py` uses it as the length of the A2C rollout buffer. `configs/env/heist.yaml` sets it to 432, the largest possible `T_max`, so every episode ends at its own `T_max` before the codebase's wrapper would fire. Change 10.3 removes the wrapper; the key stays for the buffer.
+
 ## Configuration values
 
 Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
 
-Keys already in `configs/env/heist.yaml`: `name: heist_env:Heist-v0`, `painting_min_distance: 10`, `min_map_size: [10, 10]` and `max_map_size: [16, 12]` (both as width, height). Add new keys there as each setting gets code.
+The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name` and `time_limit` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
-| Baseline grid | 10x10 | Fixed |
+| Baseline grid | 10x10 (set by `heist_env/maps/baseline.txt`, not a key) | Fixed |
+| Map selection (`map`) | `null` (random training maps); see Grid and maps | — |
 | Smallest grid (`min_map_size`) | (10, 10) as (width, height) | Fixed |
 | Largest grid (`max_map_size`) | 16 wide x 12 high; (16, 12) as (width, height) | Fixed |
 | Hall alarms per training map | 0 to `N_max` | — |
-| `N_max` | 2 | 0 to 3 |
-| `D_min` (guard spawn distance) | 6 | 4 to 8 |
-| Painting minimum distance from entrance | 10 | Steps of 1 |
-| Alarm radius r | 1 (both sides 12 or less), 2 (wider) | Fixed |
-| Guard sight radius | 1 | Fixed |
-| Guard search pace | 1, 2, 1, 2 cells per step | Fixed |
-| Ground observation window | 5x5 | Fixed |
-| `T_max` | 2N + ceil(N / 4) | Leeway can be tuned |
-| Step cost c | 0.001 | c x `T_max` <= 0.5 |
-| Win reward | +1 | — |
-| Caught or timeout | -1 | — |
-| Early exit | -2 | — |
-| Thief sets off an alarm | -0.25 | — |
-| No-communication switch | off | on for its ablation |
-| Full-duplex switch | off | on for its ablation |
+| `N_max` (`n_max_hall_alarms`) | 2 | 0 to 3 |
+| `D_min` (`guard_spawn_min_distance`) | 6 | 4 to 8 |
+| Painting minimum distance from entrance (`painting_min_distance`) | 10 | Steps of 1 |
+| Alarm radius r (`alarm_radius_small`, `alarm_radius_large`, `alarm_radius_max_side`) | 1 (both sides 12 or less), 2 (wider) | Fixed |
+| Guard sight radius (`guard_sight_radius`) | 1 | Fixed |
+| Guard search pace (`guard_search_pace`) | 1, 2, 1, 2 cells per step | Fixed |
+| Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
+| `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
+| Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
+| Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5 |
+| Win reward (`rewards.win`) | +1 | — |
+| Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | — |
+| Early exit (`rewards.early_exit`) | -2 | — |
+| Safe exit (`rewards.safe_exit`) | 0 | — |
+| Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | — |
+| No-communication switch (`no_communication`) | off | on for its ablation |
+| Full-duplex switch (`full_duplex`) | off | on for its ablation |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
 | Seeds per configuration | 5 | Fixed |
 | Evaluation episodes per seed per map | 500 | Fixed |
@@ -344,6 +350,7 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
+- [ ] Map selection: the names of the 5 evaluation map files, and which runs use the baseline map
 - [x] Where the environment code and tests live in the repo (decided):
   - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
   - `heist_env/maps/`: the map files (`baseline.txt`, and the evaluation maps when they exist), shipped with the package.
