@@ -77,6 +77,11 @@ def test_time_limit_is_the_largest_t_max(config):
     Test that time_limit equals T_max on the largest map with no walls, so the
     environment always ends an episode before the codebase's time limit.
 
+    T_max = t_max_cells_multiplier * N + ceil(N / t_max_leeway_divisor), where N
+    is the number of non-wall cells. The largest map is max_map_size with no
+    walls, so N = width * height. With the current config: N = 16 * 12 = 192
+    and T_max = 2 * 192 + ceil(192 / 4) = 432.
+
     Parameters:
         config: The loaded config.
     """
