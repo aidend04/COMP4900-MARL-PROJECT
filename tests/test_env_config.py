@@ -1,0 +1,118 @@
+import math
+from pathlib import Path
+
+import pytest
+import yaml
+
+from heist_env.grid_map import load_baseline_map
+
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
+
+# The config keys the map loaders take, by the same names.
+MAP_KEYS = (
+    "painting_min_distance",
+    "min_map_size",
+    "max_map_size",
+    "n_max_hall_alarms",
+)
+
+
+@pytest.fixture
+def config():
+    """
+    Fixture to load configs/env/heist.yaml.
+    """
+    return yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+def test_config_has_every_environment_key(config):
+    """
+    Test that the config holds every environment value from the spec's
+    configuration table, plus the codebase's name and time_limit keys.
+
+    Parameters:
+        config: The loaded config.
+    """
+    expected = {
+        "name",
+        "time_limit",
+        "map",
+        "min_map_size",
+        "max_map_size",
+        "painting_min_distance",
+        "n_max_hall_alarms",
+        "alarm_radius_small",
+        "alarm_radius_large",
+        "alarm_radius_max_side",
+        "guard_spawn_min_distance",
+        "guard_sight_radius",
+        "guard_search_pace",
+        "ground_observation_window",
+        "t_max_cells_multiplier",
+        "t_max_leeway_divisor",
+        "step_cost",
+        "rewards",
+        "no_communication",
+        "full_duplex",
+    }
+    rewards = {"win", "caught", "timeout", "early_exit", "safe_exit", "alarm_triggered"}
+
+    assert expected <= config.keys()
+    assert rewards <= config["rewards"].keys()
+
+
+def test_training_uses_random_maps_by_default(config):
+    """
+    Test that map is null by default, so training gets a new random map every
+    episode.
+
+    Parameters:
+        config: The loaded config.
+    """
+    assert config["map"] is None
+
+
+def test_time_limit_is_the_largest_t_max(config):
+    """
+    Test that time_limit equals T_max on the largest map with no walls, so the
+    environment always ends an episode before the codebase's time limit.
+
+    T_max = t_max_cells_multiplier * N + ceil(N / t_max_leeway_divisor), where N
+    is the number of non-wall cells. The largest map is max_map_size with no
+    walls, so N = width * height. With the current config: N = 16 * 12 = 192
+    and T_max = 2 * 192 + ceil(192 / 4) = 432.
+
+    Parameters:
+        config: The loaded config.
+    """
+    width, height = config["max_map_size"]
+    cells = width * height
+    t_max = config["t_max_cells_multiplier"] * cells + math.ceil(
+        cells / config["t_max_leeway_divisor"]
+    )
+
+    assert config["time_limit"] == t_max
+
+
+def test_step_cost_of_a_full_timeout_is_at_most_half(config):
+    """
+    Test that step_cost * T_max stays at or below 0.5 on the largest map, so the
+    step cost never outweighs winning.
+
+    Parameters:
+        config: The loaded config.
+    """
+    assert config["step_cost"] * config["time_limit"] <= 0.5
+
+
+def test_baseline_loads_with_the_config_values(config):
+    """
+    Test that the baseline map passes every map check with the config's values,
+    passed by key name as Hydra would pass them.
+
+    Parameters:
+        config: The loaded config.
+    """
+    baseline = load_baseline_map(**{key: config[key] for key in MAP_KEYS})
+
+    assert baseline.grid.shape == (10, 10)
