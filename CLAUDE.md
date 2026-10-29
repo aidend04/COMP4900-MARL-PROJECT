@@ -114,20 +114,26 @@ These IDs are fixed here so the environment, the configs and the tests agree. Th
 | 10 | — | REPORT_GUARD | — |
 | 11 | — | REPORT_DONE | — |
 
+**Agent order**: thief 0, hacker 1, communicator 2, the order of the agent table above. The tuple of observations, the list of rewards, the list of actions and `info["action_mask"]` all use this order.
+
 ## Communication protocol
 
 Agents learn **when and to whom** to talk, not what to say: each message has a fixed type, and the environment fills in any coordinates.
 
-| Message | Sender | Receiver | Environment fills in |
-| --- | --- | --- | --- |
-| REPORT_ALARM | Thief or hacker | Communicator | Position of the visible alarm nearest to the sender (inside its 5x5 window). If none is visible, it is still allowed and carries no position |
-| REPORT_GUARD | Thief or hacker | Communicator | The guard's position, if the sender can see it. Otherwise it is still allowed and carries no position |
-| REPORT_DONE | Thief or hacker | Communicator | Nothing. Hacker: alarm disabled. Thief: painting stolen |
-| GO_PAINTING | Communicator | Thief or hacker | The painting's position |
-| GO_EXIT | Communicator | Thief or hacker | The exit's position |
-| GO_ALARM | Communicator | Hacker only | The known alarm nearest to the hacker. If no alarm is known, it is still allowed and carries no position |
-| WAIT | Communicator | Thief or hacker | Nothing |
-| GUARD_WARNING | Communicator | Thief or hacker | The guard's last reported position |
+| Message (ID) | Sender (action ID) | Receiver | Environment fills in | Receiver sees at t+1 |
+| --- | --- | --- | --- | --- |
+| NONE (0) | Nobody: nothing was sent on that line (the ground agent didn't report and the communicator didn't send to it, e.g. SILENT (0)) | The agent at each end of the line | Nothing | NONE in the slot for that line, all-zero payload |
+| REPORT_ALARM (1) | Thief (7) or hacker (9) | Communicator | Position of the visible alarm nearest to the sender (inside its 5x5 window). If none is visible, it is still allowed and carries no position | REPORT_ALARM in the slot for the sender's line, with that alarm's position or no position. A delivered position marks the alarm on the communicator's map |
+| REPORT_GUARD (2) | Thief (8) or hacker (10) | Communicator | The guard's position, if the sender can see it. Otherwise it is still allowed and carries no position | REPORT_GUARD in the slot for the sender's line, with the guard's position or no position. A delivered position becomes the guard's last reported position |
+| REPORT_DONE (3) | Thief (9) or hacker (11) | Communicator | Nothing. Hacker: done with its alarm task, sent while not holding (before a HACK or after a RELEASE), since a holding hacker cannot transmit. Thief: painting stolen | REPORT_DONE in the slot for the sender's line, no position. The line tells the communicator which of the two meanings it is |
+| GO_PAINTING (4) | Communicator (1 to the thief, 5 to the hacker) | Thief or hacker | The painting's position | GO_PAINTING in the receiver's slot, with the painting's position |
+| GO_EXIT (5) | Communicator (2 to the thief, 6 to the hacker) | Thief or hacker | The exit's position | GO_EXIT in the receiver's slot, with the exit's position |
+| GO_ALARM (6) | Communicator (9) | Hacker only | The known alarm nearest to the hacker. If no alarm is known, it is still allowed and carries no position | GO_ALARM in the hacker's slot, with that alarm's position or no position |
+| WAIT (7) | Communicator (3 to the thief, 7 to the hacker) | Thief or hacker | Nothing | WAIT in the receiver's slot, no position |
+| GUARD_WARNING (8) | Communicator (4 to the thief, 8 to the hacker) | Thief or hacker | The guard's last reported position | GUARD_WARNING in the receiver's slot, with that position |
+| DROPPED (9) | Nobody: the ground agent and the communicator transmitted on the same line in the same step (not with the full-duplex switch) | Both: the ground agent on that line and the communicator | Nothing | DROPPED in the slot for that line, all-zero payload, on both sides |
+
+What the receiver sees: every delivered message shows up one step later in the receiver's message slot (see Observation layout), as a one-hot over the 10 message IDs plus the payload (x, y, `has_position`). A message with no position has an all-zero payload. A ground agent has one slot, for its own line. The communicator has two, thief line then hacker line. A slot reads NONE when nothing arrived on that line and DROPPED after a collision on it.
 
 Line rules:
 
@@ -138,6 +144,7 @@ Line rules:
 - A message sent at step t arrives at step t+1.
 - Ground agents never hear each other, and never hear the other agent's line.
 - A frozen (holding) hacker cannot transmit.
+- An agent that has exited after the steal cannot transmit.
 - Sent and dropped counts are kept per agent for the metrics.
 - Ablation switches: **no communication** (every message action masked; the communicator can only choose SILENT) and **full-duplex** (the drop rule never fires).
 
@@ -351,6 +358,9 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
 - [ ] Map selection: the names of the 5 evaluation map files, and which runs use the baseline map
+- [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?
+- [ ] Messages to an agent that has exited: can the communicator still send to it, or are those actions masked?
+- [ ] An exited agent's mask: which action stays valid (a mask with no valid action breaks the policy's sampling), e.g. STAY as a no-op?
 - [x] Where the environment code and tests live in the repo (decided):
   - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
   - `heist_env/maps/`: the map files (`baseline.txt`, and the evaluation maps when they exist), shipped with the package.
