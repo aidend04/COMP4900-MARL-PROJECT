@@ -20,9 +20,21 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
 - **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random, not overlapping the painting's alarm.
-- **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting.
+- **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
 - **Evaluation maps**: 5 hand-crafted files, one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable). Never used in training. Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone.
 - The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
+- **Coordinates**: the code stores every position as `(row, col)`, with (0, 0) at the top left. Where the spec says (x, y), x is the column and y is the row.
+
+### Map file format
+
+The baseline and evaluation maps are plain-text files in `heist_env/maps/`.
+
+- One character per cell: `.` Floor, `#` Wall, `E` Entrance/Exit, `P` Painting, `A` hall alarm. Any other character is an error.
+- One line per row, and every row the same length.
+- Blank lines before the first row or after the last are ignored. A blank line between rows is an error.
+- Files are read as UTF-8; a byte-order mark is allowed.
+- The painting's alarm is not drawn. The loader adds it on the `P` cell.
+- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, minimum distance) and rejects a map that breaks one.
 
 ## Alarms, painting and line of sight
 
@@ -32,7 +44,7 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
 - **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
 - A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
-- **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm.
+- **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
 - Only the thief sets off an alarm. The hacker is invisible to alarms.
 - The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. Each such alert costs -0.25.
 - A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.25.
@@ -216,11 +228,13 @@ The environment ends the episode at `T_max` itself, and the codebase's time-limi
 
 ## Configuration values
 
-Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm.
+Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
+
+Keys already in `configs/env/heist.yaml`: `name: heist_env:Heist-v0`, `painting_min_distance: 10`, `min_map_size: [10, 10]` and `max_map_size: [16, 12]` (both as width, height). Add new keys there as each setting gets code.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
-| Baseline grid | 10x10 | Fixed |
+| Smallest grid (and baseline grid) | 10x10 | Fixed |
 | Largest grid | 16 wide x 12 high | Fixed |
 | Hall alarms per training map | 0 to `N_max` | — |
 | `N_max` | 2 | 0 to 3 |
@@ -248,7 +262,7 @@ Every number below lives in a Hydra config file, and the code holds none of them
 The learning side is the **MARL book's codebase** (Albrecht, Christianos & Schäfer, 2024), forked into the project and cited in the README and the report. We take it as it comes: IA2C, MAA2C, MAPPO and QMIX, Hydra configs, CSV or Weights & Biases logging, checkpoints, the evaluation script, and imageio video.
 
 - **Environment API**: Gymnasium, below 1.0 as the codebase pins it, written in the codebase's style: tuple observation spaces, a list of rewards (one per agent), and masks in `info["action_mask"]`.
-- **Libraries**: Python 3.12.10, Black, flake8, pytest (required). Optional: pygame-ce (live window) and scipy. **Not used: PettingZoo.**
+- **Libraries**: Python 3.12.10, numpy, Black, flake8, pytest (required). Optional: pygame-ce (live window) and scipy. **Not used: PettingZoo.**
 - **Compute**: Ethan's PC with an RTX 5070.
 
 Changes we make inside the codebase:
@@ -326,12 +340,12 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 
 ## Open design questions (not decided yet; do not assume an answer in code)
 
-- [ ] Where the forked codebase, the environment code and the tests live in the repo
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
 - [x] Where the environment code and tests live in the repo (decided):
   - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
+  - `heist_env/maps/`: the map files (`baseline.txt`, and the evaluation maps when they exist), shipped with the package.
   - `tests/`: pytest tests for `heist_env`.
   - `configs/env/`: our Hydra env configs, added on top of the codebase's with `--config-dir configs`.
   - `pyproject.toml`: makes `heist_env` installable (`pip install -e .`) and excludes `codebase/` from Black.
