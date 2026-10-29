@@ -1,0 +1,197 @@
+import numpy as np
+import pytest
+
+from heist_env.actions import CommunicatorAction, HackerAction, MOVES, ThiefAction
+from heist_env.agents import Agent
+from heist_env.masks import action_masks
+from heist_env.radio import HACKER_MESSAGES, THIEF_MESSAGES
+
+PAINTING = (5, 5)
+EXIT = (0, 1)
+
+# The painting's alarm zone with r = 1: the 3x3 square around the painting.
+PAINTING_ZONE = frozenset(
+    (PAINTING[0] + d_row, PAINTING[1] + d_col)
+    for d_row in (-1, 0, 1)
+    for d_col in (-1, 0, 1)
+)
+
+# Both ground agents on plain floor away from the painting, exit and zone.
+DEFAULTS = dict(
+    thief_position=(8, 8),
+    hacker_position=(8, 2),
+    carrying=False,
+    holding=False,
+    thief_exited=False,
+    hacker_exited=False,
+    painting=PAINTING,
+    exit_cell=EXIT,
+    alarm_zones=(PAINTING_ZONE,),
+    no_communication=False,
+)
+
+
+def masks(**changes):
+    """
+    Return the three masks for the default situation with some inputs changed.
+
+    Parameters:
+        changes: The action_masks inputs to change from DEFAULTS.
+
+    Returns:
+        list: The thief's, hacker's and communicator's masks.
+    """
+    return action_masks(**{**DEFAULTS, **changes})
+
+
+def valid(mask, actions):
+    """
+    Return the set of valid actions in a mask, as members of the action enum.
+
+    Parameters:
+        mask: One agent's boolean mask.
+        actions: That agent's action enum.
+
+    Returns:
+        set: The actions the mask allows.
+    """
+    return {actions(i) for i in np.flatnonzero(mask)}
+
+
+def test_masks_have_one_entry_per_action_in_agent_order():
+    """
+    Test that action_masks returns three boolean arrays in Agent order, with 10,
+    12 and 10 entries.
+    """
+    result = masks()
+
+    assert [m.shape for m in result] == [(10,), (12,), (10,)]
+    assert all(m.dtype == bool for m in result)
+    assert len(result[Agent.HACKER]) == len(HackerAction)
+
+
+def test_moves_are_never_masked():
+    """
+    Test that UP, DOWN, LEFT, RIGHT and STAY are valid even next to a wall,
+    since moving into a wall leaves the agent where it is.
+    """
+    # (0, 0) is a corner, so two of the moves walk into the border.
+    thief, hacker, _ = masks(thief_position=(0, 0), hacker_position=(0, 0))
+
+    for action in MOVES:
+        assert thief[action] and hacker[action]
+
+
+def test_default_situation():
+    """
+    Test the masks away from the painting, exit and zones: moves and reports for
+    both ground agents, and every communicator action.
+    """
+    thief, hacker, communicator = masks()
+
+    assert valid(thief, ThiefAction) == set(MOVES) | set(THIEF_MESSAGES)
+    assert valid(hacker, HackerAction) == set(MOVES) | set(HACKER_MESSAGES)
+    assert communicator.all()
+
+
+def test_steal_only_for_the_thief_on_the_painting_while_not_carrying():
+    """
+    Test that STEAL is valid only when the thief is on the painting cell and is
+    not already carrying it.
+    """
+    assert not masks()[Agent.THIEF][ThiefAction.STEAL]
+    assert masks(thief_position=PAINTING)[Agent.THIEF][ThiefAction.STEAL]
+    assert not masks(thief_position=PAINTING, carrying=True)[Agent.THIEF][
+        ThiefAction.STEAL
+    ]
+
+
+def test_exit_only_on_the_exit_cell():
+    """
+    Test that EXIT is valid only on the exit cell, for both ground agents.
+    """
+    thief, hacker, _ = masks()
+    assert not thief[ThiefAction.EXIT] and not hacker[HackerAction.EXIT]
+
+    thief, hacker, _ = masks(thief_position=EXIT, hacker_position=EXIT)
+    assert thief[ThiefAction.EXIT] and hacker[HackerAction.EXIT]
+
+
+def test_hack_and_trip_only_inside_an_alarm_zone():
+    """
+    Test that the hacker's HACK and TRIP are valid only inside an alarm zone,
+    and TRIP only while not holding.
+    """
+    outside = masks()[Agent.HACKER]
+    assert not outside[HackerAction.HACK] and not outside[HackerAction.TRIP]
+
+    # (4, 4) is the corner of the painting's 3x3 zone.
+    inside = masks(hacker_position=(4, 4))[Agent.HACKER]
+    assert inside[HackerAction.HACK] and inside[HackerAction.TRIP]
+
+    holding = masks(hacker_position=(4, 4), holding=True)[Agent.HACKER]
+    assert not holding[HackerAction.TRIP]
+
+
+def test_hack_and_trip_work_in_any_alarm_zone():
+    """
+    Test that a hall alarm's zone counts as well as the painting's.
+    """
+    hall_zone = frozenset({(8, 1), (8, 2), (8, 3)})
+    hacker = masks(alarm_zones=(PAINTING_ZONE, hall_zone))[Agent.HACKER]
+
+    assert hacker[HackerAction.HACK] and hacker[HackerAction.TRIP]
+
+
+def test_release_only_while_holding():
+    """
+    Test that RELEASE is masked while the hacker is not holding, since there is
+    nothing to release.
+    """
+    assert not masks(hacker_position=(4, 4))[Agent.HACKER][HackerAction.RELEASE]
+
+
+def test_a_holding_hacker_can_only_hack_or_release():
+    """
+    Test that while the hacker holds an alarm, its only valid actions are HACK
+    and RELEASE: no moves, no TRIP, no EXIT and no messages.
+    """
+    hacker = masks(hacker_position=(4, 4), holding=True)[Agent.HACKER]
+
+    assert valid(hacker, HackerAction) == {HackerAction.HACK, HackerAction.RELEASE}
+
+
+@pytest.mark.parametrize(
+    "agent, actions, exited",
+    [
+        (Agent.THIEF, ThiefAction, "thief_exited"),
+        (Agent.HACKER, HackerAction, "hacker_exited"),
+    ],
+    ids=["thief", "hacker"],
+)
+def test_an_exited_agent_cannot_move_or_transmit(agent, actions, exited):
+    """
+    Test that a ground agent that has exited after the steal can no longer move
+    or use the radio. It keeps only STAY, so its mask is never empty.
+
+    Which action stays valid is an open question in CLAUDE.md; update this test
+    when it is settled.
+    """
+    mask = masks(carrying=True, **{exited: True})[agent]
+
+    assert valid(mask, actions) == {actions.STAY}
+
+
+def test_no_communication_masks_every_message_action():
+    """
+    Test that with the no_communication switch on, every REPORT_* action is
+    masked and the communicator can only choose SILENT.
+    """
+    thief, hacker, communicator = masks(no_communication=True)
+
+    assert not any(thief[a] for a in THIEF_MESSAGES)
+    assert not any(hacker[a] for a in HACKER_MESSAGES)
+    assert valid(communicator, CommunicatorAction) == {CommunicatorAction.SILENT}
+
+    # Moves are unaffected.
+    assert all(thief[a] and hacker[a] for a in MOVES)
