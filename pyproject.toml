@@ -6,13 +6,16 @@ build-backend = "setuptools.build_meta"
 name = "heist-env"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["gymnasium<1.0.0"]
+dependencies = ["gymnasium<1.0.0", "numpy"]
 
 [project.optional-dependencies]
 dev = ["pytest", "black", "flake8"]
 
 [tool.setuptools]
-packages = ["heist_env"]
+packages = ["heist_env", "heist_env.maps"]
+
+[tool.setuptools.package-data]
+"heist_env.maps" = ["*.txt"]
 
 [tool.black]
 extend-exclude = "^/codebase/"

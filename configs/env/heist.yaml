@@ -1,0 +1,4 @@
+name: heist_env:Heist-v0
+painting_min_distance: 10
+min_map_size: [10, 10] # (width, height)
+max_map_size: [16, 12] # (width, height)

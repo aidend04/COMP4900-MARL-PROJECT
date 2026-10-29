@@ -1,0 +1,323 @@
+from collections import deque
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from importlib import resources
+from pathlib import Path
+from types import MappingProxyType
+from typing import Optional, Sequence
+
+import numpy as np
+
+from heist_env.tiles import Tile, is_walkable
+
+# Map character to tile type. The map file format is a simple ASCII art grid.
+CHAR_TO_TILE = MappingProxyType(
+    {
+        ".": Tile.FLOOR,
+        "#": Tile.WALL,
+        "E": Tile.ENTRANCE_EXIT,
+        "P": Tile.PAINTING,
+        "A": Tile.ALARM,
+    }
+)
+
+# Up, down, left, right as (row, col) steps.
+MOVES = ((-1, 0), (1, 0), (0, -1), (0, 1))
+
+
+@dataclass(frozen=True)
+class GridMap:
+    """
+    A loaded map. Every position is (row, col).
+
+    alarms lists every alarm, the painting's alarm first. The painting's alarm
+    sits on the painting cell, which stays PAINTING in the grid.
+
+    guard_start is set only on the baseline map. On every other map it is None,
+    and the guard spawns at random at least D_min steps from the entrance.
+    """
+
+    grid: np.ndarray
+    entrance: tuple[int, int]
+    painting: tuple[int, int]
+    alarms: tuple[tuple[int, int], ...]
+    guard_start: Optional[tuple[int, int]] = None
+
+    # Override == and hash so GridMap is comparable and hashable (np.ndarray is not).
+    def _positions(self) -> tuple:
+        return (self.entrance, self.painting, self.alarms, self.guard_start)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, GridMap):
+            return NotImplemented
+        return (
+            np.array_equal(self.grid, other.grid)
+            and self._positions() == other._positions()
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.grid.shape, self.grid.tobytes(), self._positions()))
+
+
+def bfs_distances(grid: np.ndarray, start: tuple[int, int]) -> np.ndarray:
+    """
+    Return the shortest-path steps from start to every cell, or -1 if unreachable.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        start: (row, col) of the starting cell.
+
+    Returns:
+        2D array of the same shape as grid, with distances
+        or -1 for unreachable from start.
+    """
+    # Create grid of distances
+    distances = np.full(grid.shape, -1, dtype=np.int32)
+    distances[start] = 0
+
+    # Breadth-first search from start
+    queue = deque([start])
+    height, width = grid.shape
+
+    while queue:
+        # Take oldest cell from the queue
+        row, col = queue.popleft()
+
+        for d_row, d_col in MOVES:
+            nxt_cell = (row + d_row, col + d_col)
+
+            if not (0 <= nxt_cell[0] < height and 0 <= nxt_cell[1] < width):
+                continue
+
+            if distances[nxt_cell] != -1 or not is_walkable(grid[nxt_cell]):
+                continue
+
+            distances[nxt_cell] = distances[row, col] + 1
+
+            queue.append(nxt_cell)
+
+    return distances
+
+
+def furthest_floor_cell(
+    grid: np.ndarray, from_entrance: np.ndarray, from_painting: np.ndarray
+) -> Optional[tuple[int, int]]:
+    """
+    Return the floor cell furthest from both the entrance and the painting.
+
+    "Furthest from both" means the largest min(distance to entrance, distance to
+    painting). Ties go to the larger sum of the two, then the lowest row, then
+    the lowest column, so the answer never changes between runs.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        from_entrance: 2D array of distances from the entrance, or -1
+        from_painting: 2D array of distances from the painting, or -1
+
+    Returns:
+        (row, col) of the furthest floor cell, or None if no floor cells are found.
+    """
+    best_cell, best_rank = None, None
+
+    # For each floor cell, compute the distance to the entrance and painting,
+    # and compare to the best so far.
+    for row, col in np.argwhere(grid == Tile.FLOOR):
+        d_entrance, d_painting = from_entrance[row, col], from_painting[row, col]
+
+        if d_entrance < 0:
+            continue
+
+        # Get the rank of current cell. The rank is a tuple of:
+        # (min distance to entrance or painting, sum of distances, -row, -col).
+        rank = (min(d_entrance, d_painting), d_entrance + d_painting, -row, -col)
+
+        if best_rank is None or rank > best_rank:
+            best_cell, best_rank = (int(row), int(col)), rank
+
+    return best_cell
+
+
+def _only_cell(grid: np.ndarray, tile: Tile, name: str) -> tuple[int, int]:
+    """
+    Return the position of the single cell of this type, or raise.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        tile: The Tile type to find.
+        name: Name of the tile type for error messages.
+
+    Returns:
+        (row, col) of the single cell of this type.
+    """
+    cells = np.argwhere(grid == tile)
+
+    if len(cells) != 1:
+        raise ValueError(f"a map needs exactly one {name}, found {len(cells)}")
+
+    return int(cells[0][0]), int(cells[0][1])
+
+
+def parse_map(
+    text: str,
+    painting_min_distance: int,
+    min_map_size: Sequence[int],
+    max_map_size: Sequence[int],
+) -> GridMap:
+    """
+    Build a GridMap from map-file text, checking every map rule.
+
+    Parameters:
+        text: The map file text.
+        painting_min_distance: Minimum distance from entrance to painting.
+        min_map_size: Smallest allowed (width, height).
+        max_map_size: Largest allowed (width, height).
+
+    Returns:
+        A GridMap object representing the parsed map.
+    """
+
+    # Read the map text. Blank lines are trimmed from the start and end only, so a
+    # blank line between rows fails the row-length check instead of vanishing.
+    lines = [line.rstrip() for line in text.splitlines()]
+
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+
+    if not lines:
+        raise ValueError("the map is empty")
+
+    width, height = len(lines[0]), len(lines)
+
+    if any(len(line) != width for line in lines):
+        raise ValueError("map rows are not all the same length")
+
+    # Check that the map is within the allowed size limits.
+    (min_width, min_height), (max_width, max_height) = min_map_size, max_map_size
+
+    if not (min_width <= width <= max_width and min_height <= height <= max_height):
+        raise ValueError(
+            f"a map must be {min_width}x{min_height} to {max_width}x{max_height}, "
+            f"this one is {width}x{height}"
+        )
+
+    # Create the grid array and fill it with tile values
+    grid = np.empty((height, width), dtype=np.int8)
+
+    for row, line in enumerate(lines):
+        for col, char in enumerate(line):
+            if char not in CHAR_TO_TILE:
+                raise ValueError(f"unknown character {char!r} at row {row}, col {col}")
+            grid[row, col] = CHAR_TO_TILE[char]
+
+    # Make sure that there is only one entrance and one painting
+    # Check that the entrance is on the edge of the map
+    entrance = _only_cell(grid, Tile.ENTRANCE_EXIT, "entrance")
+
+    if entrance[0] not in (0, height - 1) and entrance[1] not in (0, width - 1):
+        raise ValueError(f"the entrance at {entrance} is not on the edge")
+
+    painting = _only_cell(grid, Tile.PAINTING, "painting")
+
+    # Make sure the painting is reachable from the entrance
+    # and meets the minimum distance requirement
+    from_entrance = bfs_distances(grid, entrance)
+    painting_distance = int(from_entrance[painting])
+
+    if painting_distance < 0:
+        raise ValueError("the painting cannot be reached from the entrance")
+
+    if painting_distance < painting_min_distance:
+        raise ValueError(
+            f"the painting is {painting_distance} steps from the entrance, "
+            f"it must be at least {painting_min_distance}"
+        )
+
+    hall_alarms = tuple((int(r), int(c)) for r, c in np.argwhere(grid == Tile.ALARM))
+
+    # TODO: check alarm requirements do not pass > N_Max
+
+    grid.flags.writeable = False
+
+    return GridMap(grid, entrance, painting, (painting, *hall_alarms))
+
+
+def load_map(
+    path: str | Path,
+    painting_min_distance: int,
+    min_map_size: Sequence[int],
+    max_map_size: Sequence[int],
+) -> GridMap:
+    """
+    Load a map file from disk.
+
+    Parameters:
+        path: Path to the map file.
+        painting_min_distance: Minimum distance from entrance to painting.
+        min_map_size: Smallest allowed (width, height).
+        max_map_size: Largest allowed (width, height).
+
+    Returns:
+        A GridMap object representing the parsed map.
+
+    Raises:
+        ValueError: If the map is invalid or does not meet the requirements.
+        FileNotFoundError: If the map file is not found.
+    """
+    # utf-8-sig reads the same on every platform
+    text = Path(path).read_text(encoding="utf-8-sig")
+    return parse_map(text, painting_min_distance, min_map_size, max_map_size)
+
+
+def load_baseline_map(
+    painting_min_distance: int,
+    min_map_size: Sequence[int],
+    max_map_size: Sequence[int],
+) -> GridMap:
+    """
+    Load the fixed 10x10 baseline map that ships with the package.
+
+    The map is parsed once per set of limits and then reused, which is safe
+    because a GridMap and its grid are read-only.
+
+    Parameters:
+        painting_min_distance: Minimum distance from entrance to painting.
+        min_map_size: Smallest allowed (width, height).
+        max_map_size: Largest allowed (width, height).
+
+    Returns:
+        A GridMap object representing the parsed baseline map.
+
+    Raises:
+        ValueError: If the map is invalid or does not meet the requirements.
+        FileNotFoundError: If the baseline map file is not found.
+    """
+    # Hydra passes lists, which cannot be cache keys, so turn them into tuples
+    return _load_baseline_map(
+        painting_min_distance, tuple(min_map_size), tuple(max_map_size)
+    )
+
+
+@lru_cache
+def _load_baseline_map(
+    painting_min_distance: int,
+    min_map_size: tuple[int, int],
+    max_map_size: tuple[int, int],
+) -> GridMap:
+    baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
+    text = baseline.read_text(encoding="utf-8-sig")
+    grid_map = parse_map(text, painting_min_distance, min_map_size, max_map_size)
+
+    # Only the baseline map has a fixed guard start: the floor cell furthest from
+    # both the entrance and the painting
+    guard_start = furthest_floor_cell(
+        grid_map.grid,
+        bfs_distances(grid_map.grid, grid_map.entrance),
+        bfs_distances(grid_map.grid, grid_map.painting),
+    )
+
+    if guard_start is None:
+        raise ValueError("the map has no floor cells for the guard to start on")
+
+    return replace(grid_map, guard_start=guard_start)
