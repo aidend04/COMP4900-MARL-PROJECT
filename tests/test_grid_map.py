@@ -167,6 +167,18 @@ def test_good_map_parses():
     parse_map("\n".join(GOOD), **LIMITS)
 
 
+def test_only_the_baseline_has_a_guard_start(tmp_path):
+    """
+    Test that a parsed or loaded map has no fixed guard start, since the guard
+    spawns at random on every map except the baseline.
+    """
+    path = tmp_path / "map.txt"
+    path.write_text("\n".join(GOOD))
+
+    assert parse_map("\n".join(GOOD), **LIMITS).guard_start is None
+    assert load_map(path, **LIMITS).guard_start is None
+
+
 # Bad map variants, each with a single error, and the expected error message substring.
 @pytest.mark.parametrize(
     "text, message",

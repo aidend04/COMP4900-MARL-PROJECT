@@ -1,8 +1,8 @@
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
-from functools import lru_cache
 from types import MappingProxyType
 from typing import Optional, Sequence
 
@@ -32,13 +32,16 @@ class GridMap:
 
     alarms lists every alarm, the painting's alarm first. The painting's alarm
     sits on the painting cell, which stays PAINTING in the grid.
+
+    guard_start is set only on the baseline map. On every other map it is None,
+    and the guard spawns at random at least D_min steps from the entrance.
     """
 
     grid: np.ndarray
     entrance: tuple[int, int]
     painting: tuple[int, int]
     alarms: tuple[tuple[int, int], ...]
-    guard_start: tuple[int, int]
+    guard_start: Optional[tuple[int, int]] = None
 
     # Override == and hash so GridMap is comparable and hashable (np.ndarray is not).
     def _positions(self) -> tuple:
@@ -233,17 +236,11 @@ def parse_map(
 
     hall_alarms = tuple((int(r), int(c)) for r, c in np.argwhere(grid == Tile.ALARM))
 
-    # Find the floor cell furthest from both the entrance and the painting
-    guard_start = furthest_floor_cell(
-        grid, from_entrance, bfs_distances(grid, painting)
-    )
-
-    if guard_start is None:
-        raise ValueError("the map has no floor cells for the guard to start on")
+    # TODO: check alarm requirements do not pass > N_Max
 
     grid.flags.writeable = False
 
-    return GridMap(grid, entrance, painting, (painting, *hall_alarms), guard_start)
+    return GridMap(grid, entrance, painting, (painting, *hall_alarms))
 
 
 def load_map(
@@ -310,4 +307,17 @@ def _load_baseline_map(
 ) -> GridMap:
     baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
     text = baseline.read_text(encoding="utf-8-sig")
-    return parse_map(text, painting_min_distance, min_map_size, max_map_size)
+    grid_map = parse_map(text, painting_min_distance, min_map_size, max_map_size)
+
+    # Only the baseline map has a fixed guard start: the floor cell furthest from
+    # both the entrance and the painting
+    guard_start = furthest_floor_cell(
+        grid_map.grid,
+        bfs_distances(grid_map.grid, grid_map.entrance),
+        bfs_distances(grid_map.grid, grid_map.painting),
+    )
+
+    if guard_start is None:
+        raise ValueError("the map has no floor cells for the guard to start on")
+
+    return replace(grid_map, guard_start=guard_start)
