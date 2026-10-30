@@ -1,17 +1,10 @@
 import numpy as np
 import pytest
+from limits import LIMITS
 
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.grid_map import parse_map
 from heist_env.tiles import Tile
-
-# The same limits as configs/env/heist.yaml.
-LIMITS = dict(
-    painting_min_distance=10,
-    min_map_size=(10, 10),
-    max_map_size=(16, 12),
-    n_max_hall_alarms=2,
-)
 
 # A valid 10x10 map with one hall alarm at (3, 3).
 MAP = [
