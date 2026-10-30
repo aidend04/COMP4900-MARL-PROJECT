@@ -126,9 +126,9 @@ def test_nothing_sent_means_none_everywhere(thief_action, hacker_action):
         thief_action, hacker_action, CommunicatorAction.SILENT, full_duplex=False
     )
 
-    assert result.thief_receives == Message.NONE
-    assert result.hacker_receives == Message.NONE
-    assert result.communicator_receives == (Message.NONE, Message.NONE)
+    assert result.thief_rx == Message.NONE
+    assert result.hacker_rx == Message.NONE
+    assert result.communicator_rx == (Message.NONE, Message.NONE)
     assert result.sent == (False, False, False)
     assert result.dropped == (False, False, False)
 
@@ -143,8 +143,8 @@ def test_a_thief_report_reaches_the_communicator_on_the_thief_line(report):
         report, HackerAction.STAY, CommunicatorAction.SILENT, full_duplex=False
     )
 
-    assert result.communicator_receives == (THIEF_MESSAGES[report], Message.NONE)
-    assert result.hacker_receives == Message.NONE
+    assert result.communicator_rx == (THIEF_MESSAGES[report], Message.NONE)
+    assert result.hacker_rx == Message.NONE
 
 
 @pytest.mark.parametrize("report", list(HACKER_MESSAGES))
@@ -157,8 +157,8 @@ def test_a_hacker_report_reaches_the_communicator_on_the_hacker_line(report):
         ThiefAction.STAY, report, CommunicatorAction.SILENT, full_duplex=False
     )
 
-    assert result.communicator_receives == (Message.NONE, HACKER_MESSAGES[report])
-    assert result.thief_receives == Message.NONE
+    assert result.communicator_rx == (Message.NONE, HACKER_MESSAGES[report])
+    assert result.thief_rx == Message.NONE
 
 
 def test_both_ground_agents_can_report_in_the_same_step():
@@ -173,7 +173,7 @@ def test_both_ground_agents_can_report_in_the_same_step():
         full_duplex=False,
     )
 
-    assert result.communicator_receives == (Message.REPORT_ALARM, Message.REPORT_GUARD)
+    assert result.communicator_rx == (Message.REPORT_ALARM, Message.REPORT_GUARD)
     assert result.sent == (True, True, False)
     assert result.dropped == (False, False, False)
 
@@ -190,14 +190,14 @@ def test_the_communicator_reaches_only_the_agent_it_picked(action):
     )
 
     received = {
-        Agent.THIEF: result.thief_receives,
-        Agent.HACKER: result.hacker_receives,
+        Agent.THIEF: result.thief_rx,
+        Agent.HACKER: result.hacker_rx,
     }
     other = Agent.HACKER if receiver is Agent.THIEF else Agent.THIEF
 
     assert received[receiver] == message
     assert received[other] == Message.NONE
-    assert result.communicator_receives == (Message.NONE, Message.NONE)
+    assert result.communicator_rx == (Message.NONE, Message.NONE)
     assert result.sent == (False, False, True)
 
 
@@ -214,8 +214,8 @@ def test_a_collision_drops_both_messages_on_that_line():
         full_duplex=False,
     )
 
-    assert result.thief_receives == Message.DROPPED
-    assert result.communicator_receives == (Message.DROPPED, Message.NONE)
+    assert result.thief_rx == Message.DROPPED
+    assert result.communicator_rx == (Message.DROPPED, Message.NONE)
 
 
 def test_a_collision_leaves_the_other_line_alone():
@@ -230,9 +230,9 @@ def test_a_collision_leaves_the_other_line_alone():
         full_duplex=False,
     )
 
-    assert result.hacker_receives == Message.DROPPED
-    assert result.thief_receives == Message.NONE
-    assert result.communicator_receives == (Message.REPORT_DONE, Message.DROPPED)
+    assert result.hacker_rx == Message.DROPPED
+    assert result.thief_rx == Message.NONE
+    assert result.communicator_rx == (Message.REPORT_DONE, Message.DROPPED)
 
 
 def test_no_collision_when_the_communicator_uses_the_other_line():
@@ -247,9 +247,9 @@ def test_no_collision_when_the_communicator_uses_the_other_line():
         full_duplex=False,
     )
 
-    assert result.communicator_receives == (Message.REPORT_ALARM, Message.NONE)
-    assert result.hacker_receives == Message.GO_ALARM
-    assert result.thief_receives == Message.NONE
+    assert result.communicator_rx == (Message.REPORT_ALARM, Message.NONE)
+    assert result.hacker_rx == Message.GO_ALARM
+    assert result.thief_rx == Message.NONE
     assert result.dropped == (False, False, False)
 
 
@@ -265,8 +265,8 @@ def test_full_duplex_never_drops():
         full_duplex=True,
     )
 
-    assert result.thief_receives == Message.GO_EXIT
-    assert result.communicator_receives == (Message.REPORT_ALARM, Message.NONE)
+    assert result.thief_rx == Message.GO_EXIT
+    assert result.communicator_rx == (Message.REPORT_ALARM, Message.NONE)
     assert result.dropped == (False, False, False)
 
 
@@ -326,4 +326,4 @@ def test_line_result_is_read_only():
     )
 
     with pytest.raises(dataclasses.FrozenInstanceError):
-        result.thief_receives = Message.DROPPED
+        result.thief_rx = Message.DROPPED

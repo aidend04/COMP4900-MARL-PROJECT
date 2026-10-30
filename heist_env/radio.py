@@ -8,6 +8,8 @@ from heist_env.agents import Agent
 
 # Imports go one way: agents <- actions <- radio <- masks.
 
+# Naming: tx is a message an agent transmits, rx is one it receives.
+
 
 class Message(IntEnum):
     """
@@ -110,18 +112,18 @@ class LineResult:
     step function keeps this result until then.
 
     Attributes:
-        thief_receives: What arrives on the thief's line for the thief.
-        hacker_receives: What arrives on the hacker's line for the hacker.
-        communicator_receives: What arrives for the communicator, one per line:
+        thief_rx: What arrives on the thief's line for the thief.
+        hacker_rx: What arrives on the hacker's line for the hacker.
+        communicator_rx: What arrives for the communicator, one per line:
             (thief line, hacker line).
         sent: Whether each agent transmitted this step, in Agent order.
         dropped: Whether each agent's message was lost in a collision, in Agent
             order.
     """
 
-    thief_receives: Message
-    hacker_receives: Message
-    communicator_receives: tuple[Message, Message]
+    thief_rx: Message
+    hacker_rx: Message
+    communicator_rx: tuple[Message, Message]
     sent: tuple[bool, bool, bool]
     dropped: tuple[bool, bool, bool]
 
@@ -144,16 +146,16 @@ def _ground_message(
 
 
 def _resolve_line(
-    ground_message: Optional[Message],
-    communicator_message: Optional[Message],
+    ground_tx: Optional[Message],
+    communicator_tx: Optional[Message],
     full_duplex: bool,
 ) -> tuple[Message, Message, bool]:
     """
     Resolve one line's transmissions (requirements 6.4 and 6.9).
 
     Parameters:
-        ground_message: The message the ground agent sent this step, or None.
-        communicator_message: The message the communicator sent on this line
+        ground_tx: The message the ground agent sent this step, or None.
+        communicator_tx: The message the communicator sent on this line
             this step, or None.
         full_duplex: The full-duplex ablation switch (6.9).
 
@@ -161,22 +163,14 @@ def _resolve_line(
         (what the ground agent receives, what the communicator receives on this
         line, whether the line collided).
     """
-    collided = (
-        ground_message is not None
-        and communicator_message is not None
-        and not full_duplex
-    )
+    collided = ground_tx is not None and communicator_tx is not None and not full_duplex
     if collided:
         return Message.DROPPED, Message.DROPPED, True
 
     # Compare with None: Message.NONE is 0, so `or` would treat it as missing.
-    ground_receives = (
-        communicator_message if communicator_message is not None else Message.NONE
-    )
-    communicator_receives = (
-        ground_message if ground_message is not None else Message.NONE
-    )
-    return ground_receives, communicator_receives, False
+    ground_rx = communicator_tx if communicator_tx is not None else Message.NONE
+    communicator_rx = ground_tx if ground_tx is not None else Message.NONE
+    return ground_rx, communicator_rx, False
 
 
 def resolve_lines(
@@ -212,36 +206,36 @@ def resolve_lines(
         A LineResult with what each receiver gets and the sent and dropped flags.
     """
     # Each is a Message, or None if that agent didn't report.
-    thief_message = _ground_message(thief_action, THIEF_MESSAGES)
-    hacker_message = _ground_message(hacker_action, HACKER_MESSAGES)
+    thief_tx = _ground_message(thief_action, THIEF_MESSAGES)
+    hacker_tx = _ground_message(hacker_action, HACKER_MESSAGES)
 
     # The communicator's message and whose line it goes on. SILENT isn't in the
     # map, so it gives (None, None).
-    communicator_message, communication_line = COMMUNICATOR_MESSAGES.get(
+    communicator_tx, communication_line = COMMUNICATOR_MESSAGES.get(
         communicator_action, (None, None)
     )
 
-    thief_receives, communicator_from_thief, thief_collision = _resolve_line(
-        thief_message,
-        communicator_message if communication_line == Agent.THIEF else None,
+    thief_rx, communicator_rx_thief, thief_collision = _resolve_line(
+        thief_tx,
+        communicator_tx if communication_line == Agent.THIEF else None,
         full_duplex,
     )
-    hacker_receives, communicator_from_hacker, hacker_collision = _resolve_line(
-        hacker_message,
-        communicator_message if communication_line == Agent.HACKER else None,
+    hacker_rx, communicator_rx_hacker, hacker_collision = _resolve_line(
+        hacker_tx,
+        communicator_tx if communication_line == Agent.HACKER else None,
         full_duplex,
     )
 
     # The communicator transmits on one line only, so at most one collision can
     # involve it: if either line collided, its message was the one lost there.
     return LineResult(
-        thief_receives=thief_receives,
-        hacker_receives=hacker_receives,
-        communicator_receives=(communicator_from_thief, communicator_from_hacker),
+        thief_rx=thief_rx,
+        hacker_rx=hacker_rx,
+        communicator_rx=(communicator_rx_thief, communicator_rx_hacker),
         sent=(
-            thief_message is not None,
-            hacker_message is not None,
-            communicator_message is not None,
+            thief_tx is not None,
+            hacker_tx is not None,
+            communicator_tx is not None,
         ),
         dropped=(
             thief_collision,
