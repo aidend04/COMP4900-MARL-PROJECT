@@ -100,7 +100,9 @@ MOVES = MappingProxyType(
 
 
 def move(
-    grid: np.ndarray, position: tuple[int, int], action: GroundAgentAction
+    grid: np.ndarray,
+    position: tuple[int, int],
+    action: GroundAgentAction,
 ) -> tuple[int, int]:
     """
     Return a ground agent's position after a move action (card "Moving").

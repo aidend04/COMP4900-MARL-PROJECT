@@ -1,4 +1,5 @@
 import pytest
+from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.actions import (
     MOVES,
@@ -12,6 +13,15 @@ from heist_env.actions import (
     steal,
 )
 from heist_env.grid_map import parse_map
+
+# The same limits as configs/env/heist.yaml.
+GRID = parse_map(
+    "\n".join(MAP),
+    painting_min_distance=10,
+    min_map_size=(10, 10),
+    max_map_size=(16, 12),
+    n_max_hall_alarms=2,
+).grid
 
 # The expected IDs are copied from the Action IDs table in CLAUDE.md.
 
@@ -132,31 +142,6 @@ def test_moves_is_read_only():
     """
     with pytest.raises(TypeError):
         MOVES[ThiefAction.UP] = (0, 0)
-
-
-# A valid 10x10 map: the entrance on the left border at (1, 0), a hall alarm at
-# (3, 3) and the painting at (8, 8).
-MAP = [
-    "##########",
-    "E........#",
-    "#........#",
-    "#..A.....#",
-    "#........#",
-    "#........#",
-    "#........#",
-    "#........#",
-    "#.......P#",
-    "##########",
-]
-ENTRANCE, HALL_ALARM, PAINTING = (1, 0), (3, 3), (8, 8)
-
-GRID = parse_map(
-    "\n".join(MAP),
-    painting_min_distance=10,
-    min_map_size=(10, 10),
-    max_map_size=(16, 12),
-    n_max_hall_alarms=2,
-).grid
 
 
 # Moving
