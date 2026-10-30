@@ -1,25 +1,11 @@
 import numpy as np
 import pytest
 from limits import LIMITS
+from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.grid_map import parse_map
 from heist_env.tiles import Tile
-
-# A valid 10x10 map with one hall alarm at (3, 3).
-MAP = [
-    "##########",
-    "E........#",
-    "#........#",
-    "#..A.....#",
-    "#........#",
-    "#........#",
-    "#........#",
-    "#........#",
-    "#.......P#",
-    "##########",
-]
-ENTRANCE, PAINTING, HALL_ALARM = (1, 0), (8, 8), (3, 3)
 
 
 @pytest.fixture
