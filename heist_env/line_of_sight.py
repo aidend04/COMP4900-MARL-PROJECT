@@ -1,5 +1,7 @@
 """Line of sight functionality for the heist environment."""
 
+from collections.abc import Sequence
+
 import numpy as np
 
 from heist_env.tiles import Tile
@@ -9,7 +11,7 @@ from heist_env.tiles import Tile
 BLOCKING_TILES = frozenset({Tile.WALL, Tile.PADDING})
 
 
-def bresenham_line(a: tuple, b: tuple) -> list[tuple[int, int]]:
+def bresenham_line(a: Sequence[int], b: Sequence[int]) -> list[tuple[int, int]]:
     """
     Take two points a and b, and return the cells that a line between them
     passes through.
@@ -62,10 +64,10 @@ def _blocks(grid: np.ndarray, row: int, col: int) -> bool:
     height, width = grid.shape
     if not (0 <= row < height and 0 <= col < width):
         return True
-    return grid[row][col] in BLOCKING_TILES
+    return grid[row, col] in BLOCKING_TILES
 
 
-def has_line_of_sight(grid: np.ndarray, a: tuple[int, int], b: tuple[int, int]) -> bool:
+def has_line_of_sight(grid: np.ndarray, a: Sequence[int], b: Sequence[int]) -> bool:
     """
     Check if there is a line of sight between two points a and b in the grid.
 
