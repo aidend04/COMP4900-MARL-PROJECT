@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from limits import LIMITS
 
 from heist_env.grid_map import (
     GridMap,
@@ -10,23 +11,7 @@ from heist_env.grid_map import (
 )
 from heist_env.tiles import Tile
 
-MIN_DISTANCE = 10
-
-# The same limits as configs/env/heist.yaml.
-LIMITS = dict(
-    painting_min_distance=MIN_DISTANCE,
-    min_map_size=(10, 10),
-    max_map_size=(16, 12),
-    n_max_hall_alarms=2,
-)
-
-
-@pytest.fixture
-def baseline():
-    """
-    Fixture to load the baseline map for testing.
-    """
-    return load_baseline_map(**LIMITS)
+MIN_DISTANCE = LIMITS["painting_min_distance"]
 
 
 # Baseline Tests
