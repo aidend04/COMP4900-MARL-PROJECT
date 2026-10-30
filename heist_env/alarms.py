@@ -28,30 +28,42 @@ class AlarmState(IntEnum):
 
 
 def alarm_radius(
-    width: int, height: int, *, small: int, large: int, max_side: int
+    map_width: int,
+    map_height: int,
+    *,
+    small: int,
+    large: int,
+    max_side: int,
 ) -> int:
     """
     Return the zone radius r for a map of this size.
 
     Parameters:
-        width: Map width in cells (unpadded).
-        height: Map height in cells (unpadded).
+        map_width: Map width in cells (unpadded).
+        map_height: Map height in cells (unpadded).
         small: The radius when both sides are max_side or less
             (alarm_radius_small in the config).
-        large: The radius when either side is wider (alarm_radius_large).
+        large: The radius when either side is wider
+            (alarm_radius_large).
         max_side: The largest side that still gets the small radius
             (alarm_radius_max_side).
 
     Returns:
         The zone radius r.
     """
-    # TODO (Ethan, Alarm Radius): small when both sides are max_side or less,
-    # otherwise large. One comparison on max(width, height) is enough.
-    raise NotImplementedError
+
+    # The radius is small when both sides are max_side or less, and large
+    # otherwise.
+    if max(map_width, map_height) <= max_side:
+        return small
+    else:
+        return large
 
 
 def alarm_zone(
-    grid: np.ndarray, alarm: Sequence[int], radius: int
+    grid: np.ndarray,
+    alarm: Sequence[int],
+    radius: int,
 ) -> frozenset[tuple[int, int]]:
     """
     Return the cells an alarm watches.
@@ -68,11 +80,31 @@ def alarm_zone(
     Returns:
         The (row, col) cells of the zone. The alarm's own cell is always in it.
     """
-    # TODO (Ethan, Alarm Radius): loop d_row and d_col over
-    # range(-radius, radius + 1). Skip a cell if it is off the grid or not
-    # walkable (is_walkable), and keep it only if has_line_of_sight from the
-    # alarm passes. Return the kept cells as a frozenset of int tuples.
-    raise NotImplementedError
+
+    alarm_coverage = set()
+
+    # loop over the square around the alarm, including the alarm's own cell
+    for d_row in range(-radius, radius + 1):
+        for d_col in range(-radius, radius + 1):
+            alarm_row, alarm_col = alarm
+            cell = (int(alarm_row) + d_row, int(alarm_col) + d_col)
+
+            # Skip if a cell is off the grid
+            if not (0 <= cell[0] < grid.shape[0] and 0 <= cell[1] < grid.shape[1]):
+                continue
+
+            # Skip if a cell is not walkable
+            if not is_walkable(grid[cell]):
+                continue
+
+            # Skip if a cell is not in line of sight of the alarm
+            if not has_line_of_sight(grid, alarm, cell):
+                continue
+
+            alarm_coverage.add(tuple(cell))
+
+    # Return a frozenset so the caller can use it as a dict key or set element.
+    return frozenset(alarm_coverage)
 
 
 class Alarms:
@@ -108,33 +140,54 @@ class Alarms:
         Raises:
             ValueError: If two zones share a cell.
         """
-        # TODO (Ethan, Alarm Radius): build self.positions and self.zones (one
-        # alarm_zone per alarm, in grid_map.alarms order) and raise ValueError
-        # if any two zones share a cell (zone_a & zone_b is not empty).
-        #
-        # TODO (Ethan, Armed): self.states starts all ARMED and self.alerts
-        # starts empty. Also keep one private flag per alarm, all False:
-        # "the thief has already been caught by this alarm on this visit".
-        raise NotImplementedError
+
+        self.positions = grid_map.alarms
+        self.zones = tuple(
+            alarm_zone(grid_map.grid, alarm, radius) for alarm in self.positions
+        )
+
+        # Check for any overlapping zones.
+        # Overlap means 2 alarms share at least one cell.
+        # (intersection of two sets is not empty)
+        for zone_a in self.zones:
+            for zone_b in self.zones:
+                if zone_a is not zone_b and zone_a & zone_b:
+                    raise ValueError("Alarm zones overlap.")
+
+        self.states = [AlarmState.ARMED] * len(self.positions)
+        self.alerts = []
+        self.thief_caught_flags = [False] * len(self.positions)
 
     def zone_at(self, cell: Sequence[int]) -> Optional[int]:
         """
-        Return the index of the alarm whose zone holds this cell, or None.
+        Find the alarm whose zone holds this cell, or None.
 
         Parameters:
             cell: (row, col) to look up.
+
+        Returns:
+            The index of the alarm whose zone contains this cell, or None if
+            it is not in any zone.
         """
-        # TODO (Ethan, Armed): zones never overlap, so the first match is the
-        # only one. Convert cell to an int tuple first, like bresenham_line.
-        raise NotImplementedError
+        cell = tuple(cell)
+
+        for index, zone in enumerate(self.zones):
+            if cell in zone:
+                return index
+
+        return None
 
     def begin_step(self) -> None:
         """
         Start a new step: every ALERT goes back to ARMED and alerts is cleared.
         Call before the hacker's HACK, RELEASE or TRIP (stage 4).
         """
-        # TODO (Ethan, Alert)
-        raise NotImplementedError
+
+        for index, state in enumerate(self.states):
+            if state == AlarmState.ALERT:
+                self.states[index] = AlarmState.ARMED
+
+        self.alerts.clear()
 
     def hack(self, index: int) -> None:
         """
@@ -146,8 +199,15 @@ class Alarms:
         Raises:
             ValueError: If the alarm is in ALERT (the mask should prevent this).
         """
-        # TODO (Ethan, Disabled)
-        raise NotImplementedError
+
+        # Check if the alarm is in ALERT state
+        if self.states[index] == AlarmState.ALERT:
+            raise ValueError("Cannot hack an alarm in ALERT state.")
+
+        # Set the alarm state to DISABLED
+        # and clear the thief caught flag for check_thief
+        self.states[index] = AlarmState.DISABLED
+        self.thief_caught_flags[index] = False
 
     def release(self, index: int) -> None:
         """
@@ -160,9 +220,15 @@ class Alarms:
         Raises:
             ValueError: If the alarm is not DISABLED.
         """
-        # TODO (Ethan, Disabled): back to ARMED, and clear the thief flag so a
-        # thief still inside sets it off at check_thief.
-        raise NotImplementedError
+
+        # Check if the alarm is DISABLED
+        if self.states[index] != AlarmState.DISABLED:
+            raise ValueError("Alarm is not DISABLED.")
+
+        # Set the alarm state back to ARMED
+        # and clear the thief caught flag for check_thief
+        self.states[index] = AlarmState.ARMED
+        self.thief_caught_flags[index] = False
 
     def trip(self, index: int) -> None:
         """
@@ -175,8 +241,16 @@ class Alarms:
         Raises:
             ValueError: If the alarm is not ARMED.
         """
-        # TODO (Ethan, Alert): ALERT, and add its position to alerts.
-        raise NotImplementedError
+
+        # Check if the alarm is ARMED
+        if self.states[index] != AlarmState.ARMED:
+            raise ValueError("Alarm is not ARMED.")
+
+        # Set the alarm to ALERT
+        self.states[index] = AlarmState.ALERT
+
+        # Add the alarm's position to alerts
+        self.alerts.append(self.positions[index])
 
     def check_thief(self, thief_position: Optional[Sequence[int]]) -> int:
         """
@@ -192,11 +266,37 @@ class Alarms:
         Returns:
             The number of alarms the thief set off, for -0.25 each.
         """
-        # TODO (Ethan, Armed, Alert): for each alarm:
-        #   - thief outside the zone (or None): clear the flag.
-        #   - thief inside, ARMED, flag clear: ALERT, add its position to
-        #     alerts, set the flag, count it.
-        #   - thief inside during ALERT (e.g. after a TRIP): set the flag, so
-        #     there is no alert next step when it is ARMED again.
-        #   - thief inside a DISABLED zone: leave the flag alone.
-        raise NotImplementedError
+
+        alarms_triggered = 0
+
+        for index, zone in enumerate(self.zones):
+            if thief_position is None or tuple(thief_position) not in zone:
+                # Thief is outside the zone, clear the flag.
+                self.thief_caught_flags[index] = False
+
+            else:
+                # Thief is inside the zone.
+                if (
+                    self.states[index] == AlarmState.ARMED
+                    and not self.thief_caught_flags[index]
+                ):
+                    # Alarm is ARMED and thief has not been caught yet.
+                    self.states[index] = AlarmState.ALERT
+                    self.thief_caught_flags[index] = True
+
+                    self.alerts.append(self.positions[index])
+
+                    alarms_triggered += 1
+
+                elif self.states[index] == AlarmState.ALERT:
+                    # Alarm is ALERT, set the flag to prevent future alerts.
+                    self.thief_caught_flags[index] = True
+
+                elif self.states[index] == AlarmState.DISABLED:
+                    # Alarm is DISABLED, remove the flag so that if the thief leaves
+                    # and re-enters or if the alarm is re-armed
+                    # with the thief still inside, it will go off at check_thief.
+                    self.thief_caught_flags[index] = False
+                    pass
+
+        return alarms_triggered
