@@ -1,0 +1,98 @@
+"""Line of sight functionality for the heist environment."""
+
+import numpy as np
+
+from heist_env.tiles import Tile
+
+# Cells that block a line of sight. Padding is not part of the map, so it blocks
+# like a wall.
+BLOCKING_TILES = frozenset({Tile.WALL, Tile.PADDING})
+
+
+def bresenham_line(a: tuple, b: tuple) -> list[tuple[int, int]]:
+    """
+    Take two points a and b, and return the cells that a line between them
+    passes through.
+
+    Parameters:
+        a: (row, col) of one end.
+        b: (row, col) of the other end.
+
+    Returns:
+        Ordered list of (row, col) cells, from the lower endpoint (the smaller
+        of a and b as a (row, col) tuple) to the other, so the order is the
+        same whichever end is passed first.
+    """
+
+    # Put the endpoints in a fixed order. Convert to int tuples first, so lists
+    # and numpy arrays sort the same way as tuples.
+    a, b = tuple(map(int, a)), tuple(map(int, b))
+    (r0, c0), (r1, c1) = sorted([a, b])
+
+    # Run standard integer Bresenham (Claude provided the algorithm)
+    d_col = abs(c1 - c0)
+    d_row = -abs(r1 - r0)
+
+    error = d_col + d_row
+
+    curr_row, curr_col = r0, c0
+    cells = [(r0, c0)]
+
+    while (curr_row, curr_col) != (r1, c1):
+        error2 = 2 * error
+
+        if error2 >= d_row:
+            error += d_row
+            curr_col += 1 if c0 < c1 else -1
+
+        if error2 <= d_col:
+            error += d_col
+            curr_row += 1 if r0 < r1 else -1
+
+        cells.append((curr_row, curr_col))
+
+    return cells
+
+
+def _blocks(grid: np.ndarray, row: int, col: int) -> bool:
+    """
+    Return True if the cell blocks a line of sight. Cells outside the grid count
+    as wall, so negative indices never wrap to the far side.
+    """
+    height, width = grid.shape
+    if not (0 <= row < height and 0 <= col < width):
+        return True
+    return grid[row][col] in BLOCKING_TILES
+
+
+def has_line_of_sight(grid: np.ndarray, a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """
+    Check if there is a line of sight between two points a and b in the grid.
+
+    Parameters:
+        grid: 2D array of Tile values. WALL and PADDING cells, and cells outside
+            the grid, block the line.
+        a: (row, col) of one end.
+        b: (row, col) of the other end.
+
+    Returns:
+        True if nothing blocks the line, otherwise False.
+    """
+
+    # Get a line
+    line = bresenham_line(a, b)
+    last = line[-1]
+
+    # Walk each step of the line once
+    for (r0, c0), (r1, c1) in zip(line, line[1:]):
+        # False if a cell between a and b is a wall, padding or off the grid
+        if (r1, c1) != last and _blocks(grid, r1, c1):
+            return False
+
+        # False if a diagonal step squeezes
+        # between two walls that touch at the corner
+        if abs(r1 - r0) == 1 and abs(c1 - c0) == 1:  # Diagonal step
+            if _blocks(grid, r0, c1) and _blocks(grid, r1, c0):
+                return False
+
+    return True
