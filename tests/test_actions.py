@@ -10,10 +10,14 @@ from heist_env.actions import (
     HackerAction,
     ThiefAction,
     exit_outcome,
+    hacker_alarm_action,
     move,
     steal,
 )
+from heist_env.agents import Agent
+from heist_env.alarms import Alarms, AlarmState
 from heist_env.grid_map import parse_map
+from heist_env.masks import action_masks
 
 GRID = parse_map("\n".join(MAP), **LIMITS).grid
 
@@ -274,3 +278,201 @@ def test_exit_outcomes_are_safe_and_early():
     Test that ExitOutcome has exactly two outcomes, SAFE and EARLY.
     """
     assert {o.name for o in ExitOutcome} == {"SAFE", "EARLY"}
+
+
+# HACK, RELEASE and TRIP
+
+# Hacker positions on the sample map with r = 1: inside the hall alarm's zone
+# (index 1, the 3x3 square around HALL_ALARM), inside the painting's zone (index
+# 0, cut to 4 cells by the walls), and outside every zone.
+IN_HALL_ZONE, IN_PAINTING_ZONE, OUTSIDE = (4, 4), (7, 7), (5, 5)
+HALL_INDEX, PAINTING_INDEX = 1, 0
+
+ALARM_ACTIONS = (HackerAction.HACK, HackerAction.RELEASE, HackerAction.TRIP)
+
+
+@pytest.fixture
+def alarms():
+    """
+    Fixture for fresh Alarms on the sample map with r = 1: the painting's alarm
+    (index 0) and the hall alarm (index 1), both ARMED.
+    """
+    return Alarms(parse_map("\n".join(MAP), **LIMITS), radius=1)
+
+
+def all_armed(alarms):
+    """
+    Return whether every alarm is ARMED and nothing has gone off this step.
+    """
+    return (
+        all(state == AlarmState.ARMED for state in alarms.states) and not alarms.alerts
+    )
+
+
+@pytest.mark.parametrize(
+    "position, index",
+    [
+        (IN_HALL_ZONE, HALL_INDEX),
+        (HALL_ALARM, HALL_INDEX),
+        (IN_PAINTING_ZONE, PAINTING_INDEX),
+        (PAINTING, PAINTING_INDEX),
+    ],
+)
+def test_hack_inside_a_zone_disables_that_alarm(alarms, position, index):
+    """
+    Test that HACK anywhere inside a zone disables that alarm only, makes it the
+    held alarm, and notifies nobody.
+    """
+    assert hacker_alarm_action(alarms, position, HackerAction.HACK) == index
+
+    assert alarms.held == index
+    assert alarms.states[index] == AlarmState.DISABLED
+    assert alarms.states[1 - index] == AlarmState.ARMED
+    assert alarms.alerts == []
+
+
+def test_hack_again_keeps_holding(alarms):
+    """
+    Test that choosing HACK again on later steps keeps the alarm disabled: the
+    hold lasts as long as the hacker keeps choosing HACK.
+    """
+    for _ in range(5):
+        alarms.begin_step()
+        assert (
+            hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.HACK) == HALL_INDEX
+        )
+
+    assert alarms.held == HALL_INDEX
+    assert alarms.states[HALL_INDEX] == AlarmState.DISABLED
+
+
+@pytest.mark.parametrize("action", [HackerAction.HACK, HackerAction.TRIP])
+def test_hack_and_trip_outside_every_zone_do_nothing(alarms, action):
+    """
+    Test that HACK and TRIP outside every zone do nothing and do not raise.
+    """
+    assert hacker_alarm_action(alarms, OUTSIDE, action) is None
+    assert all_armed(alarms)
+
+
+def test_release_re_arms_the_held_alarm(alarms):
+    """
+    Test that RELEASE re-arms the held alarm and returns its index, so the
+    hacker is no longer holding.
+    """
+    hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.HACK)
+    alarms.begin_step()
+
+    assert hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.RELEASE) == HALL_INDEX
+    assert alarms.held is None
+    assert all_armed(alarms)
+
+
+@pytest.mark.parametrize("position", [IN_HALL_ZONE, OUTSIDE])
+def test_release_while_not_holding_does_nothing(alarms, position):
+    """
+    Test that RELEASE while not holding does nothing and does not raise, inside
+    a zone or not.
+    """
+    assert hacker_alarm_action(alarms, position, HackerAction.RELEASE) is None
+    assert all_armed(alarms)
+
+
+def test_trip_inside_a_zone_sets_that_alarm_off(alarms):
+    """
+    Test that TRIP inside a zone puts that alarm in ALERT and queues it for the
+    guard, without counting as a thief alert.
+    """
+    assert hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.TRIP) == HALL_INDEX
+
+    assert alarms.states[HALL_INDEX] == AlarmState.ALERT
+    assert alarms.states[PAINTING_INDEX] == AlarmState.ARMED
+    assert alarms.alerts == [HALL_ALARM]
+    assert alarms.check_thief(OUTSIDE) == 0
+
+
+def test_trip_while_holding_does_nothing(alarms):
+    """
+    Test that TRIP while holding does nothing: the alarm stays disabled and the
+    guard is not notified.
+    """
+    hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.HACK)
+    alarms.begin_step()
+
+    assert hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.TRIP) is None
+    assert alarms.held == HALL_INDEX
+    assert alarms.alerts == []
+
+
+def test_hack_the_step_after_a_trip(alarms):
+    """
+    Test that the hacker can HACK an alarm the step after tripping it, since
+    begin_step puts an ALERT back to ARMED before stage 4.
+    """
+    hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.TRIP)
+    alarms.begin_step()
+
+    assert hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.HACK) == HALL_INDEX
+    assert alarms.states[HALL_INDEX] == AlarmState.DISABLED
+
+
+@pytest.mark.parametrize(
+    "action", [a for a in HackerAction if a not in ALARM_ACTIONS], ids=str
+)
+def test_other_actions_do_nothing(alarms, action):
+    """
+    Test that every action other than HACK, RELEASE and TRIP returns None and
+    leaves the alarms alone, even inside a zone.
+    """
+    assert hacker_alarm_action(alarms, IN_HALL_ZONE, action) is None
+    assert all_armed(alarms)
+
+
+@pytest.mark.parametrize("action", ALARM_ACTIONS, ids=str)
+def test_an_exited_hacker_does_nothing(alarms, action):
+    """
+    Test that an exited hacker (position None) can't act on any alarm.
+    """
+    assert hacker_alarm_action(alarms, None, action) is None
+    assert all_armed(alarms)
+
+
+def hacker_mask(alarms, hacker_position):
+    """
+    Return the set of hacker actions action_masks allows, with holding read
+    from alarms.held as the step function will.
+    """
+    masks = action_masks(
+        thief_position=OUTSIDE,
+        hacker_position=hacker_position,
+        carrying=False,
+        holding=alarms.held is not None,
+        thief_exited=False,
+        hacker_exited=False,
+        painting_position=PAINTING,
+        entrance_exit_cell=ENTRANCE,
+        alarm_zones=alarms.zones,
+        no_communication=False,
+    )
+    return {HackerAction(i) for i, ok in enumerate(masks[Agent.HACKER]) if ok}
+
+
+def test_hack_freezes_the_hacker_until_release(alarms):
+    """
+    Test that the masks and Alarms agree on the freeze: after HACK the hacker's
+    only actions are HACK and RELEASE, and after RELEASE it can move, TRIP and
+    HACK again, but not RELEASE.
+    """
+    hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.HACK)
+    assert hacker_mask(alarms, IN_HALL_ZONE) == {
+        HackerAction.HACK,
+        HackerAction.RELEASE,
+    }
+
+    alarms.begin_step()
+    hacker_alarm_action(alarms, IN_HALL_ZONE, HackerAction.RELEASE)
+    allowed = hacker_mask(alarms, IN_HALL_ZONE)
+
+    assert set(GroundAgentAction) <= allowed
+    assert {HackerAction.HACK, HackerAction.TRIP} <= allowed
+    assert HackerAction.RELEASE not in allowed
