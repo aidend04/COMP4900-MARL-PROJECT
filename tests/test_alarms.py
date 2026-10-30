@@ -217,6 +217,23 @@ def test_painting_zone_on_the_baseline_map_is_centred_on_the_painting(baseline):
     assert alarms.zones[0] == square(baseline.painting, 1)
 
 
+def test_painting_zone_next_to_a_wall_is_cut_but_centred_on_the_painting():
+    """
+    Test that a wall row above the painting removes those cells from the
+    painting's zone, and the rest of the zone is still the square around the
+    painting.
+    """
+    grid = open_grid()
+    grid[PAINTING] = Tile.PAINTING
+    grid[2, 1:4] = Tile.WALL
+    grid_map = GridMap(grid, (0, 0), PAINTING, (PAINTING,))
+
+    alarms = Alarms(grid_map, 1)
+
+    assert alarms.zone_at(PAINTING) == 0
+    assert alarms.zones[0] == square(PAINTING, 1) - {(2, 1), (2, 2), (2, 3)}
+
+
 # Building the alarms
 
 
@@ -283,6 +300,26 @@ def test_every_map_file_has_separate_zones(name):
     height, width = grid_map.grid.shape
 
     Alarms(grid_map, alarm_radius(width, height, **RADIUS_KEYS))
+
+
+@pytest.mark.parametrize("name", MAP_FILES)
+def test_every_map_file_has_one_painting_alarm_first(name):
+    """
+    Test that every shipped map file has exactly one alarm on the painting
+    cell, listed first, and that the painting is in that alarm's zone.
+
+    Parameters:
+        name: The map file name in heist_env/maps.
+    """
+    path = resources.files("heist_env.maps").joinpath(name)
+    grid_map = load_map(path, **LIMITS)
+    height, width = grid_map.grid.shape
+
+    alarms = Alarms(grid_map, alarm_radius(width, height, **RADIUS_KEYS))
+
+    assert alarms.positions[0] == grid_map.painting
+    assert alarms.positions.count(grid_map.painting) == 1
+    assert alarms.zone_at(grid_map.painting) == 0
 
 
 def test_zone_at_finds_the_alarm():

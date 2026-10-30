@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from limits import LIMITS
@@ -320,3 +322,40 @@ def test_load_map_checks_hall_alarms(tmp_path):
 
     with pytest.raises(ValueError, match="at most 2"):
         load_map(path, **LIMITS)
+
+
+# Painting alarm tests
+
+# The painting in GOOD is at (8, 8); (3, 3) is a hall alarm.
+BAD_ALARM_LISTS = {
+    "no alarms": (),
+    "hall alarm only": ((3, 3),),
+    "painting not first": ((3, 3), (8, 8)),
+    "painting twice": ((8, 8), (3, 3), (8, 8)),
+}
+
+
+@pytest.mark.parametrize("alarms", BAD_ALARM_LISTS.values(), ids=BAD_ALARM_LISTS)
+def test_map_without_one_painting_alarm_first_is_rejected(alarms):
+    """
+    Test that a GridMap built without the loader is rejected unless its alarm
+    list holds the painting's alarm exactly once, first.
+
+    Parameters:
+        alarms: An alarm list that breaks the rule.
+    """
+    grid_map = parse_map(with_hall_alarms((3, 3)), **LIMITS)
+
+    with pytest.raises(ValueError, match="painting's alarm"):
+        replace(grid_map, alarms=alarms)
+
+
+def test_map_with_the_painting_alarm_first_is_accepted():
+    """
+    Test that a GridMap built without the loader is accepted when the painting's
+    alarm comes first, with or without hall alarms after it.
+    """
+    grid_map = parse_map(with_hall_alarms((3, 3)), **LIMITS)
+
+    assert replace(grid_map, alarms=((8, 8),)).alarms == ((8, 8),)
+    assert replace(grid_map, alarms=((8, 8), (3, 3))).alarms == ((8, 8), (3, 3))
