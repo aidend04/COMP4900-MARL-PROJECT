@@ -1,5 +1,10 @@
-from enum import IntEnum
+from enum import Enum, IntEnum
 from types import MappingProxyType
+from typing import Optional
+
+import numpy as np
+
+from heist_env.tiles import is_walkable
 
 
 class ThiefAction(IntEnum):
@@ -88,12 +93,114 @@ MOVES = MappingProxyType(
     }
 )
 
-# Later in this file (one card each; each takes plain values, not a shared
-# state object, so it can be tested without step()):
-#   - Moving: one cell per move; a wall or padding cell leaves the agent where
-#     it is (not masked); both ground agents may share a cell.
-#   - Stealing: thief only, on the painting cell, while not carrying.
-#   - EXIT: on the exit cell only. After the steal the agent leaves the grid for
-#     good; before the steal it is an early exit (-2, episode ends).
+# The functions below run in steps 3 (moves) and 4 (STEAL and EXIT) of the step
+# order in CLAUDE.md. Each takes plain values, not a shared state object, so it
+# can be tested without step(). The action masks already stop invalid actions,
+# but each function still checks its own rule so it is safe on its own.
+
+
+def move(
+    grid: np.ndarray, position: tuple[int, int], action: GroundAgentAction
+) -> tuple[int, int]:
+    """
+    Return a ground agent's position after a move action (card "Moving").
+
+    A move goes one cell. Moving into a wall, padding or off the grid leaves the
+    agent where it is; this is not masked. Both ground agents may stand on the
+    same cell, so the other agent's position does not matter.
+
+    Parameters:
+        grid: The episode's map grid, as Tile values.
+        position: The agent's (row, col) before the move.
+        action: UP, DOWN, LEFT, RIGHT or STAY (a ThiefAction or HackerAction
+            with the same ID works too).
+
+    Returns:
+        The agent's (row, col) after the move.
+    """
+    d_row, d_col = MOVES[action]
+    row, col = position[0] + d_row, position[1] + d_col
+    height, width = grid.shape
+
+    # Off the grid (e.g. stepping out of the entrance on the border) or into a
+    # cell that is not walkable: stay put.
+    if not (0 <= row < height and 0 <= col < width) or not is_walkable(grid[row, col]):
+        return position
+
+    return row, col
+
+
+def steal(
+    thief_position: tuple[int, int],
+    painting_position: tuple[int, int],
+    carrying: bool,
+) -> bool:
+    """
+    Return whether the thief carries the painting after STEAL (card "Stealing").
+
+    STEAL works only for the thief, only on the painting cell, and only while it
+    is not already carrying. The hacker has no STEAL action.
+
+    Call this only when the thief chose STEAL this step; the caller stores the
+    result as the thief's carrying flag.
+
+    Parameters:
+        thief_position: (row, col) of the thief.
+        painting_position: (row, col) of the painting.
+        carrying: Whether the thief already carries the painting.
+
+    Returns:
+        True if the thief carries the painting after this step.
+    """
+    return carrying or thief_position == painting_position
+
+
+class ExitOutcome(Enum):
+    """
+    What an EXIT does (card "EXIT"; see "Episode end" in CLAUDE.md).
+
+    SAFE: after the steal. The agent leaves the grid for good: it is safe,
+    cannot come back, and can no longer move or use the radio. The episode goes
+    on until both ground agents are out (reward 0).
+
+    EARLY: before the steal. The episode ends at once with -2.
+    """
+
+    # A plain Enum, not an IntEnum, since these are never used as IDs.
+    SAFE = "safe"
+    EARLY = "early"
+
+
+def exit_outcome(
+    position: tuple[int, int],
+    entrance_exit_cell: tuple[int, int],
+    painting_stolen: bool,
+) -> Optional[ExitOutcome]:
+    """
+    Return what a ground agent's EXIT does this step (card "EXIT").
+
+    EXIT works only on the entrance/exit cell. Whether it is safe depends on
+    whether the painting has been stolen yet, for either ground agent: the
+    hacker's EXIT is safe once the thief has the painting.
+
+    The step function uses the outcome: it marks a SAFE agent as exited (its
+    mask then keeps only STAY), ends the episode on EARLY (reward -2), and
+    checks for a win in step 8 (the thief has the painting and both have
+    exited).
+
+    Parameters:
+        position: (row, col) of the agent using EXIT.
+        entrance_exit_cell: (row, col) of the entrance/exit.
+        painting_stolen: Whether the thief has stolen the painting.
+
+    Returns:
+        SAFE or EARLY, or None if the agent is not on the exit cell.
+    """
+    if position != entrance_exit_cell:
+        return None
+    return ExitOutcome.SAFE if painting_stolen else ExitOutcome.EARLY
+
+
+# Later in this file:
 #   - HACK, RELEASE, TRIP: take the alarm zones as input (one set of cells per
 #     alarm) until Ethan's alarm code exists.
