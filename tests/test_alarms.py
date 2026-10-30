@@ -414,20 +414,37 @@ def test_trip_sets_it_off_without_a_thief_alert():
     assert alarms.alerts == [HALL]
 
 
-def test_thief_entering_during_an_alert_is_not_set_off_later():
+def test_thief_entering_during_a_trip_pays_once_without_a_second_notification():
     """
-    Test that a thief who walks in during a TRIP's ALERT does not set the alarm
-    off when it is ARMED again on the next step.
+    Test that a thief who walks in during a TRIP's ALERT still counts as a thief
+    alert (-0.25), the guard is not notified a second time, and it is not set
+    off again when the alarm is ARMED on the next step.
     """
     alarms = two_alarms()
     alarms.begin_step()
     alarms.trip(1)
-    assert alarms.check_thief((3, 7)) == 0
+    assert alarms.check_thief((3, 7)) == 1
+    assert alarms.alerts == [HALL]
 
     alarms.begin_step()
     assert alarms.check_thief((3, 7)) == 0
     assert alarms.states[1] == AlarmState.ARMED
     assert alarms.alerts == []
+
+
+def test_trip_while_an_alerted_thief_stays_inside_costs_nothing_more():
+    """
+    Test that a TRIP while the thief is still inside after its own alert adds
+    no second -0.25: the thief was already caught on this visit.
+    """
+    alarms = two_alarms()
+    alarms.begin_step()
+    assert alarms.check_thief((3, 7)) == 1
+
+    alarms.begin_step()
+    alarms.trip(1)
+    assert alarms.check_thief((3, 7)) == 0
+    assert alarms.alerts == [HALL]
 
 
 def test_alerts_are_listed_oldest_first():
@@ -443,6 +460,68 @@ def test_alerts_are_listed_oldest_first():
 
 
 # Disabled tests
+
+
+def test_held_is_none_when_the_alarms_are_built():
+    """
+    Test that no alarm is held at the start of an episode.
+    """
+    assert two_alarms().held is None
+
+
+def test_held_follows_hack_and_release():
+    """
+    Test that held is the index of the hacked alarm, stays set while the hacker
+    keeps holding across steps, and goes back to None on RELEASE.
+    """
+    alarms = two_alarms()
+    alarms.begin_step()
+    alarms.hack(1)
+    assert alarms.held == 1
+
+    alarms.begin_step()
+    alarms.hack(1)
+    assert alarms.held == 1
+
+    alarms.release(1)
+    assert alarms.held is None
+
+
+def test_trip_is_not_held():
+    """
+    Test that an alarm in ALERT after a TRIP does not count as held.
+    """
+    alarms = two_alarms()
+    alarms.begin_step()
+    alarms.trip(1)
+
+    assert alarms.held is None
+
+
+def test_hack_on_a_second_alarm_while_holding_is_rejected():
+    """
+    Test that the hacker cannot hold two alarms: HACK on another alarm while one
+    is DISABLED raises ValueError and leaves the held alarm as it was.
+    """
+    alarms = two_alarms()
+    alarms.hack(1)
+
+    with pytest.raises(ValueError):
+        alarms.hack(0)
+
+    assert alarms.held == 1
+    assert alarms.states[0] == AlarmState.ARMED
+
+
+def test_held_is_read_only():
+    """
+    Test that held cannot be assigned, so the environment cannot keep a holding
+    value that disagrees with the alarm states.
+    """
+    alarms = two_alarms()
+
+    with pytest.raises(AttributeError):
+        alarms.held = 0
 
 
 def test_hack_disables_and_holding_keeps_it_disabled():

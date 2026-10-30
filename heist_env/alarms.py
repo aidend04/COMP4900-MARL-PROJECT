@@ -148,6 +148,9 @@ class Alarms:
         states: The AlarmState of each alarm.
         alerts: Positions of the alarms that went off this step, oldest first,
             for the guard's queue. Cleared by begin_step.
+        held: The index of the alarm the hacker is holding, or None (read-only).
+            Pass holding = held is not None to action_masks and the
+            observations, so the environment keeps no holding flag of its own.
     """
 
     def __init__(self, grid_map: GridMap, radius: int) -> None:
@@ -192,6 +195,21 @@ class Alarms:
 
         return None
 
+    @property
+    def held(self) -> Optional[int]:
+        """
+        The index of the alarm the hacker is holding (DISABLED), or None.
+
+        Derived from states, so it can never disagree with them. The environment
+        reads holding = alarms.held is not None, and calls release(alarms.held)
+        on RELEASE.
+        """
+        for index, state in enumerate(self.states):
+            if state == AlarmState.DISABLED:
+                return index
+
+        return None
+
     def begin_step(self) -> None:
         """
         Start a new step: every ALERT goes back to ARMED and alerts is cleared.
@@ -212,12 +230,17 @@ class Alarms:
             index: The alarm the hacker is in the zone of (zone_at).
 
         Raises:
-            ValueError: If the alarm is in ALERT (the mask should prevent this).
+            ValueError: If the alarm is in ALERT (the mask should prevent this),
+                or the hacker is already holding a different alarm.
         """
 
         # Check if the alarm is in ALERT state
         if self.states[index] == AlarmState.ALERT:
             raise ValueError("Cannot hack an alarm in ALERT state.")
+
+        # The hacker can hold only one alarm at a time
+        if self.held is not None and self.held != index:
+            raise ValueError("The hacker is already holding another alarm.")
 
         # Set the alarm state to DISABLED
         self.states[index] = AlarmState.DISABLED
@@ -245,8 +268,9 @@ class Alarms:
 
     def trip(self, index: int) -> None:
         """
-        TRIP: set off an ARMED alarm on purpose. The guard is notified; there
-        is no -0.25.
+        TRIP: set off an ARMED alarm on purpose. The guard is notified; the TRIP
+        itself costs no -0.25. A thief in the zone this step still pays it at
+        check_thief.
 
         Parameters:
             index: The alarm the hacker is in the zone of (zone_at).
@@ -267,17 +291,20 @@ class Alarms:
 
     def check_thief(self, thief_position: Optional[Sequence[int]]) -> int:
         """
-        Stage 5: set off every ARMED alarm the thief has newly entered.
+        Stage 5: count a thief alert for every zone the thief is newly caught in.
 
-        An alarm goes off when it is ARMED, the thief is in its zone, and the
-        thief has not already been caught by it on this visit. Only the thief
-        is checked: the hacker sets alarms off only through trip.
+        The thief is caught when it is in a zone that is ARMED or ALERT and it
+        has not already been caught by that alarm on this visit. An ARMED alarm
+        goes off and is queued for the guard. An ALERT alarm (a TRIP this step)
+        is not queued again, but the thief still pays -0.25, so a TRIP cannot
+        save the thief's penalty. Only the thief is checked: the hacker sets
+        alarms off only through trip.
 
         Parameters:
             thief_position: (row, col) of the thief, or None once it has exited.
 
         Returns:
-            The number of alarms the thief set off, for -0.25 each.
+            The number of thief alerts, for -0.25 each.
         """
 
         alarms_triggered = 0
@@ -302,8 +329,14 @@ class Alarms:
 
                     alarms_triggered += 1
 
-                elif self.states[index] == AlarmState.ALERT:
-                    # Alarm is ALERT, set the flag to prevent future alerts.
+                elif (
+                    self.states[index] == AlarmState.ALERT
+                    and not self._thief_caught[index]
+                ):
+                    # Alarm is ALERT from a TRIP this step. The thief still pays
+                    # -0.25, but the guard was already notified by the TRIP.
                     self._thief_caught[index] = True
+
+                    alarms_triggered += 1
 
         return alarms_triggered

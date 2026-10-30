@@ -51,8 +51,8 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
 - **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
 - Only the thief sets off an alarm. The hacker is invisible to alarms.
-- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. A thief who is inside a zone during its Alert (for example right after a TRIP) counts as already alerted: no new alert when it is Armed again, until the thief leaves and comes back. Each such alert costs -0.25.
-- A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.25.
+- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. A thief who is inside a zone during its Alert (on the step of a hacker TRIP) still counts as a thief alert, but the guard is not notified a second time. After that it counts as already alerted: no new alert when the zone is Armed again, until the thief leaves and comes back. Each such alert costs -0.25.
+- A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.25 of its own. A thief in that zone on the same step still pays -0.25 (see above), so a TRIP never saves the thief's penalty.
 - A hacker HACK inside a zone disables that alarm for as long as it keeps choosing HACK. RELEASE re-arms it. There is **no fixed freeze length k**: the hold lasts exactly as long as the hacker holds it.
 
 Alarm states:
