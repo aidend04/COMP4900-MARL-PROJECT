@@ -43,6 +43,34 @@ class GridMap:
     alarms: tuple[tuple[int, int], ...]
     guard_start: Optional[tuple[int, int]] = None
 
+    def __post_init__(self) -> None:
+        """
+        Check that the map has exactly one alarm on the painting cell, listed
+        first. The loader always adds it; this check also covers maps built
+        without the loader, such as the random map generator's.
+
+        Raises:
+            ValueError: If alarms is empty, its first entry is not the painting,
+                or the painting appears in it more than once.
+        """
+
+        if not self.alarms:
+            raise ValueError(
+                "the map has no alarms, it must at least have the painting's alarm"
+            )
+
+        if self.alarms[0] != self.painting:
+            raise ValueError(
+                f"the painting's alarm is at {self.painting}, "
+                f"but alarms[0] is {self.alarms[0]}"
+            )
+
+        elif self.painting in self.alarms[1:]:
+            raise ValueError(
+                f"the painting's alarm is at {self.painting}, "
+                f"but it also appears more than once in alarms[1:]"
+            )
+
     # Override == and hash so GridMap is comparable and hashable (np.ndarray is not).
     def _positions(self) -> tuple:
         return (self.entrance, self.painting, self.alarms, self.guard_start)
