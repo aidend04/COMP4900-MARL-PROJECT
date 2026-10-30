@@ -19,7 +19,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - One entrance, on the border. It is also the only exit.
 - A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
-- **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random, not overlapping the painting's alarm.
+- **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random. No two alarm zones may share a cell (the painting's alarm included); a map that breaks this is regenerated. `check_zones_disjoint` in `heist_env/alarms.py` checks it.
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
 - **Evaluation maps**: 5 hand-crafted files, one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable). Never used in training. Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone.
 - The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
@@ -46,12 +46,12 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
   - A diagonal step on the line from (r, c) to (r+1, c+1) is blocked when both (r+1, c) and (r, c+1) are walls, because the line would squeeze between two walls that touch at a corner. The same rule applies to diagonal steps in the other three directions.
   - Padding and cells outside the map count as wall for both rules.
   - The check gives the same answer in both directions: the line is always drawn from the same end, so it passes the same cells either way.
-- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
+- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check and cells that are not walkable (walls and padding are never in a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
 - A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
 - **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
 - Only the thief sets off an alarm. The hacker is invisible to alarms.
-- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. Each such alert costs -0.25.
+- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. A thief who is inside a zone during its Alert (for example right after a TRIP) counts as already alerted: no new alert when it is Armed again, until the thief leaves and comes back. Each such alert costs -0.25.
 - A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.25.
 - A hacker HACK inside a zone disables that alarm for as long as it keeps choosing HACK. RELEASE re-arms it. There is **no fixed freeze length k**: the hold lasts exactly as long as the hacker holds it.
 
@@ -60,7 +60,7 @@ Alarm states:
 | State | Enters when | Leaves when |
 | --- | --- | --- |
 | Armed | Start of episode; one step after an alert; on RELEASE | Thief enters the zone, hacker TRIPs, or hacker HACKs |
-| Alert | Thief enters an Armed zone, or hacker TRIPs | After one step, back to Armed. The guard gets one notification |
+| Alert | Thief enters an Armed zone, or hacker TRIPs | When the next step starts (before stage 4), back to Armed, so the hacker can HACK it that step. The guard gets one notification |
 | Disabled | Hacker HACKs while inside the zone | Hacker chooses RELEASE |
 
 ## Scripted guard

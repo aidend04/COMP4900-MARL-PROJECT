@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from enum import IntEnum
+from itertools import combinations
 from typing import Optional
 
 import numpy as np
@@ -82,12 +83,12 @@ def alarm_zone(
     """
 
     alarm_coverage = set()
+    alarm_row, alarm_col = map(int, alarm)
 
     # loop over the square around the alarm, including the alarm's own cell
     for d_row in range(-radius, radius + 1):
         for d_col in range(-radius, radius + 1):
-            alarm_row, alarm_col = alarm
-            cell = (int(alarm_row) + d_row, int(alarm_col) + d_col)
+            cell = (alarm_row + d_row, alarm_col + d_col)
 
             # Skip if a cell is off the grid
             if not (0 <= cell[0] < grid.shape[0] and 0 <= cell[1] < grid.shape[1]):
@@ -101,10 +102,30 @@ def alarm_zone(
             if not has_line_of_sight(grid, alarm, cell):
                 continue
 
-            alarm_coverage.add(tuple(cell))
+            alarm_coverage.add(cell)
 
-    # Return a frozenset so the caller can use it as a dict key or set element.
+    # Return a frozenset so the zone is read-only: it is shared with action_masks
+    # and the observations.
     return frozenset(alarm_coverage)
+
+
+def check_zones_disjoint(zones: Sequence[frozenset[tuple[int, int]]]) -> None:
+    """
+    Check the map rule that no two alarm zones share a cell. Alarms calls this
+    when it is built. The random map generator should call it too, and
+    regenerate a map that fails.
+
+    Parameters:
+        zones: The cells of each alarm's zone, from alarm_zone.
+
+    Raises:
+        ValueError: If two zones share a cell.
+    """
+    # Overlap means 2 alarms share at least one cell
+    # (the intersection of the two sets is not empty).
+    for zone_a, zone_b in combinations(zones, 2):
+        if zone_a & zone_b:
+            raise ValueError("Alarm zones overlap.")
 
 
 class Alarms:
@@ -146,17 +167,11 @@ class Alarms:
             alarm_zone(grid_map.grid, alarm, radius) for alarm in self.positions
         )
 
-        # Check for any overlapping zones.
-        # Overlap means 2 alarms share at least one cell.
-        # (intersection of two sets is not empty)
-        for zone_a in self.zones:
-            for zone_b in self.zones:
-                if zone_a is not zone_b and zone_a & zone_b:
-                    raise ValueError("Alarm zones overlap.")
+        check_zones_disjoint(self.zones)
 
         self.states = [AlarmState.ARMED] * len(self.positions)
         self.alerts = []
-        self.thief_caught_flags = [False] * len(self.positions)
+        self._thief_caught = [False] * len(self.positions)
 
     def zone_at(self, cell: Sequence[int]) -> Optional[int]:
         """
@@ -169,7 +184,7 @@ class Alarms:
             The index of the alarm whose zone contains this cell, or None if
             it is not in any zone.
         """
-        cell = tuple(cell)
+        cell = tuple(map(int, cell))
 
         for index, zone in enumerate(self.zones):
             if cell in zone:
@@ -205,9 +220,7 @@ class Alarms:
             raise ValueError("Cannot hack an alarm in ALERT state.")
 
         # Set the alarm state to DISABLED
-        # and clear the thief caught flag for check_thief
         self.states[index] = AlarmState.DISABLED
-        self.thief_caught_flags[index] = False
 
     def release(self, index: int) -> None:
         """
@@ -228,7 +241,7 @@ class Alarms:
         # Set the alarm state back to ARMED
         # and clear the thief caught flag for check_thief
         self.states[index] = AlarmState.ARMED
-        self.thief_caught_flags[index] = False
+        self._thief_caught[index] = False
 
     def trip(self, index: int) -> None:
         """
@@ -268,21 +281,22 @@ class Alarms:
         """
 
         alarms_triggered = 0
+        cell = None if thief_position is None else tuple(map(int, thief_position))
 
         for index, zone in enumerate(self.zones):
-            if thief_position is None or tuple(thief_position) not in zone:
-                # Thief is outside the zone, clear the flag.
-                self.thief_caught_flags[index] = False
+            if cell not in zone:
+                # Thief is outside the zone (or has exited), clear the flag.
+                self._thief_caught[index] = False
 
             else:
                 # Thief is inside the zone.
                 if (
                     self.states[index] == AlarmState.ARMED
-                    and not self.thief_caught_flags[index]
+                    and not self._thief_caught[index]
                 ):
                     # Alarm is ARMED and thief has not been caught yet.
                     self.states[index] = AlarmState.ALERT
-                    self.thief_caught_flags[index] = True
+                    self._thief_caught[index] = True
 
                     self.alerts.append(self.positions[index])
 
@@ -290,13 +304,6 @@ class Alarms:
 
                 elif self.states[index] == AlarmState.ALERT:
                     # Alarm is ALERT, set the flag to prevent future alerts.
-                    self.thief_caught_flags[index] = True
-
-                elif self.states[index] == AlarmState.DISABLED:
-                    # Alarm is DISABLED, remove the flag so that if the thief leaves
-                    # and re-enters or if the alarm is re-armed
-                    # with the thief still inside, it will go off at check_thief.
-                    self.thief_caught_flags[index] = False
-                    pass
+                    self._thief_caught[index] = True
 
         return alarms_triggered

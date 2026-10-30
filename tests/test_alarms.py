@@ -1,9 +1,26 @@
+from importlib import resources
+
 import numpy as np
 import pytest
+from limits import LIMITS
 
-from heist_env.alarms import AlarmState, Alarms, alarm_radius, alarm_zone
-from heist_env.grid_map import GridMap
+from heist_env.alarms import (
+    AlarmState,
+    Alarms,
+    alarm_radius,
+    alarm_zone,
+    check_zones_disjoint,
+)
+from heist_env.grid_map import GridMap, load_map
 from heist_env.tiles import Tile
+
+# Every map file shipped in heist_env/maps (the baseline, and the evaluation maps
+# once they exist).
+MAP_FILES = sorted(
+    path.name
+    for path in resources.files("heist_env.maps").iterdir()
+    if path.name.endswith(".txt")
+)
 
 # The radius keys from configs/env/heist.yaml.
 RADIUS_KEYS = dict(small=1, large=2, max_side=12)
@@ -237,6 +254,35 @@ def test_touching_zones_are_accepted():
     alarms = Alarms(grid_map, 1)
 
     assert not alarms.zones[0] & alarms.zones[1]
+
+
+def test_check_zones_disjoint_rejects_a_shared_cell():
+    """
+    Test the shared overlap check on its own, so the map loader and generator
+    can rely on it: any two zones sharing a cell raise, separate zones pass.
+    """
+    a, b, c = frozenset({(0, 0), (0, 1)}), frozenset({(5, 5)}), frozenset({(0, 1)})
+
+    check_zones_disjoint([a, b])
+
+    with pytest.raises(ValueError):
+        check_zones_disjoint([a, b, c])
+
+
+@pytest.mark.parametrize("name", MAP_FILES)
+def test_every_map_file_has_separate_zones(name):
+    """
+    Test that every shipped map file loads and builds its alarms, so a map with
+    overlapping zones fails here instead of at environment reset.
+
+    Parameters:
+        name: The map file name in heist_env/maps.
+    """
+    path = resources.files("heist_env.maps").joinpath(name)
+    grid_map = load_map(path, **LIMITS)
+    height, width = grid_map.grid.shape
+
+    Alarms(grid_map, alarm_radius(width, height, **RADIUS_KEYS))
 
 
 def test_zone_at_finds_the_alarm():
