@@ -1,0 +1,124 @@
+import numpy as np
+import pytest
+
+from heist_env.observations import (
+    MESSAGE_SLOT_SIZE,
+    PAYLOAD,
+    message_slot,
+    scale_position,
+)
+from heist_env.radio import Message
+
+# The padded frame from configs/env/heist.yaml, as (width, height).
+FRAME = (16, 12)
+
+# Messages the environment can fill a position into (see the Communication
+# protocol table in CLAUDE.md). NONE, DROPPED, REPORT_DONE and WAIT never carry
+# one.
+WITH_POSITION = [
+    Message.REPORT_ALARM,
+    Message.REPORT_GUARD,
+    Message.GO_PAINTING,
+    Message.GO_EXIT,
+    Message.GO_ALARM,
+    Message.GUARD_WARNING,
+]
+
+
+# Scaling positions
+
+
+@pytest.mark.parametrize(
+    "position, expected",
+    [
+        ((0, 0), (0.0, 0.0)),
+        ((11, 15), (1.0, 1.0)),
+        ((0, 15), (1.0, 0.0)),
+        ((11, 0), (0.0, 1.0)),
+    ],
+    ids=["top-left", "bottom-right", "top-right", "bottom-left"],
+)
+def test_frame_corners_scale_to_0_and_1(position, expected):
+    """
+    Test that the frame's corners give 0 and 1, and that x comes from the
+    column and y from the row.
+    """
+    assert scale_position(position, FRAME) == pytest.approx(expected)
+
+
+def test_a_cell_inside_the_frame_scales_by_the_frame_size():
+    """
+    Test that a cell in the middle scales by (width - 1) and (height - 1).
+    """
+    assert scale_position((3, 5), FRAME) == pytest.approx((5 / 15, 3 / 11))
+
+
+# Message slots
+
+
+def test_slot_size_and_payload_order():
+    """
+    Test that a slot is the 10 message IDs then (x, y, has_position), 13 long.
+    """
+    assert PAYLOAD == ("x", "y", "has_position")
+    assert MESSAGE_SLOT_SIZE == len(Message) + 3 == 13
+
+
+@pytest.mark.parametrize("message", list(Message), ids=str)
+def test_one_hot_for_every_message(message):
+    """
+    Test that every message, sent with no position, sets exactly its own
+    one-hot entry and leaves the payload all zero.
+    """
+    slot = message_slot(message, None, FRAME)
+
+    assert slot.shape == (MESSAGE_SLOT_SIZE,)
+    assert slot.dtype == np.float32
+    assert np.flatnonzero(slot).tolist() == [message]
+    assert not slot[len(Message) :].any()
+
+
+@pytest.mark.parametrize("message", WITH_POSITION, ids=str)
+def test_a_position_fills_the_payload(message):
+    """
+    Test that a message with a position keeps its one-hot and fills the payload
+    with the scaled (x, y) and has_position = 1.
+    """
+    slot = message_slot(message, (3, 5), FRAME)
+
+    assert slot[message] == 1
+    assert slot[: len(Message)].sum() == 1
+    assert slot[len(Message) :] == pytest.approx([5 / 15, 3 / 11, 1.0])
+
+
+def test_top_left_is_not_the_same_as_no_position():
+    """
+    Test that the top-left cell, whose (x, y) is (0, 0), still sets
+    has_position, so it can be told apart from a message with no position.
+    """
+    top_left = message_slot(Message.GO_EXIT, (0, 0), FRAME)
+    no_position = message_slot(Message.GO_EXIT, None, FRAME)
+
+    assert top_left[len(Message) :].tolist() == [0.0, 0.0, 1.0]
+    assert not np.array_equal(top_left, no_position)
+
+
+@pytest.mark.parametrize("message", [Message.NONE, Message.DROPPED], ids=str)
+def test_none_and_dropped_with_a_position_are_rejected(message):
+    """
+    Test that NONE and DROPPED never carry a position: passing one is a bug in
+    the caller, so it raises.
+    """
+    with pytest.raises(ValueError):
+        message_slot(message, (3, 5), FRAME)
+
+
+def test_a_plain_int_message_id_works():
+    """
+    Test that a plain int message ID gives the same slot as the Message, since
+    the environment passes IDs around as ints in places.
+    """
+    assert np.array_equal(
+        message_slot(int(Message.GO_ALARM), (3, 5), FRAME),
+        message_slot(Message.GO_ALARM, (3, 5), FRAME),
+    )

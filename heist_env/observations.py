@@ -1,0 +1,87 @@
+from typing import Optional, Sequence
+
+import numpy as np
+
+from heist_env.radio import Message
+
+# Imports go one way: radio <- observations.
+
+# The payload that follows the one-hot in every message slot. x is the column
+# and y is the row, as in CLAUDE.md.
+PAYLOAD = ("x", "y", "has_position")
+
+# Length of one message slot: a one-hot over the 10 message IDs, then the
+# payload. The ground agents have one slot; the communicator has two.
+MESSAGE_SLOT_SIZE = len(Message) + len(PAYLOAD)
+
+
+def scale_position(
+    position: tuple[int, int],
+    max_map_size: Sequence[int],
+) -> tuple[float, float]:
+    """
+    Turn a (row, col) position into (x, y), each scaled to 0..1 by the padded
+    frame, so the same cell gives the same numbers on every map size.
+
+    x = col / (frame width - 1) and y = row / (frame height - 1), so the
+    frame's top-left cell is (0, 0) and its bottom-right cell is (1, 1). The
+    ground agents' own (x, y) uses this too (card "Observations").
+
+    Parameters:
+        position: (row, col) of the cell.
+        max_map_size: The padded frame as (width, height), from the config.
+
+    Returns:
+        (x, y), each from 0 to 1.
+    """
+    frame_width, frame_height = max_map_size
+    row, col = position
+    x = col / (frame_width - 1)
+    y = row / (frame_height - 1)
+    return x, y
+
+
+def message_slot(
+    message: Message,
+    position: Optional[tuple[int, int]],
+    max_map_size: Sequence[int],
+) -> np.ndarray:
+    """
+    Encode what arrived on one line this step as a message slot (see "What the
+    receiver sees" in CLAUDE.md).
+
+    The slot is a one-hot over the 10 message IDs, then the payload (x, y,
+    has_position). A message with no position has an all-zero payload. NONE and
+    DROPPED never carry a position.
+
+    The message type comes from LineResult, and the position from the
+    coordinate fill (card "Message types and coordinate fill").
+
+    Parameters:
+        message: The Message that arrived on this line (NONE if nothing did).
+        position: (row, col) the message carries, or None.
+        max_map_size: The padded frame as (width, height), from the config.
+
+    Returns:
+        A float32 array of length MESSAGE_SLOT_SIZE.
+
+    Raises:
+        ValueError: If NONE or DROPPED comes with a position.
+    """
+    if message in (Message.NONE, Message.DROPPED) and position is not None:
+        raise ValueError("NONE or DROPPED message cannot have a position.")
+
+    slot = np.zeros(MESSAGE_SLOT_SIZE, dtype=np.float32)
+    slot[message] = 1.0
+
+    if position is not None:
+        slot[-3], slot[-2] = scale_position(position, max_map_size)
+        slot[-1] = 1.0
+    return slot
+
+
+# Later in this file (card "Observations"):
+#   - The communicator's observation: comm_map.to_channels, tau, and two
+#     message slots (thief line, then hacker line).
+#   - The ground agent's observation: the 5x5 window with 8 channels, the
+#     scalar vector (x, y, carrying, holding, tau), and one message slot.
