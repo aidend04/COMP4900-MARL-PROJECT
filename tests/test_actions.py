@@ -1,4 +1,5 @@
 import pytest
+from limits import LIMITS
 from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.actions import (
@@ -14,14 +15,7 @@ from heist_env.actions import (
 )
 from heist_env.grid_map import parse_map
 
-# The same limits as configs/env/heist.yaml.
-GRID = parse_map(
-    "\n".join(MAP),
-    painting_min_distance=10,
-    min_map_size=(10, 10),
-    max_map_size=(16, 12),
-    n_max_hall_alarms=2,
-).grid
+GRID = parse_map("\n".join(MAP), **LIMITS).grid
 
 # The expected IDs are copied from the Action IDs table in CLAUDE.md.
 
