@@ -21,6 +21,10 @@ CHAR_TO_TILE = MappingProxyType(
     }
 )
 
+# Tile type to map character, the inverse of CHAR_TO_TILE. PADDING has no
+# character: padding is never written in a map file.
+TILE_TO_CHAR = MappingProxyType({tile: char for char, tile in CHAR_TO_TILE.items()})
+
 # Up, down, left, right as (row, col) steps.
 MOVES = ((-1, 0), (1, 0), (0, -1), (0, 1))
 
@@ -183,6 +187,29 @@ def _only_cell(grid: np.ndarray, tile: Tile, name: str) -> tuple[int, int]:
         raise ValueError(f"a map needs exactly one {name}, found {len(cells)}")
 
     return int(cells[0][0]), int(cells[0][1])
+
+
+def map_to_text(grid: np.ndarray) -> str:
+    """
+    Write a grid as map-file text, the inverse of parse_map's reading step.
+
+    The random map generator uses it to check its maps with parse_map, and it is
+    handy for printing a map while debugging.
+
+    Parameters:
+        grid: 2D array of Tile values, with no PADDING cells.
+
+    Returns:
+        One line per row, one character per cell (see CHAR_TO_TILE), rows joined
+        by newlines.
+
+    Raises:
+        ValueError: If a cell has no map character (PADDING).
+    """
+    # TODO (Ethan, Random Map): look each cell up in TILE_TO_CHAR (Tile(value)
+    # for the key), join each row into a string and the rows with "\n". Raise
+    # ValueError for a tile that has no character.
+    raise NotImplementedError
 
 
 def parse_map(

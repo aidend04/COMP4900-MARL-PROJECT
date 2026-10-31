@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 from heist_env.grid_map import load_baseline_map
+from heist_env.map_generator import generate_map
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
@@ -14,6 +15,15 @@ MAP_KEYS = (
     "min_map_size",
     "max_map_size",
     "n_max_hall_alarms",
+)
+
+# The config keys generate_map takes, by the same names.
+GENERATOR_KEYS = MAP_KEYS + (
+    "alarm_radius_small",
+    "alarm_radius_large",
+    "alarm_radius_max_side",
+    "max_wall_density",
+    "map_generation_attempts",
 )
 
 
@@ -41,6 +51,8 @@ def test_config_has_every_environment_key(config):
         "max_map_size",
         "painting_min_distance",
         "n_max_hall_alarms",
+        "max_wall_density",
+        "map_generation_attempts",
         "alarm_radius_small",
         "alarm_radius_large",
         "alarm_radius_max_side",
@@ -116,3 +128,16 @@ def test_baseline_loads_with_the_config_values(config):
     baseline = load_baseline_map(**{key: config[key] for key in MAP_KEYS})
 
     assert baseline.grid.shape == (10, 10)
+
+
+def test_generator_runs_with_the_config_values(config):
+    """
+    Test that generate_map makes a map with the config's values, passed by key
+    name as the environment will pass them.
+
+    Parameters:
+        config: The loaded config.
+    """
+    grid_map = generate_map(0, **{key: config[key] for key in GENERATOR_KEYS})
+
+    assert grid_map.alarms[0] == grid_map.painting
