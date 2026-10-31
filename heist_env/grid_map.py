@@ -90,6 +90,14 @@ class GridMap:
     def __hash__(self) -> int:
         return hash((self.grid.shape, self.grid.tobytes(), self._positions()))
 
+    @property
+    def width(self) -> int:
+        return self.grid.shape[1]
+
+    @property
+    def height(self) -> int:
+        return self.grid.shape[0]
+
 
 def bfs_distances(grid: np.ndarray, start: tuple[int, int]) -> np.ndarray:
     """
@@ -204,12 +212,22 @@ def map_to_text(grid: np.ndarray) -> str:
         by newlines.
 
     Raises:
-        ValueError: If a cell has no map character (PADDING).
+        ValueError: If a cell has no map character (ie. PADDING).
     """
-    # TODO (Ethan, Random Map): look each cell up in TILE_TO_CHAR (Tile(value)
-    # for the key), join each row into a string and the rows with "\n". Raise
-    # ValueError for a tile that has no character.
-    raise NotImplementedError
+
+    result = []
+
+    for row in grid:
+        line = ""
+        for cell in row:
+            if cell not in TILE_TO_CHAR:
+                raise ValueError(f"unknown tile value {cell} in grid")
+
+            line += TILE_TO_CHAR[cell]
+
+        result.append(line)
+
+    return "\n".join(result)
 
 
 def parse_map(
