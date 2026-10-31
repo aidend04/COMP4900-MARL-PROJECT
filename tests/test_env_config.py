@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from limits import GEN_KWARGS
 
 from heist_env.grid_map import load_baseline_map
 from heist_env.map_generator import generate_map
@@ -128,6 +129,24 @@ def test_baseline_loads_with_the_config_values(config):
     baseline = load_baseline_map(**{key: config[key] for key in MAP_KEYS})
 
     assert baseline.grid.shape == (10, 10)
+
+
+def test_shared_test_values_match_the_config(config):
+    """
+    Test that GEN_KWARGS in tests/limits.py (which includes LIMITS) holds the
+    same values as the config, so the tests check what training uses.
+
+    Parameters:
+        config: The loaded config.
+    """
+    for key, value in GEN_KWARGS.items():
+        expected = config[key]
+
+        # YAML lists come back as lists; the tests use tuples
+        if isinstance(expected, list):
+            expected = tuple(expected)
+
+        assert value == expected, key
 
 
 def test_generator_runs_with_the_config_values(config):

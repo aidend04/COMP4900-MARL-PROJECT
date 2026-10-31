@@ -41,12 +41,14 @@ map: null
 min_map_size: [10, 10]
 max_map_size: [16, 12]
 
-# Maximum wall density (walls / non-wall cells) on a random training map.
-# Tunable: 0.0 to 0.5.
+# Largest share of interior cells (inside the outer wall ring) that can be wall
+# on a random training map. Each map draws its share uniformly from 0 to this.
+# Tunable: 0.0 to 0.5. High values make more attempts fail the painting-distance
+# rule, so raise map_generation_attempts with it.
 max_wall_density: 0.2
 
-# Maximum number of attempts to generate a random training map before giving
-# up. Tunable: 100 to 1000.
+# Most maps the generator draws for one seed before it raises RuntimeError.
+# Tunable: 100 to 1000.
 map_generation_attempts: 100
 
 # Minimum BFS steps from the entrance to the painting. [2.6]

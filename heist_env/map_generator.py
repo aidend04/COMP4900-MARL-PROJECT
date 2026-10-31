@@ -43,9 +43,8 @@ def _walled_grid(width: int, height: int) -> np.ndarray:
     Returns:
         2D array of Tile values, shape (height, width).
     """
-    # Create the grid array and fill it with tile values
-    grid = np.empty((height, width), dtype=np.int8)
-    grid.fill(Tile.FLOOR)
+    # Create the grid array, all floor
+    grid = np.full((height, width), Tile.FLOOR, dtype=np.int8)
 
     # Set the outer ring to walls
     grid[0, :] = Tile.WALL
@@ -79,19 +78,17 @@ def _add_interior_walls(
     # Randomly select indices for walls
     wall_indices = rng.choice(interior_cells, size=num_walls, replace=False)
 
-    # Convert 1D indices to 2D coordinates and set them to walls
-    for index in wall_indices:
-        row = (index // (width - 2)) + 1
-        col = (index % (width - 2)) + 1
-        grid[row, col] = Tile.WALL
+    # The interior is a view of grid, so setting its flat indices sets the walls
+    interior = grid[1:-1, 1:-1]
+    interior.flat[wall_indices] = Tile.WALL
 
 
 def _place_entrance(
     rng: np.random.Generator, grid: np.ndarray
 ) -> Optional[tuple[int, int]]:
     """
-    Put the entrance on a random border cell (not a corner) that neighbours a
-    floor cell, in place.
+    Put the entrance on a random border cell (not a corner) whose one inward
+    neighbour is floor, in place.
 
     Parameters:
         rng: The generator's random number generator.
@@ -135,7 +132,7 @@ def _place_painting(
     grid: np.ndarray,
     distances: np.ndarray,
     painting_min_distance: int,
-) -> bool:
+) -> Optional[tuple[int, int]]:
     """
     Put the painting on a random floor cell at least painting_min_distance BFS
     steps from the entrance, in place.
@@ -147,62 +144,69 @@ def _place_painting(
         painting_min_distance: Minimum BFS steps from the entrance to the painting.
 
     Returns:
-        True if the painting was placed, False if no cell is far enough.
+        (row, col) of the painting, or None if no cell is far enough.
     """
-    height, width = grid.shape
+    painting_candidates = np.argwhere(
+        (grid == Tile.FLOOR) & (distances >= painting_min_distance)
+    )
 
-    painting_candidates = [
-        (row, col)
-        for row in range(height)
-        for col in range(width)
-        if grid[row, col] == Tile.FLOOR and distances[row, col] >= painting_min_distance
-    ]
-
-    if not painting_candidates:
-        return False
+    if len(painting_candidates) == 0:
+        return None
 
     painting_choice = rng.integers(0, len(painting_candidates))
-    painting = painting_candidates[painting_choice]
+    painting = tuple(map(int, painting_candidates[painting_choice]))
     grid[painting] = Tile.PAINTING
 
-    return True
+    return painting
 
 
 def _place_hall_alarms(
     rng: np.random.Generator,
     grid: np.ndarray,
     distances: np.ndarray,
+    painting: tuple[int, int],
+    radius: int,
     n_max_hall_alarms: int,
 ) -> None:
     """
     Put 0 to n_max_hall_alarms hall alarms on random reachable floor cells, in
-    place.
+    place, so that no two alarm zones share a cell (the painting's included).
+
+    The candidates are tried in a random order. A cell whose zone is disjoint
+    from the zones already placed gets an alarm, and a cell that overlaps one is
+    skipped. If the candidates run out first, the map keeps the alarms placed so
+    far.
 
     Parameters:
         rng: The generator's random number generator.
         grid: 2D array of Tile values, changed in place.
         distances: BFS distances from the entrance, or -1 if unreachable.
-        painting_min_distance: Minimum BFS steps from the entrance to an alarm.
+        painting: (row, col) of the painting, whose alarm is already on the map.
+        radius: The zone radius r, from alarm_radius.
         n_max_hall_alarms: Most hall alarms on a map.
     """
-    height, width = grid.shape
-
     num_alarms = rng.integers(0, n_max_hall_alarms + 1)
-    alarm_candidates = [
-        (row, col)
-        for row in range(height)
-        for col in range(width)
-        if grid[row, col] == Tile.FLOOR and distances[row, col] >= 0
-    ]
+    alarm_candidates = np.argwhere((grid == Tile.FLOOR) & (distances >= 0))
 
-    for _ in range(num_alarms):
-        if not alarm_candidates:
-            break  # No more valid candidates for alarms
+    # An ALARM cell is walkable and not a wall, so placing an alarm never
+    # changes the zones already placed
+    zones = [alarm_zone(grid, painting, radius)]
 
-        alarm_choice = rng.integers(0, len(alarm_candidates))
-        alarm = alarm_candidates[alarm_choice]
+    for index in rng.permutation(len(alarm_candidates)):
+        # The painting's zone is zones[0], so stop at num_alarms + 1 zones
+        if len(zones) > num_alarms:
+            break
+
+        alarm = tuple(map(int, alarm_candidates[index]))
+        zone = alarm_zone(grid, alarm, radius)
+
+        try:
+            check_zones_disjoint(zones + [zone])
+        except ValueError:
+            continue  # Overlaps a placed zone, try another cell
+
         grid[alarm] = Tile.ALARM
-        alarm_candidates.remove(alarm)
+        zones.append(zone)
 
 
 def _validate_map(
@@ -212,9 +216,7 @@ def _validate_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
-    alarm_radius_small: int,
-    alarm_radius_large: int,
-    alarm_radius_max_side: int,
+    radius: int,
 ) -> GridMap:
     """
     Check a generated grid with the loader and the alarm-zone rule.
@@ -225,10 +227,7 @@ def _validate_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Most hall alarms on a map.
-        alarm_radius_small: Zone radius when both sides are alarm_radius_max_side
-            or less.
-        alarm_radius_large: Zone radius for wider maps.
-        alarm_radius_max_side: The largest side that still gets the small radius.
+        radius: The zone radius r, from alarm_radius.
 
     Returns:
         The GridMap built by parse_map.
@@ -245,13 +244,6 @@ def _validate_map(
     )
 
     # Check alarm zones are disjoint
-    radius = alarm_radius(
-        grid_map.width,
-        grid_map.height,
-        small=alarm_radius_small,
-        large=alarm_radius_large,
-        max_side=alarm_radius_max_side,
-    )
     zones = [alarm_zone(grid_map.grid, alarm, radius) for alarm in grid_map.alarms]
 
     # Raise ValueError if any two zones overlap
@@ -303,12 +295,17 @@ def generate_map(
         A GridMap with guard_start None, so the guard spawns at random.
 
     Raises:
+        ValueError: If max_wall_density is not in [0, 1).
         RuntimeError: If no valid map was found in map_generation_attempts tries.
     """
+    # A share of 1 or more would wall in the whole interior
+    if not 0 <= max_wall_density < 1:
+        raise ValueError(f"max_wall_density must be in [0, 1), got {max_wall_density}")
+
     # One rng for every attempt, so the seed alone decides the map
     rng = np.random.default_rng(seed)
 
-    for attempt in range(map_generation_attempts):
+    for _ in range(map_generation_attempts):
         # Draw a random size and build a walled grid with random interior walls
         width, height = _random_size(rng, min_map_size, max_map_size)
         grid = _walled_grid(width, height)
@@ -321,10 +318,18 @@ def generate_map(
 
         distances = bfs_distances(grid, entrance)
 
-        if not _place_painting(rng, grid, distances, painting_min_distance):
+        painting = _place_painting(rng, grid, distances, painting_min_distance)
+        if painting is None:
             continue  # No valid painting spot found, try again
 
-        _place_hall_alarms(rng, grid, distances, n_max_hall_alarms)
+        radius = alarm_radius(
+            width,
+            height,
+            small=alarm_radius_small,
+            large=alarm_radius_large,
+            max_side=alarm_radius_max_side,
+        )
+        _place_hall_alarms(rng, grid, distances, painting, radius, n_max_hall_alarms)
 
         try:
             return _validate_map(
@@ -333,45 +338,12 @@ def generate_map(
                 min_map_size=min_map_size,
                 max_map_size=max_map_size,
                 n_max_hall_alarms=n_max_hall_alarms,
-                alarm_radius_small=alarm_radius_small,
-                alarm_radius_large=alarm_radius_large,
-                alarm_radius_max_side=alarm_radius_max_side,
+                radius=radius,
             )
-        except ValueError as e:
-            print(f"Attempt {attempt + 1}: Map validation failed with error: {e}")
+        except ValueError:
             continue  # Invalid map, try again
 
     raise RuntimeError(
         f"Failed to generate a valid map after "
         f"{map_generation_attempts} attempts with seed {seed}."
     )
-
-
-if __name__ == "__main__":
-    # Example usage
-    seed = 42
-    painting_min_distance = 5
-    min_map_size = (10, 10)
-    max_map_size = (16, 12)
-    n_max_hall_alarms = 3
-    alarm_radius_small = 1
-    alarm_radius_large = 2
-    alarm_radius_max_side = 7
-    max_wall_density = 0.2
-    map_generation_attempts = 1000
-
-    generated_map = generate_map(
-        seed,
-        painting_min_distance=painting_min_distance,
-        min_map_size=min_map_size,
-        max_map_size=max_map_size,
-        n_max_hall_alarms=n_max_hall_alarms,
-        alarm_radius_small=alarm_radius_small,
-        alarm_radius_large=alarm_radius_large,
-        alarm_radius_max_side=alarm_radius_max_side,
-        max_wall_density=max_wall_density,
-        map_generation_attempts=map_generation_attempts,
-    )
-
-    print("Generated Map:")
-    print(map_to_text(generated_map.grid))

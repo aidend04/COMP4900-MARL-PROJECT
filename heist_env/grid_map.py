@@ -92,10 +92,12 @@ class GridMap:
 
     @property
     def width(self) -> int:
+        """The map's width in cells (unpadded)."""
         return self.grid.shape[1]
 
     @property
     def height(self) -> int:
+        """The map's height in cells (unpadded)."""
         return self.grid.shape[0]
 
 

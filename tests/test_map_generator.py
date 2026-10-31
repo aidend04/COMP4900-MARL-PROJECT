@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import replace
 from itertools import combinations
 
@@ -6,6 +7,7 @@ import pytest
 from limits import GEN_KWARGS, LIMITS
 from sample_map import MAP
 
+from heist_env import map_generator
 from heist_env.alarms import alarm_radius, alarm_zone
 from heist_env.grid_map import bfs_distances, map_to_text, parse_map
 from heist_env.map_generator import generate_map
@@ -19,6 +21,10 @@ SEEDS = range(1000)
     GEN_KWARGS["max_map_size"],
 )
 
+# The top of D_min's tunable range (4 to 8). The guard spawns on a floor cell at
+# least D_min BFS steps from the entrance, so every map needs one.
+LARGEST_GUARD_SPAWN_MIN_DISTANCE = 8
+
 
 @pytest.fixture(scope="module")
 def maps():
@@ -28,16 +34,42 @@ def maps():
     return [generate_map(seed, **GEN_KWARGS) for seed in SEEDS]
 
 
+def zones_of(grid_map, kwargs=GEN_KWARGS):
+    """
+    Return the zone of every alarm on a map, the painting's first.
+
+    Parameters:
+        grid_map: A generated map.
+        kwargs: The generate_map arguments it was made with.
+
+    Returns:
+        A list of zones, in the order of grid_map.alarms.
+    """
+    radius = alarm_radius(
+        grid_map.width,
+        grid_map.height,
+        small=kwargs["alarm_radius_small"],
+        large=kwargs["alarm_radius_large"],
+        max_side=kwargs["alarm_radius_max_side"],
+    )
+    return [alarm_zone(grid_map.grid, alarm, radius) for alarm in grid_map.alarms]
+
+
 # Seed tests
 
 
 def test_same_seed_gives_the_same_map():
     """
-    Test that generating a map twice from the same seed gives equal maps.
+    Test that generating a map twice from the same seed gives equal maps, even
+    when numpy's global random state changes in between.
     """
-    a, b = generate_map(7, **GEN_KWARGS), generate_map(7, **GEN_KWARGS)
-    assert a == b
-    assert hash(a) == hash(b)
+    for seed in range(20):
+        a = generate_map(seed, **GEN_KWARGS)
+        np.random.seed(seed + 1)
+        b = generate_map(seed, **GEN_KWARGS)
+
+        assert a == b
+        assert hash(a) == hash(b)
 
 
 def test_different_seeds_give_different_maps():
@@ -96,6 +128,66 @@ def test_every_map_has_one_entrance_on_the_border(maps):
         assert row in (0, height - 1) or col in (0, width - 1)
 
 
+def test_every_map_has_a_wall_ring_with_the_entrance_off_the_corners(maps):
+    """
+    Test that every border cell is wall except the entrance, and that the
+    entrance is not a corner, so it always opens onto the interior.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    for grid_map in maps:
+        height, width = grid_map.grid.shape
+        row, col = grid_map.entrance
+
+        border = np.ones(grid_map.grid.shape, dtype=bool)
+        border[1:-1, 1:-1] = False
+        border[row, col] = False
+
+        assert np.all(grid_map.grid[border] == Tile.WALL)
+        assert (row, col) not in {
+            (0, 0),
+            (0, width - 1),
+            (height - 1, 0),
+            (height - 1, width - 1),
+        }
+
+
+def test_entrances_appear_on_every_side(maps):
+    """
+    Test that the entrance shows up on the top, bottom, left and right borders
+    across the seeds.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    sides = set()
+
+    for grid_map in maps:
+        height, width = grid_map.grid.shape
+        row, col = grid_map.entrance
+        sides.add(
+            {0: "top", height - 1: "bottom"}.get(row)
+            or {0: "left", width - 1: "right"}[col]
+        )
+
+    assert sides == {"top", "bottom", "left", "right"}
+
+
+def test_interior_walls_stay_within_max_wall_density(maps):
+    """
+    Test that the share of interior cells that are wall never goes above
+    max_wall_density, and that some maps do get interior walls.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    shares = [np.mean(grid_map.grid[1:-1, 1:-1] == Tile.WALL) for grid_map in maps]
+
+    assert max(shares) <= GEN_KWARGS["max_wall_density"]
+    assert max(shares) > 0
+
+
 def test_every_painting_is_reachable_and_far_enough(maps):
     """
     Test that every map has one painting, reachable from the entrance and at
@@ -140,6 +232,22 @@ def test_hall_alarm_counts_vary(maps):
     assert counts == set(range(GEN_KWARGS["n_max_hall_alarms"] + 1))
 
 
+def test_hall_alarm_counts_are_close_to_even(maps):
+    """
+    Test that each hall-alarm count from 0 to N_max shows up in at least 3/4 of
+    its even share of the seeds, so maps with more alarms are not rarer. Throwing
+    away whole maps whose zones overlap would make them rarer.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    n_counts = GEN_KWARGS["n_max_hall_alarms"] + 1
+    counts = Counter(len(grid_map.alarms) - 1 for grid_map in maps)
+
+    for count in range(n_counts):
+        assert counts[count] >= 0.75 * len(maps) / n_counts
+
+
 def test_every_hall_alarm_is_reachable(maps):
     """
     Test that the entrance can reach every hall alarm.
@@ -161,18 +269,37 @@ def test_no_two_alarm_zones_share_a_cell(maps):
         maps: One generated map per seed.
     """
     for grid_map in maps:
-        height, width = grid_map.grid.shape
-        radius = alarm_radius(
-            width,
-            height,
-            small=GEN_KWARGS["alarm_radius_small"],
-            large=GEN_KWARGS["alarm_radius_large"],
-            max_side=GEN_KWARGS["alarm_radius_max_side"],
-        )
-        zones = [alarm_zone(grid_map.grid, alarm, radius) for alarm in grid_map.alarms]
-
-        for zone_a, zone_b in combinations(zones, 2):
+        for zone_a, zone_b in combinations(zones_of(grid_map), 2):
             assert not zone_a & zone_b
+
+
+def test_no_zone_covers_the_entrance(maps):
+    """
+    Test that the entrance is outside every alarm zone on every map, so the
+    agents never start inside one.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    for grid_map in maps:
+        assert all(grid_map.entrance not in zone for zone in zones_of(grid_map))
+
+
+def test_every_map_has_a_guard_spawn_cell(maps):
+    """
+    Test that every map has a floor cell at least D_min BFS steps from the
+    entrance, for the top of D_min's tunable range, so the guard can spawn.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    for grid_map in maps:
+        from_entrance = bfs_distances(grid_map.grid, grid_map.entrance)
+        spawn_cells = (grid_map.grid == Tile.FLOOR) & (
+            from_entrance >= LARGEST_GUARD_SPAWN_MIN_DISTANCE
+        )
+
+        assert np.any(spawn_cells)
 
 
 def test_every_map_passes_the_loader(maps):
@@ -209,7 +336,86 @@ def test_every_grid_is_read_only(maps):
         maps[0].grid[1, 1] = Tile.WALL
 
 
+def test_placement_never_needs_the_safety_net(monkeypatch):
+    """
+    Test that the placement steps alone make valid maps: _validate_map never
+    rejects one. generate_map retries on a rejection, so without this test a
+    placement bug would only make generation slower, and every rule test above
+    would still pass.
+
+    Parameters:
+        monkeypatch: pytest's monkeypatch fixture.
+    """
+    validate = map_generator._validate_map
+    rejected = []
+
+    def counting_validate(grid, **kwargs):
+        try:
+            return validate(grid, **kwargs)
+        except ValueError as error:
+            rejected.append(error)
+            raise
+
+    monkeypatch.setattr(map_generator, "_validate_map", counting_validate)
+
+    for seed in SEEDS:
+        generate_map(seed, **GEN_KWARGS)
+
+    assert rejected == []
+
+
+# Tunable range tests
+
+# Each end of a tunable range, one key at a time: N_max is 0 to 3,
+# max_wall_density is 0.0 to 0.5, and painting_min_distance moves in steps of 1.
+TUNABLE_OVERRIDES = [
+    dict(n_max_hall_alarms=0),
+    dict(n_max_hall_alarms=3),
+    dict(max_wall_density=0.0),
+    dict(max_wall_density=0.5),
+    dict(painting_min_distance=14),
+]
+
+
+@pytest.mark.parametrize("overrides", TUNABLE_OVERRIDES)
+def test_generator_works_across_the_tunable_ranges(overrides):
+    """
+    Test that the generator makes valid maps at each end of the tunable ranges.
+
+    Parameters:
+        overrides: The generate_map arguments that differ from GEN_KWARGS.
+    """
+    kwargs = dict(GEN_KWARGS, **overrides)
+    limits = {key: kwargs[key] for key in LIMITS}
+
+    for seed in range(200):
+        grid_map = generate_map(seed, **kwargs)
+        interior = grid_map.grid[1:-1, 1:-1]
+
+        assert parse_map(map_to_text(grid_map.grid), **limits) == grid_map
+        assert len(grid_map.alarms) - 1 <= kwargs["n_max_hall_alarms"]
+        assert np.mean(interior == Tile.WALL) <= kwargs["max_wall_density"]
+
+        for zone_a, zone_b in combinations(zones_of(grid_map, kwargs), 2):
+            assert not zone_a & zone_b
+
+
 # Failure tests
+
+
+@pytest.mark.parametrize("max_wall_density", [-0.1, 1.0])
+def test_bad_wall_density_raises(max_wall_density):
+    """
+    Test that a max_wall_density outside [0, 1) raises ValueError naming the
+    key, instead of failing inside numpy.
+
+    Parameters:
+        max_wall_density: An invalid value.
+    """
+    kwargs = dict(GEN_KWARGS, max_wall_density=max_wall_density)
+
+    with pytest.raises(ValueError, match="max_wall_density"):
+        generate_map(0, **kwargs)
 
 
 def test_impossible_limits_raise():
