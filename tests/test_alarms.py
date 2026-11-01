@@ -163,15 +163,25 @@ def test_walls_and_padding_are_not_in_a_zone(tile):
 
 def test_other_walkable_tiles_are_in_a_zone():
     """
-    Test that the exit, the painting and a hall alarm cell are all part of a
-    zone, because agents can stand on them.
+    Test that the painting and a hall alarm cell are part of a zone, because
+    agents can stand on them.
     """
     grid = open_grid()
-    grid[2, 4] = Tile.ENTRANCE_EXIT
     grid[2, 5] = Tile.PAINTING
     grid[2, 6] = Tile.ALARM
 
     assert alarm_zone(grid, (3, 5), 1) == square((3, 5), 1)
+
+
+def test_entrance_is_not_in_a_zone():
+    """
+    Test that the entrance is left out of a zone even though agents can stand on
+    it, so the agents never start inside a zone.
+    """
+    grid = open_grid()
+    grid[2, 4] = Tile.ENTRANCE_EXIT
+
+    assert alarm_zone(grid, (3, 5), 1) == square((3, 5), 1) - {(2, 4)}
 
 
 def test_cell_behind_a_wall_is_not_in_a_zone():

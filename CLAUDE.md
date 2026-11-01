@@ -46,7 +46,7 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
   - A diagonal step on the line from (r, c) to (r+1, c+1) is blocked when both (r+1, c) and (r, c+1) are walls, because the line would squeeze between two walls that touch at a corner. The same rule applies to diagonal steps in the other three directions.
   - Padding and cells outside the map count as wall for both rules.
   - The check gives the same answer in both directions: the line is always drawn from the same end, so it passes the same cells either way.
-- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check and cells that are not walkable (walls and padding are never in a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
+- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check, cells that are not walkable (walls and padding are never in a zone), and the entrance (a safe cell, so the agents never start inside a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
 - A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
 - **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
@@ -256,6 +256,8 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | `N_max` (`n_max_hall_alarms`) | 2 | 0 to 3 |
 | `D_min` (`guard_spawn_min_distance`) | 6 | 4 to 8 |
 | Painting minimum distance from entrance (`painting_min_distance`) | 10 | Steps of 1 |
+| Largest wall share of a random map's interior (`max_wall_density`) | 0.2 | 0.0 to 0.5 |
+| Random-map draws per seed before giving up (`map_generation_attempts`) | 100 | 100 to 1000 |
 | Alarm radius r (`alarm_radius_small`, `alarm_radius_large`, `alarm_radius_max_side`) | 1 (both sides 12 or less), 2 (wider) | Fixed |
 | Guard sight radius (`guard_sight_radius`) | 1 | Fixed |
 | Guard search pace (`guard_search_pace`) | 1, 2, 1, 2 cells per step | Fixed |
