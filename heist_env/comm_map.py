@@ -2,7 +2,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from heist_env.frame import frame_offset, pad_to_frame, to_frame  # noqa: F401
+from heist_env.frame import frame_offset, pad_to_frame, to_frame
 from heist_env.grid_map import GridMap
 from heist_env.tiles import Tile
 
@@ -125,13 +125,9 @@ class CommunicatorMap:
         channels = np.zeros((len(CHANNELS), *self.layout.shape), dtype=np.float32)
         channel = {name: i for i, name in enumerate(CHANNELS)}
 
-        # TODO (Ethan, EA-2.1.2.4): padding reads as wall in the wall channel,
-        # like the ground window and line of sight. Make this line 1 on PADDING
-        # cells as well as WALL cells (np.isin, or two comparisons with |).
-        #
-        # Every position below (known alarms, the guard, both agents) is in map
-        # coordinates, but the channels are the frame. Shift each one with
-        # to_frame(position, self.offset) before indexing.
+        # Padding reads as wall, like the ground window and line of sight.
+        # Every position below is in map coordinates, so to_frame shifts it
+        # into the frame before indexing.
         channels[channel["wall"]] = np.isin(self.layout, [Tile.WALL, Tile.PADDING])
         channels[channel["exit"]] = self.layout == Tile.ENTRANCE_EXIT
         channels[channel["painting"]] = self.layout == Tile.PAINTING
@@ -140,12 +136,8 @@ class CommunicatorMap:
             channels[channel["known_alarm"]][to_frame(alarm, self.offset)] = 1.0
 
         if self.guard_last_reported is not None:
-            channels[channel["guard_last_reported"]][
-                to_frame(
-                    self.guard_last_reported,
-                    self.offset,
-                )
-            ] = 1.0
+            guard = to_frame(self.guard_last_reported, self.offset)
+            channels[channel["guard_last_reported"]][guard] = 1.0
 
         # An agent that has exited is off the grid, so its channel stays empty.
         if thief_position is not None:

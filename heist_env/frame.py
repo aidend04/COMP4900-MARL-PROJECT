@@ -38,7 +38,10 @@ def frame_offset(
 
     # Raise ValueError if either side of the map is bigger than the frame's
     if map_height > frame_height or map_width > frame_width:
-        raise ValueError("Map is larger than the frame.")
+        raise ValueError(
+            f"a {map_width}x{map_height} map does not fit the "
+            f"{frame_width}x{frame_height} frame"
+        )
 
     # Calculate the leftover rows and columns to centre the map in the frame
     leftover_rows = frame_height - map_height
@@ -69,8 +72,8 @@ def pad_to_frame(grid: np.ndarray, max_map_size: Sequence[int]) -> np.ndarray:
     # Get the offset for centering the map in the frame
     row_offset, col_offset = frame_offset(grid.shape, max_map_size)
 
-    # Make an arrary full of Tile.PADDING with the same dtype as grid
-    frame_width, frame_height = max_map_size[0], max_map_size[1]
+    # Make an array full of Tile.PADDING with the same dtype as grid
+    frame_width, frame_height = max_map_size
     frame = np.full((frame_height, frame_width), Tile.PADDING, dtype=grid.dtype)
 
     # Insert the grid into the frame at the calculated offset
