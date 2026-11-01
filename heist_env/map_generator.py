@@ -154,7 +154,8 @@ def _place_painting(
         return None
 
     painting_choice = rng.integers(0, len(painting_candidates))
-    painting = tuple(map(int, painting_candidates[painting_choice]))
+    row, col = painting_candidates[painting_choice]
+    painting = (int(row), int(col))
     grid[painting] = Tile.PAINTING
 
     return painting

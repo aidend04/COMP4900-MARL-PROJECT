@@ -1,6 +1,11 @@
+from typing import Any
+
 # The same limits as configs/env/heist.yaml. Shared by the tests; pytest finds this
 # module through `pythonpath` in pyproject.toml.
-LIMITS = dict(
+#
+# Typed dict[str, Any] because the values mix ints, tuples and floats: without it,
+# Pylance types every value as the union and flags each **LIMITS call.
+LIMITS: dict[str, Any] = dict(
     painting_min_distance=10,
     min_map_size=(10, 10),
     max_map_size=(16, 12),
@@ -9,7 +14,7 @@ LIMITS = dict(
 
 # The keyword arguments generate_map takes: LIMITS plus the alarm radius and the
 # generator's own keys, with the same values as configs/env/heist.yaml.
-GEN_KWARGS = dict(
+GEN_KWARGS: dict[str, Any] = dict(
     LIMITS,
     alarm_radius_small=1,
     alarm_radius_large=2,
