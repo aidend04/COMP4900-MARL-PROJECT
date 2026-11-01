@@ -204,6 +204,33 @@ def test_every_painting_is_reachable_and_far_enough(maps):
         assert distance >= GEN_KWARGS["painting_min_distance"]
 
 
+def test_every_floor_cell_is_reachable(maps):
+    """
+    Test that every floor cell on every map can be reached from the entrance,
+    so the patrolling guard can cover all of them.
+
+    Parameters:
+        maps: One generated map per seed.
+    """
+    for grid_map in maps:
+        distances = bfs_distances(grid_map.grid, grid_map.entrance)
+        assert not np.any((grid_map.grid == Tile.FLOOR) & (distances < 0))
+
+
+def test_all_floor_reachable_flags_a_cut_off_cell():
+    """
+    Test that _all_floor_reachable is False when one floor cell is unreachable
+    and True when only a wall is.
+    """
+    grid = np.full((2, 2), Tile.FLOOR, dtype=np.int8)
+    distances = np.array([[0, 1], [1, -1]])
+
+    assert not map_generator._all_floor_reachable(grid, distances)
+
+    grid[1, 1] = Tile.WALL
+    assert map_generator._all_floor_reachable(grid, distances)
+
+
 def test_every_map_has_0_to_n_max_hall_alarms(maps):
     """
     Test that every map has 0 to N_max hall alarms, with the painting's alarm
