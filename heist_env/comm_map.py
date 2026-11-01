@@ -69,15 +69,17 @@ class CommunicatorMap:
         Returns:
             A CommunicatorMap with nothing reported yet.
         """
-        # TODO (Ethan, EA-2.1.2.4): the map is now centred in the frame, not in
-        # the top-left corner.
-        # 1. Get the offset with frame_offset(grid_map.grid.shape, max_map_size).
-        # 2. Get the frame with pad_to_frame. It comes back read-only, so take a
-        #    .copy() before hiding the alarms.
-        # 3. Hall alarms are ALARM cells in the grid, but the communicator must
-        #    not see them until they are reported (7.1): set them to FLOOR.
-        # 4. Make the frame read-only again and return cls(frame, offset).
-        raise NotImplementedError
+
+        offset = frame_offset(grid_map.grid.shape, max_map_size)
+
+        # Get the frame with grid padded, hide alarms and make it read-only
+        frame = pad_to_frame(grid_map.grid, max_map_size).copy()
+
+        frame[frame == Tile.ALARM] = Tile.FLOOR
+
+        frame.setflags(write=False)
+
+        return cls(frame, offset)
 
     def write_alarm(self, position: Optional[tuple[int, int]]) -> None:
         """
@@ -130,20 +132,25 @@ class CommunicatorMap:
         # Every position below (known alarms, the guard, both agents) is in map
         # coordinates, but the channels are the frame. Shift each one with
         # to_frame(position, self.offset) before indexing.
-        channels[channel["wall"]] = self.layout == Tile.WALL
+        channels[channel["wall"]] = np.isin(self.layout, [Tile.WALL, Tile.PADDING])
         channels[channel["exit"]] = self.layout == Tile.ENTRANCE_EXIT
         channels[channel["painting"]] = self.layout == Tile.PAINTING
 
         for alarm in self.known_alarms:
-            channels[channel["known_alarm"]][alarm] = 1.0
+            channels[channel["known_alarm"]][to_frame(alarm, self.offset)] = 1.0
 
         if self.guard_last_reported is not None:
-            channels[channel["guard_last_reported"]][self.guard_last_reported] = 1.0
+            channels[channel["guard_last_reported"]][
+                to_frame(
+                    self.guard_last_reported,
+                    self.offset,
+                )
+            ] = 1.0
 
         # An agent that has exited is off the grid, so its channel stays empty.
         if thief_position is not None:
-            channels[channel["thief"]][thief_position] = 1.0
+            channels[channel["thief"]][to_frame(thief_position, self.offset)] = 1.0
         if hacker_position is not None:
-            channels[channel["hacker"]][hacker_position] = 1.0
+            channels[channel["hacker"]][to_frame(hacker_position, self.offset)] = 1.0
 
         return channels

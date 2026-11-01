@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from heist_env.tiles import Tile  # noqa: F401 (pad_to_frame needs it; drop the noqa)
+from heist_env.tiles import Tile
 
 
 def frame_offset(
@@ -31,13 +31,23 @@ def frame_offset(
     Raises:
         ValueError: If the map is taller or wider than the frame.
     """
-    # TODO (Ethan, EA-2.1.2.4):
-    # 1. Unpack map_shape as (height, width) and max_map_size as (width, height).
-    #    Mixing these two orders up is the easy bug here.
-    # 2. Raise ValueError if either side of the map is bigger than the frame's.
-    # 3. The leftover rows are frame_height - height. Put half of them above the
-    #    map, rounded down, so an odd one goes below. Same for the columns.
-    raise NotImplementedError
+
+    # Unpack map_shape as (height, width) and max_map_size as (width, height)
+    map_height, map_width = map_shape
+    frame_width, frame_height = max_map_size
+
+    # Raise ValueError if either side of the map is bigger than the frame's
+    if map_height > frame_height or map_width > frame_width:
+        raise ValueError("Map is larger than the frame.")
+
+    # Calculate the leftover rows and columns to centre the map in the frame
+    leftover_rows = frame_height - map_height
+    leftover_cols = frame_width - map_width
+
+    row_offset = leftover_rows // 2
+    col_offset = leftover_cols // 2
+
+    return (row_offset, col_offset)
 
 
 def pad_to_frame(grid: np.ndarray, max_map_size: Sequence[int]) -> np.ndarray:
@@ -55,13 +65,25 @@ def pad_to_frame(grid: np.ndarray, max_map_size: Sequence[int]) -> np.ndarray:
     Raises:
         ValueError: If the map is taller or wider than the frame.
     """
-    # TODO (Ethan, EA-2.1.2.4):
-    # 1. Get the offset from frame_offset (it does the size check).
-    # 2. Make a (frame height, frame width) array full of Tile.PADDING, with
-    #    grid's dtype. np.full does it in one line.
-    # 3. Copy grid into the frame with one slice at the offset. No per-cell loop.
-    # 4. Make the frame read-only, like GridMap's grid (frame.flags.writeable).
-    raise NotImplementedError
+
+    # Get the offset for centering the map in the frame
+    row_offset, col_offset = frame_offset(grid.shape, max_map_size)
+
+    # Make an arrary full of Tile.PADDING with the same dtype as grid
+    frame_width, frame_height = max_map_size[0], max_map_size[1]
+    frame = np.full((frame_height, frame_width), Tile.PADDING, dtype=grid.dtype)
+
+    # Insert the grid into the frame at the calculated offset
+    grid_height, grid_width = grid.shape
+    frame[
+        row_offset : row_offset + grid_height,
+        col_offset : col_offset + grid_width,
+    ] = grid
+
+    # Make the frame read-only
+    frame.flags.writeable = False
+
+    return frame
 
 
 def to_frame(position: Sequence[int], offset: Sequence[int]) -> tuple[int, int]:
@@ -75,7 +97,7 @@ def to_frame(position: Sequence[int], offset: Sequence[int]) -> tuple[int, int]:
     Returns:
         (row, col) of the same cell in the frame, as plain ints.
     """
-    # TODO (Ethan, EA-2.1.2.4): add the offset to each coordinate. Return plain
-    # ints, not numpy ints, so the result compares and hashes like the other
-    # positions (np.argwhere gives numpy ints).
-    raise NotImplementedError
+    row, col = position
+    row_offset, col_offset = offset
+
+    return int(row + row_offset), int(col + col_offset)
