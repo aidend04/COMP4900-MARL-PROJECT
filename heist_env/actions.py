@@ -242,12 +242,15 @@ def hacker_alarm_action(
         The index of the alarm the action acted on, or None if it did nothing.
     """
 
+    # Only HACK, RELEASE and TRIP act on alarms, and an exited hacker can't act.
     if (
         action not in (HackerAction.HACK, HackerAction.RELEASE, HackerAction.TRIP)
         or hacker_position is None
     ):
         return None
 
+    # RELEASE acts on the held alarm, wherever the hacker is. Save its index
+    # first: held reads None once the alarm is re-armed.
     if action == HackerAction.RELEASE:
         held = alarms.held
         if held is None:
@@ -255,12 +258,16 @@ def hacker_alarm_action(
         alarms.release(held)
         return held
 
+    # HACK and TRIP act on the zone the hacker is standing in.
     zone_index = alarms.zone_at(hacker_position)
     if zone_index is None:
         return None
 
+    # A holding hacker can only keep holding (HACK) or RELEASE, not TRIP.
     if action == HackerAction.TRIP and alarms.held is not None:
         return None
+
+    # Otherwise HACK disables the alarm (or keeps holding it) and TRIP sets it off.
     if action == HackerAction.HACK:
         alarms.hack(zone_index)
         return zone_index
