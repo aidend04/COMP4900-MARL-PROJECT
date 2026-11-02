@@ -127,6 +127,23 @@ def _place_entrance(
     return entrance
 
 
+def _all_floor_reachable(grid: np.ndarray, distances: np.ndarray) -> bool:
+    """
+    Return whether every floor cell can be reached from the entrance.
+
+    Random interior walls can cut off pockets of floor. The guard patrols one
+    cell at a time, so it could never cover a cut-off floor cell.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        distances: BFS distances from the entrance, or -1 if unreachable.
+
+    Returns:
+        True if no floor cell has a distance of -1.
+    """
+    return not np.any((grid == Tile.FLOOR) & (distances < 0))
+
+
 def _place_painting(
     rng: np.random.Generator,
     grid: np.ndarray,
@@ -270,9 +287,10 @@ def generate_map(
     Generate a random training map from a seed. The same seed always gives the
     same map.
 
-    The map has a wall ring around the edge and random interior walls, one
-    entrance on the border, one painting at least painting_min_distance BFS steps
-    from the entrance, and 0 to n_max_hall_alarms hall alarms. No two alarm zones
+    The map has a wall ring around the edge and random interior walls that cut
+    off no floor cell from the entrance, one entrance on the border, one painting
+    at least painting_min_distance BFS steps from the entrance, and 0 to
+    n_max_hall_alarms hall alarms. No two alarm zones
     (the painting's included) share a cell. A map that breaks any rule is thrown
     away and a new one is drawn, up to map_generation_attempts times.
 
@@ -318,6 +336,8 @@ def generate_map(
             continue  # No valid entrance found, try again
 
         distances = bfs_distances(grid, entrance)
+        if not _all_floor_reachable(grid, distances):
+            continue  # Walls cut off some floor, try again
 
         painting = _place_painting(rng, grid, distances, painting_min_distance)
         if painting is None:
