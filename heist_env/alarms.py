@@ -9,7 +9,7 @@ import numpy as np
 
 from heist_env.grid_map import GridMap
 from heist_env.line_of_sight import has_line_of_sight
-from heist_env.tiles import is_walkable
+from heist_env.tiles import Tile, is_walkable
 
 
 class AlarmState(IntEnum):
@@ -71,7 +71,8 @@ def alarm_zone(
 
     The zone is the (2r+1) x (2r+1) square around the alarm, cut to the map,
     keeping only walkable cells the alarm can see (line-of-sight rule). Walls and
-    padding are never in a zone, even when the line reaches them.
+    padding are never in a zone, even when the line reaches them. The entrance is
+    never in a zone either, so the agents never start inside one.
 
     Parameters:
         grid: 2D array of Tile values (the unpadded map).
@@ -96,6 +97,10 @@ def alarm_zone(
 
             # Skip if a cell is not walkable
             if not is_walkable(grid[cell]):
+                continue
+
+            # Skip the entrance: agents start there, so it is always safe
+            if grid[cell] == Tile.ENTRANCE_EXIT:
                 continue
 
             # Skip if a cell is not in line of sight of the alarm
