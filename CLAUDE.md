@@ -141,6 +141,13 @@ Agents learn **when and to whom** to talk, not what to say: each message has a f
 
 What the receiver sees: every delivered message shows up one step later in the receiver's message slot (see Observation layout), as a one-hot over the 10 message IDs plus the payload (x, y, `has_position`). A message with no position has an all-zero payload. A ground agent has one slot, for its own line. The communicator has two, thief line then hacker line. A slot reads NONE when nothing arrived on that line and DROPPED after a collision on it.
 
+Filling in positions (`report_position` and `instruction_position` in `heist_env/radio.py`):
+
+- **Nearest** (REPORT_ALARM, GO_ALARM) means the fewest BFS walking steps (`bfs_distances`), so walls count. Ties go to the lowest row, then the lowest column. A cell the agent can't reach is skipped.
+- **Visible** (REPORT_ALARM, REPORT_GUARD) means inside the sender's 5x5 window and passing the line-of-sight check, the same rule as the ground window.
+- Alarm positions come from the alarm list, so the painting's alarm can be reported. GO_ALARM picks only from the alarms the communicator knows.
+- Positions are filled in stage 2 from the positions at the start of the step.
+
 Line rules:
 
 - Each ground agent has its own line to the communicator.
