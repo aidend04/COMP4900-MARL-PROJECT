@@ -4,8 +4,13 @@ from limits import LIMITS
 from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.comm_map import CHANNELS, CommunicatorMap
+from heist_env.frame import to_frame
 from heist_env.grid_map import parse_map
 from heist_env.tiles import Tile
+
+# Where the 10x10 sample map's (0, 0) sits in the 16x12 frame: centred, with 1
+# row of padding above and below and 3 columns on each side.
+OFFSET = (1, 3)
 
 
 @pytest.fixture
@@ -19,9 +24,22 @@ def grid_map():
 @pytest.fixture
 def comm_map(grid_map):
     """
-    Fixture for the communicator's starting map, in the 16x12 frame.
+    Fixture for the communicator's starting map, centred in the 16x12 frame.
     """
     return CommunicatorMap.from_grid_map(grid_map, max_map_size=(16, 12))
+
+
+def framed(position):
+    """
+    Return a sample-map position shifted into the frame.
+
+    Parameters:
+        position: (row, col) on the sample map.
+
+    Returns:
+        tuple: (row, col) of the same cell in the frame.
+    """
+    return to_frame(position, OFFSET)
 
 
 def channel(channels, name):
@@ -44,11 +62,12 @@ def channel(channels, name):
 def test_starting_map_is_the_padded_frame(comm_map):
     """
     Test that the starting map's layout is the full padded frame, 12 rows by 16
-    columns, with padding outside the 10x10 map.
+    columns, with the 10x10 map centred and padding around it.
     """
     assert comm_map.layout.shape == (12, 16)
-    assert (comm_map.layout[:, 10:] == Tile.PADDING).all()
-    assert (comm_map.layout[10:, :] == Tile.PADDING).all()
+    assert comm_map.offset == OFFSET
+    assert (comm_map.layout[[0, 11], :] == Tile.PADDING).all()
+    assert (comm_map.layout[:, [0, 1, 2, 13, 14, 15]] == Tile.PADDING).all()
 
 
 def test_starting_map_keeps_walls_exit_and_painting(comm_map, grid_map):
@@ -56,7 +75,7 @@ def test_starting_map_keeps_walls_exit_and_painting(comm_map, grid_map):
     Test that the starting map shows the map's walls, exit and painting in the
     same (row, col) cells as the map.
     """
-    layout = comm_map.layout[:10, :10]
+    layout = comm_map.layout[1:11, 3:13]
 
     assert np.array_equal(layout == Tile.WALL, grid_map.grid == Tile.WALL)
     assert layout[ENTRANCE] == Tile.ENTRANCE_EXIT
@@ -71,7 +90,7 @@ def test_starting_map_hides_alarms_and_the_guard(comm_map):
     assert comm_map.known_alarms == set()
     assert comm_map.guard_last_reported is None
     assert not (comm_map.layout == Tile.ALARM).any()
-    assert comm_map.layout[HALL_ALARM] == Tile.FLOOR
+    assert comm_map.layout[framed(HALL_ALARM)] == Tile.FLOOR
 
 
 def test_layout_is_read_only(comm_map):
@@ -148,7 +167,8 @@ def test_marks_never_fade(comm_map):
         comm_map.write_alarm(None)
 
     assert comm_map.known_alarms == {HALL_ALARM}
-    assert channel(comm_map.to_channels(None, None), "known_alarm")[HALL_ALARM] == 1
+    known = channel(comm_map.to_channels(None, None), "known_alarm")
+    assert known[framed(HALL_ALARM)] == 1
 
 
 # Read
@@ -178,15 +198,14 @@ def test_channels_have_the_claude_md_order_and_shape(comm_map):
 def test_layout_channels(comm_map):
     """
     Test that the wall, exit and painting channels are 1 exactly on those
-    cells.
+    cells. Padding reads as wall, like the ground window and line of sight.
     """
     channels = comm_map.to_channels(None, None)
 
-    # Padding reads as 0 in the wall channel for now: whether it should read as
-    # wall is still to confirm with Ethan.
-    assert np.array_equal(channel(channels, "wall"), comm_map.layout == Tile.WALL)
-    assert list(zip(*np.nonzero(channel(channels, "exit")))) == [ENTRANCE]
-    assert list(zip(*np.nonzero(channel(channels, "painting")))) == [PAINTING]
+    blocked = (comm_map.layout == Tile.WALL) | (comm_map.layout == Tile.PADDING)
+    assert np.array_equal(channel(channels, "wall"), blocked)
+    assert list(zip(*np.nonzero(channel(channels, "exit")))) == [framed(ENTRANCE)]
+    assert list(zip(*np.nonzero(channel(channels, "painting")))) == [framed(PAINTING)]
 
 
 def test_known_alarm_and_guard_channels(comm_map):
@@ -207,10 +226,12 @@ def test_known_alarm_and_guard_channels(comm_map):
     after = comm_map.to_channels(None, None)
 
     assert set(zip(*np.nonzero(channel(after, "known_alarm")))) == {
-        HALL_ALARM,
-        PAINTING,
+        framed(HALL_ALARM),
+        framed(PAINTING),
     }
-    assert list(zip(*np.nonzero(channel(after, "guard_last_reported")))) == [(5, 6)]
+    assert list(zip(*np.nonzero(channel(after, "guard_last_reported")))) == [
+        framed((5, 6))
+    ]
 
 
 def test_agent_channels_show_each_agent_until_it_exits(comm_map):
@@ -219,13 +240,14 @@ def test_agent_channels_show_each_agent_until_it_exits(comm_map):
     are empty once the agent has exited (position None).
     """
     both = comm_map.to_channels((1, 1), (2, 2))
-    assert list(zip(*np.nonzero(channel(both, "thief")))) == [(1, 1)]
-    assert list(zip(*np.nonzero(channel(both, "hacker")))) == [(2, 2)]
+    assert list(zip(*np.nonzero(channel(both, "thief")))) == [framed((1, 1))]
+    assert list(zip(*np.nonzero(channel(both, "hacker")))) == [framed((2, 2))]
 
     # Both ground agents may stand on the same cell.
     shared = comm_map.to_channels((4, 4), (4, 4))
-    assert channel(shared, "thief")[4, 4] == channel(shared, "hacker")[4, 4] == 1
+    cell = framed((4, 4))
+    assert channel(shared, "thief")[cell] == channel(shared, "hacker")[cell] == 1
 
     thief_exited = comm_map.to_channels(None, (2, 2))
     assert not channel(thief_exited, "thief").any()
-    assert channel(thief_exited, "hacker")[2, 2] == 1
+    assert channel(thief_exited, "hacker")[framed((2, 2))] == 1

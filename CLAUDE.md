@@ -23,7 +23,9 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
 - **Evaluation maps**: 5 hand-crafted files, one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable). Never used in training. Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone.
 - The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
-- **Coordinates**: the code stores every position as `(row, col)`, with (0, 0) at the top left. Where the spec says (x, y), x is the column and y is the row.
+- **Padding placement**: a smaller map sits in the centre of the frame. When the leftover rows or columns are odd, the extra one goes to the bottom or the right (a 10x10 map gets 1 row above and below, 3 columns each side). `heist_env/frame.py` holds the offset and the padding.
+- Padding reads as wall in the communicator's `wall` channel, as it does in the ground window and for line of sight.
+- **Coordinates**: the code stores every position as `(row, col)`, with (0, 0) at the top left. Where the spec says (x, y), x is the column and y is the row. Positions are kept in map coordinates; only the padded frame (drawing and the communicator's grid) shifts them by the centring offset.
 - **Map selection**: the `map` key in `configs/env/heist.yaml` picks each episode's map. `null` (the default) gives a new random map from the seed every episode, for training. Otherwise it is the name of a file in `heist_env/maps/` without `.txt`, used every episode: `baseline` uses the fixed guard start above, and every other map spawns the guard at random (see Scripted guard). Maps are chosen by name, not by path, because Hydra changes into the run's output folder before the environment is built. Still to settle: the names of the 5 evaluation map files, and which runs use the baseline map.
 
 ### Map file format
@@ -46,7 +48,7 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
   - A diagonal step on the line from (r, c) to (r+1, c+1) is blocked when both (r+1, c) and (r, c+1) are walls, because the line would squeeze between two walls that touch at a corner. The same rule applies to diagonal steps in the other three directions.
   - Padding and cells outside the map count as wall for both rules.
   - The check gives the same answer in both directions: the line is always drawn from the same end, so it passes the same cells either way.
-- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check and cells that are not walkable (walls and padding are never in a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
+- **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check, cells that are not walkable (walls and padding are never in a zone), and the entrance (a safe cell, so the agents never start inside a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
 - A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
 - **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
@@ -256,6 +258,8 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | `N_max` (`n_max_hall_alarms`) | 2 | 0 to 3 |
 | `D_min` (`guard_spawn_min_distance`) | 6 | 4 to 8 |
 | Painting minimum distance from entrance (`painting_min_distance`) | 10 | Steps of 1 |
+| Largest wall share of a random map's interior (`max_wall_density`) | 0.2 | 0.0 to 0.5 |
+| Random-map draws per seed before giving up (`map_generation_attempts`) | 100 | 100 to 1000 |
 | Alarm radius r (`alarm_radius_small`, `alarm_radius_large`, `alarm_radius_max_side`) | 1 (both sides 12 or less), 2 (wider) | Fixed |
 | Guard sight radius (`guard_sight_radius`) | 1 | Fixed |
 | Guard search pace (`guard_search_pace`) | 1, 2, 1, 2 cells per step | Fixed |
