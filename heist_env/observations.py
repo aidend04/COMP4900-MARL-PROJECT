@@ -2,10 +2,15 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from heist_env.comm_map import CommunicatorMap
 from heist_env.frame import to_frame
 from heist_env.radio import Message
 
-# Imports go one way: frame, radio <- observations.
+# Imports go one way: comm_map, frame, radio <- observations.
+
+# What arrived on one line this step: the Message type, and the (row, col) it
+# carries in map coordinates, or None.
+LineMessage = tuple[Message, Optional[tuple[int, int]]]
 
 # The payload that follows the one-hot in every message slot. x is the column
 # and y is the row, as in CLAUDE.md.
@@ -88,8 +93,65 @@ def message_slot(
     return slot
 
 
+def communicator_observation(
+    comm_map: CommunicatorMap,
+    thief_position: Optional[tuple[int, int]],
+    hacker_position: Optional[tuple[int, int]],
+    thief_line: LineMessage,
+    hacker_line: LineMessage,
+    tau: float,
+    max_map_size: Sequence[int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Build the communicator's observation (see "Observation layout" in CLAUDE.md).
+
+    It is a tuple of three arrays, in the same order as the ground agents':
+        1. The 16x12 grid with 7 channels, from comm_map.to_channels.
+        2. The scalar vector: just tau.
+        3. The two message slots stacked as one (2, MESSAGE_SLOT_SIZE) array,
+           thief line then hacker line, each from message_slot.
+
+    Every position here is in map coordinates. to_channels and message_slot
+    shift them into the frame with comm_map.offset, so the slots point at the
+    same cells as the grid.
+
+    The step function writes delivered reports into comm_map first (a
+    REPORT_ALARM position marks the alarm, a REPORT_GUARD position becomes the
+    guard's last reported position), so the grid already shows them.
+
+    Parameters:
+        comm_map: The communicator's map for this episode.
+        thief_position: (row, col) of the thief, or None once it has exited.
+        hacker_position: (row, col) of the hacker, or None once it has exited.
+        thief_line: What arrived on the thief's line this step.
+        hacker_line: What arrived on the hacker's line this step.
+        tau: t / T_max, from 0 to 1.
+        max_map_size: The padded frame as (width, height), from the config.
+
+    Returns:
+        (grid of shape (7, 12, 16), scalars of shape (1,), slots of shape
+        (2, 13)), all float32.
+    """
+    # The map channels, with every position shifted into the frame.
+    grid = comm_map.to_channels(thief_position, hacker_position)
+
+    # The communicator's only scalar is tau.
+    scalars = np.array([tau], dtype=np.float32)
+
+    # One slot per line: (message, position). The offset makes each payload
+    # point at the same frame cell as the grid.
+    thief_slot = message_slot(
+        thief_line[0], thief_line[1], comm_map.offset, max_map_size
+    )
+    hacker_slot = message_slot(
+        hacker_line[0], hacker_line[1], comm_map.offset, max_map_size
+    )
+
+    # Thief line first, then hacker line, as CLAUDE.md fixes the order.
+    slots = np.stack([thief_slot, hacker_slot])
+    return grid, scalars, slots
+
+
 # Later in this file (card "Observations"):
-#   - The communicator's observation: comm_map.to_channels, tau, and two
-#     message slots (thief line, then hacker line).
 #   - The ground agent's observation: the 5x5 window with 8 channels, the
 #     scalar vector (x, y, carrying, holding, tau), and one message slot.

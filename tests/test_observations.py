@@ -1,14 +1,16 @@
 import numpy as np
 import pytest
-from limits import LIMITS
-from sample_map import ENTRANCE, MAP, PAINTING
+from limits import GEN_KWARGS, LIMITS
+from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.frame import frame_offset
 from heist_env.grid_map import parse_map
+from heist_env.map_generator import generate_map
 from heist_env.observations import (
     MESSAGE_SLOT_SIZE,
     PAYLOAD,
+    communicator_observation,
     message_slot,
     scale_position,
 )
@@ -164,3 +166,146 @@ def test_payload_points_at_the_cell_the_communicator_sees(position):
     slot = message_slot(Message.REPORT_GUARD, position, comm_map.offset, FRAME)
 
     assert slot[len(Message) :] == pytest.approx([col / 15, row / 11, 1.0])
+
+
+# The communicator's observation
+
+# Nothing arrived on a line this step.
+SILENCE = (Message.NONE, None)
+
+
+@pytest.fixture
+def comm_map():
+    """
+    Fixture for the communicator's starting map of the sample 10x10 map, centred
+    in the frame at offset (1, 3).
+    """
+    return CommunicatorMap.from_grid_map(
+        parse_map("\n".join(MAP), **LIMITS), max_map_size=FRAME
+    )
+
+
+def observe(
+    comm_map,
+    thief=(4, 4),
+    hacker=(5, 5),
+    thief_line=SILENCE,
+    hacker_line=SILENCE,
+    tau=0.5,
+):
+    """
+    Return communicator_observation with defaults for anything a test doesn't
+    set: both agents on the grid, nothing on either line, tau 0.5.
+    """
+    return communicator_observation(
+        comm_map, thief, hacker, thief_line, hacker_line, tau, FRAME
+    )
+
+
+def test_communicator_observation_shapes_and_dtypes(comm_map):
+    """
+    Test that the observation is a tuple of the (7, 12, 16) grid, the (1,)
+    scalars and the (2, 13) slots, all float32.
+    """
+    grid, scalars, slots = observe(comm_map)
+
+    assert grid.shape == (len(CHANNELS), 12, 16)
+    assert scalars.shape == (1,)
+    assert slots.shape == (2, MESSAGE_SLOT_SIZE)
+    assert {grid.dtype, scalars.dtype, slots.dtype} == {np.dtype(np.float32)}
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_size_is_the_same_on_every_map(seed):
+    """
+    Test that random maps of different sizes all give the same observation
+    shapes, so the network's input size never changes.
+    """
+    grid_map = generate_map(seed, **GEN_KWARGS)
+    comm_map = CommunicatorMap.from_grid_map(grid_map, max_map_size=FRAME)
+
+    grid, scalars, slots = observe(comm_map, thief=None, hacker=None)
+
+    assert (grid.shape, scalars.shape, slots.shape) == (
+        (len(CHANNELS), 12, 16),
+        (1,),
+        (2, MESSAGE_SLOT_SIZE),
+    )
+
+
+def test_grid_is_the_communicators_map(comm_map):
+    """
+    Test that the grid is exactly comm_map.to_channels for the same positions,
+    including a reported alarm and guard.
+    """
+    comm_map.write_alarm(HALL_ALARM)
+    comm_map.write_guard((6, 6))
+
+    grid, _, _ = observe(comm_map, thief=(4, 4), hacker=None)
+
+    assert np.array_equal(grid, comm_map.to_channels((4, 4), None))
+
+
+@pytest.mark.parametrize("tau", [0.0, 0.25, 1.0])
+def test_scalars_hold_only_tau(comm_map, tau):
+    """
+    Test that the scalar vector is just tau.
+    """
+    _, scalars, _ = observe(comm_map, tau=tau)
+
+    assert scalars.tolist() == [tau]
+
+
+def test_slots_are_thief_line_then_hacker_line(comm_map):
+    """
+    Test that slot 0 is the thief's line and slot 1 is the hacker's, each the
+    message_slot for what arrived on that line.
+    """
+    thief_line = (Message.REPORT_ALARM, HALL_ALARM)
+    hacker_line = (Message.REPORT_DONE, None)
+
+    _, _, slots = observe(comm_map, thief_line=thief_line, hacker_line=hacker_line)
+
+    assert np.array_equal(slots[0], message_slot(*thief_line, SMALL, FRAME))
+    assert np.array_equal(slots[1], message_slot(*hacker_line, SMALL, FRAME))
+
+
+def test_nothing_arrived_reads_none_on_both_lines(comm_map):
+    """
+    Test that with nothing on either line both slots read NONE with an all-zero
+    payload.
+    """
+    _, _, slots = observe(comm_map)
+
+    for slot in slots:
+        assert np.flatnonzero(slot).tolist() == [Message.NONE]
+
+
+def test_a_drop_shows_on_its_line_only(comm_map):
+    """
+    Test that DROPPED on the hacker's line shows in slot 1 and leaves the
+    thief's slot alone.
+    """
+    _, _, slots = observe(
+        comm_map,
+        thief_line=(Message.REPORT_GUARD, None),
+        hacker_line=(Message.DROPPED, None),
+    )
+
+    assert np.flatnonzero(slots[0]).tolist() == [Message.REPORT_GUARD]
+    assert np.flatnonzero(slots[1]).tolist() == [Message.DROPPED]
+
+
+@pytest.mark.parametrize("position", [ENTRANCE, PAINTING, (6, 6)])
+def test_a_reported_guard_lines_up_with_the_grid(comm_map, position):
+    """
+    Test that when a REPORT_GUARD is delivered and written to the map, its
+    payload points at the cell the grid marks as the guard's last position.
+    """
+    comm_map.write_guard(position)
+
+    grid, _, slots = observe(comm_map, thief_line=(Message.REPORT_GUARD, position))
+    guard = grid[CHANNELS.index("guard_last_reported")]
+    (row,), (col,) = np.nonzero(guard)
+
+    assert slots[0][len(Message) :] == pytest.approx([col / 15, row / 11, 1.0])
