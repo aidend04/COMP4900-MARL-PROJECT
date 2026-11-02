@@ -2,6 +2,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from heist_env.frame import frame_offset, pad_to_frame, to_frame
 from heist_env.grid_map import GridMap
 from heist_env.tiles import Tile
 
@@ -28,22 +29,28 @@ class CommunicatorMap:
     guard's last position. Marks never fade: there are no staleness levels.
 
     Everything sits in the padded frame (max_map_size), so the communicator's
-    observation is the same size on every map.
+    observation is the same size on every map. The map is centred in the frame
+    (see heist_env/frame.py). Every position passed in or stored here is in map
+    coordinates; only to_channels shifts them into the frame.
 
     Attributes:
-        layout: The map's grid placed in the padded frame, as Tile values.
-        known_alarms: The positions of the alarms the communicator has been told
-            about.
-        guard_last_reported: The guard's last reported position, or None if no
-            position has been reported yet.
+        layout: The map's grid centred in the padded frame, as Tile values.
+        offset: (row offset, col offset) of the map's (0, 0) in the frame.
+        known_alarms: The map positions of the alarms the communicator has been
+            told about.
+        guard_last_reported: The guard's last reported map position, or None if
+            no position has been reported yet.
     """
 
-    def __init__(self, layout: np.ndarray):
+    def __init__(self, layout: np.ndarray, offset: tuple[int, int]):
         """
         Parameters:
-            layout: The map's grid placed in the padded frame, as Tile values.
+            layout: The map's grid centred in the padded frame, as Tile values.
+            offset: (row offset, col offset) of the map's (0, 0) in the frame,
+                from frame_offset.
         """
         self.layout = layout
+        self.offset = offset
         self.known_alarms = set()
         self.guard_last_reported = None
 
@@ -62,21 +69,17 @@ class CommunicatorMap:
         Returns:
             A CommunicatorMap with nothing reported yet.
         """
-        # The map sits in the top-left corner of the frame, so every (row, col)
-        # is the same in the map and the frame. Still to confirm with Ethan.
-        frame_width, frame_height = max_map_size
-        frame = np.full((frame_height, frame_width), Tile.PADDING, dtype=np.int8)
 
-        height, width = grid_map.grid.shape
-        frame[:height, :width] = grid_map.grid
+        offset = frame_offset(grid_map.grid.shape, max_map_size)
 
-        # Hall alarms are ALARM cells in the grid, but the communicator must not
-        # see them until they are reported (7.1).
+        # Get the frame with grid padded, hide alarms and make it read-only
+        frame = pad_to_frame(grid_map.grid, max_map_size).copy()
+
         frame[frame == Tile.ALARM] = Tile.FLOOR
 
-        frame.flags.writeable = False
+        frame.setflags(write=False)
 
-        return cls(frame)
+        return cls(frame, offset)
 
     def write_alarm(self, position: Optional[tuple[int, int]]) -> None:
         """
@@ -110,9 +113,10 @@ class CommunicatorMap:
         Turn the map into the communicator's observation channels (card "Read").
 
         Parameters:
-            thief_position: (row, col) of the thief, or None once it has exited.
-            hacker_position: (row, col) of the hacker, or None once it has
-                exited.
+            thief_position: (row, col) of the thief in map coordinates, or None
+                once it has exited.
+            hacker_position: (row, col) of the hacker in map coordinates, or
+                None once it has exited.
 
         Returns:
             A float32 array of shape (7, height, width): one 0/1 grid per name
@@ -121,22 +125,24 @@ class CommunicatorMap:
         channels = np.zeros((len(CHANNELS), *self.layout.shape), dtype=np.float32)
         channel = {name: i for i, name in enumerate(CHANNELS)}
 
-        # Padding reads as 0 in the wall channel. Still to confirm with Ethan
-        # whether it should read as wall, like the ground window.
-        channels[channel["wall"]] = self.layout == Tile.WALL
+        # Padding reads as wall, like the ground window and line of sight.
+        # Every position below is in map coordinates, so to_frame shifts it
+        # into the frame before indexing.
+        channels[channel["wall"]] = np.isin(self.layout, [Tile.WALL, Tile.PADDING])
         channels[channel["exit"]] = self.layout == Tile.ENTRANCE_EXIT
         channels[channel["painting"]] = self.layout == Tile.PAINTING
 
         for alarm in self.known_alarms:
-            channels[channel["known_alarm"]][alarm] = 1.0
+            channels[channel["known_alarm"]][to_frame(alarm, self.offset)] = 1.0
 
         if self.guard_last_reported is not None:
-            channels[channel["guard_last_reported"]][self.guard_last_reported] = 1.0
+            guard = to_frame(self.guard_last_reported, self.offset)
+            channels[channel["guard_last_reported"]][guard] = 1.0
 
         # An agent that has exited is off the grid, so its channel stays empty.
         if thief_position is not None:
-            channels[channel["thief"]][thief_position] = 1.0
+            channels[channel["thief"]][to_frame(thief_position, self.offset)] = 1.0
         if hacker_position is not None:
-            channels[channel["hacker"]][hacker_position] = 1.0
+            channels[channel["hacker"]][to_frame(hacker_position, self.offset)] = 1.0
 
         return channels
