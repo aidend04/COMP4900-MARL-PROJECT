@@ -230,6 +230,85 @@ def test_all_floor_reachable_flags_a_cut_off_cell():
     grid[1, 1] = Tile.WALL
     assert map_generator._all_floor_reachable(grid, distances)
 
+# The config value and the top of the range the tunable-range test uses. A 10x10
+# map has the least room, so it is the hardest size to meet the distance on.
+@pytest.mark.parametrize("painting_min_distance", [10, 14])
+def test_painting_rule_holds_on_the_smallest_maps(painting_min_distance):
+    """
+    Test that on 10x10 maps the painting sits on a reachable cell at least
+    painting_min_distance BFS steps from the entrance, for every seed.
+
+    Parameters:
+        painting_min_distance: Minimum BFS steps from the entrance to the painting.
+    """
+    kwargs = dict(
+        GEN_KWARGS,
+        painting_min_distance=painting_min_distance,
+        min_map_size=(MIN_WIDTH, MIN_HEIGHT),
+        max_map_size=(MIN_WIDTH, MIN_HEIGHT),
+    )
+
+    for seed in range(300):
+        grid_map = generate_map(seed, **kwargs)
+        distance = bfs_distances(grid_map.grid, grid_map.entrance)[grid_map.painting]
+
+        assert grid_map.grid.shape == (MIN_HEIGHT, MIN_WIDTH)
+        assert grid_map.grid[grid_map.painting] == Tile.PAINTING
+        assert distance >= painting_min_distance
+
+
+# A 3x4 grid for _place_painting, with hand-set BFS distances: -1 is unreachable.
+# (0, 3) is a wall with a large distance, so only the floor check keeps it out.
+PLACE_GRID = np.array(
+    [[Tile.FLOOR, Tile.FLOOR, Tile.FLOOR, Tile.WALL]] + [[Tile.FLOOR] * 4] * 2,
+    dtype=np.int8,
+)
+PLACE_DISTANCES = np.array(
+    [
+        [0, 1, 2, 99],
+        [5, 9, 10, -1],
+        [-1, 10, 11, 12],
+    ]
+)
+PLACE_MIN_DISTANCE = 10
+FAR_FLOOR_CELLS = {(1, 2), (2, 1), (2, 2), (2, 3)}
+
+
+def test_place_painting_picks_only_far_reachable_floor():
+    """
+    Test that _place_painting only picks floor cells at least
+    painting_min_distance steps away, never an unreachable or wall cell, that
+    every such cell can be picked, and that it writes PAINTING on its pick.
+    """
+    picks = set()
+
+    for seed in range(200):
+        grid = PLACE_GRID.copy()
+        painting = map_generator._place_painting(
+            np.random.default_rng(seed), grid, PLACE_DISTANCES, PLACE_MIN_DISTANCE
+        )
+
+        assert painting in FAR_FLOOR_CELLS
+        assert grid[painting] == Tile.PAINTING
+        assert np.count_nonzero(grid == Tile.PAINTING) == 1
+        picks.add(painting)
+
+    assert picks == FAR_FLOOR_CELLS
+
+
+def test_place_painting_returns_none_when_no_cell_is_far_enough():
+    """
+    Test that _place_painting returns None and leaves the grid unchanged when no
+    floor cell is far enough, so generate_map draws a new map.
+    """
+    grid = PLACE_GRID.copy()
+    painting = map_generator._place_painting(
+        np.random.default_rng(0), grid, PLACE_DISTANCES, 13
+    )
+
+    assert painting is None
+    assert np.array_equal(grid, PLACE_GRID)
+
 
 def test_every_map_has_0_to_n_max_hall_alarms(maps):
     """
