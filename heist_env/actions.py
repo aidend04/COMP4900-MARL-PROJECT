@@ -4,6 +4,7 @@ from typing import Optional
 
 import numpy as np
 
+from heist_env.alarms import Alarms
 from heist_env.tiles import is_walkable
 
 
@@ -93,10 +94,12 @@ MOVES = MappingProxyType(
     }
 )
 
-# The functions below run in steps 3 (moves) and 4 (STEAL and EXIT) of the step
-# order in CLAUDE.md. Each takes plain values, not a shared state object, so it
-# can be tested without step(). The action masks already stop invalid actions,
-# but each function still checks its own rule so it is safe on its own.
+# The functions below run in steps 3 (moves) and 4 (STEAL, EXIT, HACK, RELEASE
+# and TRIP) of the step order in CLAUDE.md. Each takes plain values, not a shared
+# state object, so it can be tested without step(); the one exception is
+# hacker_alarm_action, which acts on the episode's Alarms. The action masks
+# already stop invalid actions, but each function still checks its own rule so
+# it is safe on its own.
 
 
 def move(
@@ -203,6 +206,71 @@ def exit_outcome(
     return ExitOutcome.SAFE if painting_stolen else ExitOutcome.EARLY
 
 
-# Later in this file:
-#   - HACK, RELEASE, TRIP: take the alarm zones as input (one set of cells per
-#     alarm) until Ethan's alarm code exists.
+def hacker_alarm_action(
+    alarms: Alarms,
+    hacker_position: Optional[tuple[int, int]],
+    action: int,
+) -> Optional[int]:
+    """
+    Apply the hacker's HACK, RELEASE or TRIP to the alarms (cards "Hacking: HACK
+    and RELEASE" and "Hacking: TRIP").
+
+    Rules (see "Alarms, painting and line of sight" in CLAUDE.md):
+        - HACK: only inside an alarm zone. It disables that alarm; choosing HACK
+          again while holding keeps it disabled.
+        - RELEASE: only while holding. It re-arms the held alarm.
+        - TRIP: only inside an alarm zone and only while not holding. It sets
+          that alarm off on purpose and notifies the guard. It costs the hacker
+          its action for the step and no -0.25.
+        - Any other action does nothing here.
+
+    The freeze is not handled here: while holding, the masks leave only HACK
+    and RELEASE, using holding = alarms.held is not None. Alarms does the state
+    changes and the alerts; this function only picks which alarm to act on.
+
+    Call this in stage 4, after alarms.begin_step(), with the hacker's action
+    for the step. An invalid action (HACK or TRIP outside every zone, RELEASE
+    while not holding, TRIP while holding) does nothing, like a move into a
+    wall, so Alarms never raises.
+
+    Parameters:
+        alarms: The episode's Alarms. Changed in place.
+        hacker_position: (row, col) of the hacker, or None once it has exited.
+        action: The hacker's action ID this step.
+
+    Returns:
+        The index of the alarm the action acted on, or None if it did nothing.
+    """
+
+    # Only HACK, RELEASE and TRIP act on alarms, and an exited hacker can't act.
+    if (
+        action not in (HackerAction.HACK, HackerAction.RELEASE, HackerAction.TRIP)
+        or hacker_position is None
+    ):
+        return None
+
+    # RELEASE acts on the held alarm, wherever the hacker is. Save its index
+    # first: held reads None once the alarm is re-armed.
+    if action == HackerAction.RELEASE:
+        held = alarms.held
+        if held is None:
+            return None
+        alarms.release(held)
+        return held
+
+    # HACK and TRIP act on the zone the hacker is standing in.
+    zone_index = alarms.zone_at(hacker_position)
+    if zone_index is None:
+        return None
+
+    # A holding hacker can only keep holding (HACK) or RELEASE, not TRIP.
+    if action == HackerAction.TRIP and alarms.held is not None:
+        return None
+
+    # Otherwise HACK disables the alarm (or keeps holding it) and TRIP sets it off.
+    if action == HackerAction.HACK:
+        alarms.hack(zone_index)
+        return zone_index
+    if action == HackerAction.TRIP:
+        alarms.trip(zone_index)
+        return zone_index
