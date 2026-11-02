@@ -5,7 +5,7 @@ from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.alarms import Alarms
 from heist_env.comm_map import CHANNELS, CommunicatorMap
-from heist_env.frame import frame_offset
+from heist_env.frame import frame_offset, pad_to_frame, to_frame
 from heist_env.grid_map import parse_map
 from heist_env.map_generator import generate_map
 from heist_env.observations import (
@@ -13,13 +13,19 @@ from heist_env.observations import (
     GROUND_SCALARS,
     MESSAGE_SLOT_SIZE,
     PAYLOAD,
+    QUEUE_SLOT,
+    STATE_CHANNELS,
+    STATE_SCALARS,
     communicator_observation,
     ground_observation,
     ground_window,
     message_slot,
     scale_position,
+    true_state,
+    true_state_size,
 )
 from heist_env.radio import Message
+from heist_env.tiles import Tile
 
 # The padded frame from configs/env/heist.yaml, as (width, height).
 FRAME = (16, 12)
@@ -747,3 +753,294 @@ def test_an_exited_agent_has_no_position_or_window(sample):
     assert not window_part.any()
     assert scalars.tolist() == pytest.approx([0.0, 0.0, 1.0, 0.0, 0.5])
     assert np.flatnonzero(slot).tolist() == [Message.WAIT]
+
+
+# The true state
+
+# The default config's N_max, so the queue has 3 slots.
+N_MAX = 2
+
+# Where the grids end and the queue and the scalars start in the vector.
+GRIDS_END = len(STATE_CHANNELS) * FRAME[0] * FRAME[1]
+QUEUE_END = GRIDS_END + (N_MAX + 1) * len(QUEUE_SLOT)
+
+
+def state(
+    sample,
+    guard=(5, 5),
+    queue=(),
+    thief=(2, 2),
+    hacker=(6, 2),
+    carrying=False,
+    tau=0.5,
+    n_max=N_MAX,
+):
+    """
+    Return true_state on the sample map with defaults for anything a test
+    doesn't set.
+    """
+    grid_map, alarms = sample
+    return true_state(
+        grid_map.grid, alarms, guard, queue, thief, hacker, carrying, tau, FRAME, n_max
+    )
+
+
+def grids_of(vector):
+    """
+    Return the true state's grids as (channels, frame height, frame width).
+    """
+    return vector[:GRIDS_END].reshape(len(STATE_CHANNELS), FRAME[1], FRAME[0])
+
+
+def cells(grid):
+    """
+    Return the set of (row, col) cells a 0/1 grid marks.
+    """
+    return {(int(row), int(col)) for row, col in zip(*np.nonzero(grid))}
+
+
+def framed(positions):
+    """
+    Return the frame cells of map positions on the sample map (offset (1, 3)).
+    """
+    return {to_frame(position, SMALL) for position in positions}
+
+
+def test_true_state_layout_order():
+    """
+    Test the order of the grid channels, the queue slot and the scalars.
+    """
+    assert STATE_CHANNELS == (
+        "wall",
+        "exit",
+        "painting",
+        "alarm",
+        "alarm_zone_armed",
+        "alarm_zone_alert",
+        "alarm_zone_disabled",
+        "guard",
+        "thief",
+        "hacker",
+    )
+    assert QUEUE_SLOT == ("x", "y", "present")
+    assert STATE_SCALARS == ("carrying", "holding", "tau")
+
+
+@pytest.mark.parametrize(
+    "n_max, size", [(2, 1932), (0, 1920 + 3 + 3), (3, 1920 + 12 + 3)]
+)
+def test_true_state_size_follows_the_config(n_max, size):
+    """
+    Test the vector length: 10 frame grids, one queue slot per possible alarm
+    (N_max + 1), and 3 scalars. 1,932 with the default config.
+    """
+    assert true_state_size(FRAME, n_max) == size
+
+
+def test_true_state_is_a_flat_float32_vector_of_that_size(sample):
+    """
+    Test that the true state is one flat float32 vector of true_state_size,
+    with every value between 0 and 1.
+    """
+    vector = state(sample)
+
+    assert vector.shape == (true_state_size(FRAME, N_MAX),)
+    assert vector.dtype == np.float32
+    assert vector.min() >= 0 and vector.max() <= 1
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_true_state_size_is_the_same_on_every_map(seed):
+    """
+    Test that random maps of different sizes all give a vector of the same
+    length, so the critic's input size never changes.
+    """
+    grid_map = generate_map(seed, **GEN_KWARGS)
+    alarms = Alarms(grid_map, radius=1 if max(grid_map.grid.shape) <= 12 else 2)
+
+    vector = true_state(
+        grid_map.grid,
+        alarms,
+        grid_map.painting,
+        (),
+        grid_map.entrance,
+        grid_map.entrance,
+        False,
+        0.0,
+        FRAME,
+        N_MAX,
+    )
+
+    assert vector.shape == (true_state_size(FRAME, N_MAX),)
+
+
+def test_layout_is_the_padded_frame(sample):
+    """
+    Test that wall is every wall or padding cell of the padded frame, and exit
+    and painting are their one frame cell each.
+    """
+    grid_map, _ = sample
+    frame = pad_to_frame(grid_map.grid, FRAME)
+
+    grids = grids_of(state(sample))
+
+    expected_wall = (frame == Tile.WALL) | (frame == Tile.PADDING)
+    assert np.array_equal(grids[STATE_CHANNELS.index("wall")], expected_wall)
+    assert cells(grids[STATE_CHANNELS.index("exit")]) == framed([ENTRANCE])
+    assert cells(grids[STATE_CHANNELS.index("painting")]) == framed([PAINTING])
+
+
+def test_layout_and_agents_match_the_communicators_grid(sample):
+    """
+    Test that the shared channels (wall, exit, painting, thief, hacker) are
+    the same cells as in the communicator's grid, so both use the same frame.
+    """
+    grid_map, _ = sample
+    comm_map = CommunicatorMap.from_grid_map(grid_map, max_map_size=FRAME)
+    comm = comm_map.to_channels((2, 2), (6, 2))
+
+    grids = grids_of(state(sample, thief=(2, 2), hacker=(6, 2)))
+
+    for name in ("wall", "exit", "painting", "thief", "hacker"):
+        assert np.array_equal(
+            grids[STATE_CHANNELS.index(name)], comm[CHANNELS.index(name)]
+        ), name
+
+
+def test_every_alarm_is_marked_the_paintings_included(sample):
+    """
+    Test that the alarm channel marks both alarms, read from alarms.positions,
+    so the painting's alarm (on a PAINTING tile, not ALARM) is not missed.
+    """
+    grids = grids_of(state(sample))
+
+    assert cells(grids[STATE_CHANNELS.index("alarm")]) == framed([PAINTING, HALL_ALARM])
+
+
+def zone_cells(alarms, index):
+    """
+    Return the frame cells of alarm index's zone on the sample map.
+    """
+    return framed(alarms.zones[index])
+
+
+def test_every_zone_starts_armed(sample):
+    """
+    Test that at the start every zone is in the armed channel and the alert
+    and disabled channels are empty.
+    """
+    _, alarms = sample
+
+    grids = grids_of(state(sample))
+
+    assert cells(grids[STATE_CHANNELS.index("alarm_zone_armed")]) == (
+        zone_cells(alarms, 0) | zone_cells(alarms, 1)
+    )
+    assert not grids[STATE_CHANNELS.index("alarm_zone_alert")].any()
+    assert not grids[STATE_CHANNELS.index("alarm_zone_disabled")].any()
+
+
+@pytest.mark.parametrize(
+    "act, channel",
+    [("hack", "alarm_zone_disabled"), ("trip", "alarm_zone_alert")],
+)
+def test_each_zone_is_in_the_channel_for_its_state(sample, act, channel):
+    """
+    Test that a held alarm's zone moves to disabled and a tripped one's to
+    alert, while the other alarm's zone stays armed.
+    """
+    _, alarms = sample
+    getattr(alarms, act)(1)
+
+    grids = grids_of(state(sample))
+
+    assert cells(grids[STATE_CHANNELS.index(channel)]) == zone_cells(alarms, 1)
+    assert cells(grids[STATE_CHANNELS.index("alarm_zone_armed")]) == zone_cells(
+        alarms, 0
+    )
+
+
+def test_guard_and_agents_are_marked_in_the_frame(sample):
+    """
+    Test that the guard, the thief and the hacker each mark exactly their own
+    frame cell.
+    """
+    grids = grids_of(state(sample, guard=(5, 5), thief=(2, 2), hacker=(6, 2)))
+
+    assert cells(grids[STATE_CHANNELS.index("guard")]) == framed([(5, 5)])
+    assert cells(grids[STATE_CHANNELS.index("thief")]) == framed([(2, 2)])
+    assert cells(grids[STATE_CHANNELS.index("hacker")]) == framed([(6, 2)])
+
+
+@pytest.mark.parametrize("exited", ["thief", "hacker"])
+def test_an_exited_agent_is_not_drawn(sample, exited):
+    """
+    Test that an agent that has exited (None) leaves its channel empty and
+    the other agent is still drawn.
+    """
+    positions = {"thief": (2, 2), "hacker": (6, 2), exited: None}
+
+    grids = grids_of(state(sample, **positions))
+
+    assert not grids[STATE_CHANNELS.index(exited)].any()
+    other = "hacker" if exited == "thief" else "thief"
+    assert grids[STATE_CHANNELS.index(other)].sum() == 1
+
+
+def test_an_empty_queue_is_all_zero(sample):
+    """
+    Test that with nothing queued every queue slot is zero.
+    """
+    vector = state(sample, queue=())
+
+    assert not vector[GRIDS_END:QUEUE_END].any()
+
+
+def test_queue_is_oldest_first_then_zeros(sample):
+    """
+    Test that each queued alarm fills a slot in order with its scaled frame
+    (x, y) and present = 1, and the unused slot stays zero.
+    """
+    queue = [PAINTING, HALL_ALARM]
+
+    vector = state(sample, queue=queue)
+
+    slots = vector[GRIDS_END:QUEUE_END].reshape(N_MAX + 1, len(QUEUE_SLOT))
+    for slot, position in zip(slots, queue):
+        assert slot.tolist() == pytest.approx(
+            [*scale_position(position, SMALL, FRAME), 1.0]
+        )
+    assert not slots[2].any()
+
+
+def test_a_queue_longer_than_its_slots_is_rejected(sample):
+    """
+    Test that more queued alarms than alarms the map can have raises, since
+    the vector has no room for them.
+    """
+    with pytest.raises(ValueError):
+        state(sample, queue=[PAINTING, HALL_ALARM], n_max=0)
+
+
+def test_n_max_sets_the_number_of_queue_slots(sample):
+    """
+    Test that the vector grows by one queue slot per extra hall alarm allowed.
+    """
+    assert state(sample, n_max=0).shape == (true_state_size(FRAME, 0),)
+    assert state(sample, n_max=3).shape == (true_state_size(FRAME, 3),)
+
+
+@pytest.mark.parametrize("carrying", [False, True])
+@pytest.mark.parametrize("held", [False, True])
+def test_scalars_are_carrying_holding_tau(sample, carrying, held):
+    """
+    Test the scalars: carrying, then holding read from the alarms (1 while
+    the hacker holds one), then tau.
+    """
+    _, alarms = sample
+    if held:
+        alarms.hack(1)
+
+    vector = state(sample, carrying=carrying, tau=0.25)
+
+    assert vector[QUEUE_END:].tolist() == [float(carrying), float(held), 0.25]

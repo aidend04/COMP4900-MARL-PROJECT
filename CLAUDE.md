@@ -199,6 +199,12 @@ Written out so both sessions build the same tensors.
 2. A scalar vector: tau.
 3. Two message slots, one per line (thief line, then hacker line), each in the same format as the ground agent's slot.
 
+**True state** (critics, `info["state"]`): one flat float32 vector of fixed length, `true_state_size` in `heist_env/observations.py` (1,932 with the default config), in this order:
+
+1. 10 grids the size of the 16x12 frame, flattened row by row: `wall` (padding included), `exit`, `painting`, `alarm` (every alarm, the painting's included), `alarm_zone_armed`, `alarm_zone_alert`, `alarm_zone_disabled`, `guard`, `thief`, `hacker`. An agent that has exited is not drawn.
+2. The guard's alert queue, oldest first: `N_max` + 1 slots of (x, y, `present`), positions scaled like every other; unused slots are zero.
+3. `carrying`, `holding`, tau. tau stands in for t, so every value is between 0 and 1.
+
 ### What goes in `info`
 
 Every step, for every agent:
