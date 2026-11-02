@@ -3,14 +3,19 @@ import pytest
 from limits import GEN_KWARGS, LIMITS
 from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
+from heist_env.alarms import Alarms
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.frame import frame_offset
 from heist_env.grid_map import parse_map
 from heist_env.map_generator import generate_map
 from heist_env.observations import (
+    GROUND_CHANNELS,
+    GROUND_SCALARS,
     MESSAGE_SLOT_SIZE,
     PAYLOAD,
     communicator_observation,
+    ground_observation,
+    ground_window,
     message_slot,
     scale_position,
 )
@@ -309,3 +314,436 @@ def test_a_reported_guard_lines_up_with_the_grid(comm_map, position):
     (row,), (col,) = np.nonzero(guard)
 
     assert slots[0][len(Message) :] == pytest.approx([col / 15, row / 11, 1.0])
+
+
+# The ground agent's window
+
+# The sample map with one wall at (5, 4), for line-of-sight tests.
+WALLED_MAP = MAP[:5] + ["#...#....#"] + MAP[6:]
+WALL_CELL = (5, 4)
+
+# Each window channel's index, by name.
+CH = {name: index for index, name in enumerate(GROUND_CHANNELS)}
+
+# Every channel set for the tile under each window cell, ignoring alarms and
+# agents.
+TILE_CHANNELS = [CH["wall"], CH["floor"], CH["exit"], CH["painting"]]
+
+
+def load(rows):
+    """
+    Return (grid_map, alarms) for a map given as a list of rows, with the
+    10x10 alarm radius r = 1.
+    """
+    grid_map = parse_map("\n".join(rows), **LIMITS)
+    return grid_map, Alarms(grid_map, radius=1)
+
+
+@pytest.fixture
+def sample():
+    """
+    Fixture for the sample 10x10 map and its alarms, all ARMED. Alarm 0 is the
+    painting's, alarm 1 the hall alarm at (3, 3).
+    """
+    return load(MAP)
+
+
+def window(sample, position, other=None, guard=None, size=5):
+    """
+    Return ground_window on the sample map, with no other agent or guard
+    unless a test sets them.
+    """
+    grid_map, alarms = sample
+    return ground_window(grid_map.grid, alarms, position, other, guard, size)
+
+
+def at(position, cell, size=5):
+    """
+    Return the window index [i, j] of a map cell, for an agent at position.
+    """
+    half = size // 2
+    return cell[0] - position[0] + half, cell[1] - position[1] + half
+
+
+def test_ground_channel_and_scalar_order():
+    """
+    Test that the window channels and the scalars are in the order CLAUDE.md
+    fixes.
+    """
+    assert GROUND_CHANNELS == (
+        "wall",
+        "floor",
+        "exit",
+        "painting",
+        "alarm_zone",
+        "alarm_disabled",
+        "other_ground_agent",
+        "guard",
+    )
+    assert GROUND_SCALARS == ("x", "y", "carrying", "holding", "tau")
+
+
+@pytest.mark.parametrize("size", [3, 5, 7])
+def test_window_shape_follows_the_config(sample, size):
+    """
+    Test that the window is (8, size, size) float32, so ground_observation_window
+    sets its side.
+    """
+    result = window(sample, (5, 5), size=size)
+
+    assert result.shape == (len(GROUND_CHANNELS), size, size)
+    assert result.dtype == np.float32
+
+
+def test_open_floor_is_seen_floor_everywhere(sample):
+    """
+    Test that in the middle of the open sample map every cell is seen floor,
+    with no wall, exit or painting. (Every 5x5 window here overlaps an alarm
+    zone, so the zone channels are tested on their own below.)
+    """
+    result = window(sample, (5, 5))
+
+    assert result[CH["floor"]].all()
+    assert not result[[CH["wall"], CH["exit"], CH["painting"]]].any()
+
+
+@pytest.mark.parametrize("step", [(-2, -2), (-1, 2), (0, 1), (2, 0), (1, -1)])
+def test_cells_land_at_their_offset_from_the_centre(sample, step):
+    """
+    Test that a cell (d_row, d_col) away from the agent lands at window
+    [d_row + 2, d_col + 2], using the guard as a marker, so the agent is
+    always at the centre and rows and columns are not swapped.
+    """
+    position = (5, 5)
+    guard = (position[0] + step[0], position[1] + step[1])
+
+    result = window(sample, position, guard=guard)
+
+    assert np.flatnonzero(result[CH["guard"]]).tolist() == [
+        np.ravel_multi_index(at(position, guard), (5, 5))
+    ]
+
+
+def test_the_agents_own_cell_is_the_centre(sample):
+    """
+    Test that standing on the same cell as the other ground agent marks the
+    centre, since both may share a cell.
+    """
+    result = window(sample, (4, 6), other=(4, 6))
+
+    assert np.flatnonzero(result[CH["other_ground_agent"]]).tolist() == [12]
+
+
+def test_window_at_the_entrance(sample):
+    """
+    Test the window at the entrance (1, 0), on the left border: the seen border
+    walls and the seen cell off the map read as wall, and every cell behind
+    them is unseen (all zero). Worked out by hand from the line-of-sight rules.
+    """
+    result = window(sample, ENTRANCE)
+
+    assert result[CH["wall"]].astype(int).tolist() == [
+        [0, 0, 0, 0, 0],  # row -1, off the map behind the top wall: unseen
+        [0, 0, 1, 1, 1],  # row 0, the top wall; (0, -1) is cut at a corner
+        [0, 1, 0, 0, 0],  # row 1: (1, -1) off the map but next to the agent
+        [0, 0, 1, 0, 0],  # row 2: (2, 0) is wall, (2, -1) cut at a corner
+        [0, 0, 0, 0, 0],  # row 3: (3, 0) is behind (2, 0)
+    ]
+    assert result[CH["exit"]][2, 2] == 1
+    assert result[CH["floor"]][2, 2] == 1
+
+
+def test_a_seen_cell_off_the_map_is_only_wall(sample):
+    """
+    Test that a seen cell off the map reads as wall and nothing else.
+    """
+    result = window(sample, ENTRANCE)
+
+    assert result[:, 2, 1].tolist() == [1, 0, 0, 0, 0, 0, 0, 0]
+
+
+def test_a_wall_hides_the_cell_behind_it():
+    """
+    Test that the wall at (5, 4) is seen as wall, and the cell behind it reads
+    all zero (unseen), not floor.
+    """
+    grid_map, alarms = load(WALLED_MAP)
+    position = (5, 3)
+
+    result = ground_window(grid_map.grid, alarms, position, None, None, 5)
+
+    assert result[:, 2, 3].tolist() == [1, 0, 0, 0, 0, 0, 0, 0]
+    assert not result[:, 2, 4].any()
+
+
+@pytest.mark.parametrize("marker", ["other", "guard"])
+def test_an_agent_or_guard_behind_a_wall_is_not_seen(marker):
+    """
+    Test that the other ground agent or the guard standing behind a wall does
+    not show in the window, so the window never leaks a hidden position.
+    """
+    grid_map, alarms = load(WALLED_MAP)
+    hidden = (5, 5)
+    other, guard = (hidden, None) if marker == "other" else (None, hidden)
+
+    result = ground_window(grid_map.grid, alarms, (5, 3), other, guard, 5)
+
+    assert not result[CH["other_ground_agent"]].any()
+    assert not result[CH["guard"]].any()
+
+
+@pytest.mark.parametrize(
+    "position, cell, channels",
+    [
+        ((7, 7), PAINTING, ["floor", "painting"]),
+        ((1, 2), ENTRANCE, ["floor", "exit"]),
+        ((4, 5), HALL_ALARM, ["floor"]),
+        ((4, 5), (2, 5), ["floor"]),
+        ((1, 2), (0, 2), ["wall"]),
+    ],
+    ids=["painting", "exit", "hall alarm", "floor", "wall"],
+)
+def test_each_tile_sets_its_channels(sample, position, cell, channels):
+    """
+    Test the tile channels of one seen cell. floor means any walkable cell, so
+    the painting, the exit and a hall alarm's cell are also floor.
+    """
+    result = window(sample, position)
+
+    seen = result[TILE_CHANNELS][(slice(None), *at(position, cell))]
+    expected = [float(name in channels) for name in GROUND_CHANNELS[:4]]
+    assert seen.tolist() == expected
+
+
+def zone_in_window(alarms, index, position, size=5):
+    """
+    Return a 0/1 grid of the window cells that are in alarm index's zone.
+    """
+    expected = np.zeros((size, size))
+    for cell in alarms.zones[index]:
+        i, j = at(position, cell, size)
+        if 0 <= i < size and 0 <= j < size:
+            expected[i, j] = 1
+    return expected
+
+
+@pytest.mark.parametrize(
+    "position, index", [((3, 3), 1), ((7, 7), 0)], ids=["hall", "painting"]
+)
+def test_an_armed_zone_shows_and_is_not_disabled(sample, position, index):
+    """
+    Test that every cell of an armed alarm's zone is marked, the painting's
+    alarm included, and alarm_disabled stays clear.
+    """
+    _, alarms = sample
+
+    result = window(sample, position)
+
+    assert np.array_equal(
+        result[CH["alarm_zone"]], zone_in_window(alarms, index, position)
+    )
+    assert not result[CH["alarm_disabled"]].any()
+
+
+def test_a_held_alarm_reads_disabled_across_its_zone(sample):
+    """
+    Test that while the hacker holds the hall alarm, alarm_disabled is set on
+    exactly the cells of its zone.
+    """
+    _, alarms = sample
+    alarms.hack(1)
+
+    result = window(sample, (3, 3))
+
+    assert np.array_equal(result[CH["alarm_disabled"]], result[CH["alarm_zone"]])
+    assert result[CH["alarm_disabled"]].sum() == 9
+
+
+def test_only_the_held_alarm_reads_disabled(sample):
+    """
+    Test that holding the painting's alarm does not mark the hall alarm's zone
+    as disabled.
+    """
+    _, alarms = sample
+    alarms.hack(0)
+
+    result = window(sample, (3, 3))
+
+    assert result[CH["alarm_zone"]].any()
+    assert not result[CH["alarm_disabled"]].any()
+
+
+def test_an_alert_alarm_is_not_disabled(sample):
+    """
+    Test that an alarm in ALERT (just tripped) shows its zone but not
+    alarm_disabled: only DISABLED sets it.
+    """
+    _, alarms = sample
+    alarms.trip(1)
+
+    result = window(sample, (3, 3))
+
+    assert result[CH["alarm_zone"]].any()
+    assert not result[CH["alarm_disabled"]].any()
+
+
+def test_no_other_agent_or_guard_draws_nothing(sample):
+    """
+    Test that an exited other agent and no guard (None) leave both channels
+    clear.
+    """
+    result = window(sample, (5, 5), other=None, guard=None)
+
+    assert not result[CH["other_ground_agent"]].any()
+    assert not result[CH["guard"]].any()
+
+
+def test_an_agent_or_guard_outside_the_window_is_not_drawn(sample):
+    """
+    Test that the other agent and the guard more than two cells away do not
+    show.
+    """
+    result = window(sample, (2, 2), other=(2, 5), guard=(8, 8))
+
+    assert not result[CH["other_ground_agent"]].any()
+    assert not result[CH["guard"]].any()
+
+
+def test_an_exited_agent_sees_nothing(sample):
+    """
+    Test that once the agent has exited (position None) the window is all
+    zero, even with the other agent and the guard on the grid.
+    """
+    result = window(sample, None, other=(5, 5), guard=(6, 6))
+
+    assert result.shape == (len(GROUND_CHANNELS), 5, 5)
+    assert not result.any()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_window_holds_on_random_maps(seed):
+    """
+    Test on random maps of every size that, from every cell an agent can stand
+    on, the centre reads floor and no cell is both wall and floor.
+    """
+    grid_map = generate_map(seed, **GEN_KWARGS)
+    alarms = Alarms(grid_map, radius=1 if max(grid_map.grid.shape) <= 12 else 2)
+
+    for position in zip(*np.nonzero(grid_map.grid != 1)):
+        position = tuple(map(int, position))
+        result = ground_window(grid_map.grid, alarms, position, None, None, 5)
+
+        assert result[CH["floor"], 2, 2] == 1
+        assert not (result[CH["wall"]] * result[CH["floor"]]).any()
+
+
+# The ground agent's observation
+
+
+def observe_ground(
+    sample,
+    position=(2, 2),
+    carrying=False,
+    holding=False,
+    line=SILENCE,
+    tau=0.5,
+):
+    """
+    Return ground_observation on the sample map (offset (1, 3)) with defaults
+    for anything a test doesn't set.
+    """
+    grid_map, alarms = sample
+    return ground_observation(
+        grid_map.grid,
+        alarms,
+        position,
+        (4, 4),
+        (3, 1),
+        carrying,
+        holding,
+        line,
+        tau,
+        SMALL,
+        FRAME,
+        5,
+    )
+
+
+def test_ground_observation_shapes_and_dtypes(sample):
+    """
+    Test that the observation is a tuple of the (8, 5, 5) window, the (5,)
+    scalars and the (13,) slot, all float32.
+    """
+    result = observe_ground(sample)
+
+    assert [part.shape for part in result] == [
+        (len(GROUND_CHANNELS), 5, 5),
+        (len(GROUND_SCALARS),),
+        (MESSAGE_SLOT_SIZE,),
+    ]
+    assert {part.dtype for part in result} == {np.dtype(np.float32)}
+
+
+def test_ground_observation_window_is_ground_window(sample):
+    """
+    Test that the window part is ground_window with the same positions.
+    """
+    grid_map, alarms = sample
+
+    result, _, _ = observe_ground(sample)
+
+    expected = ground_window(grid_map.grid, alarms, (2, 2), (4, 4), (3, 1), 5)
+    assert np.array_equal(result, expected)
+
+
+@pytest.mark.parametrize(
+    "carrying, holding", [(False, False), (True, False), (False, True)]
+)
+def test_scalars_are_position_flags_then_tau(sample, carrying, holding):
+    """
+    Test the scalars: own (x, y) shifted into the frame and scaled, then
+    carrying, holding and tau. (2, 2) on the 10x10 map is frame cell (3, 5).
+    """
+    _, scalars, _ = observe_ground(sample, carrying=carrying, holding=holding, tau=0.25)
+
+    assert scalars.tolist() == pytest.approx(
+        [5 / 15, 3 / 11, float(carrying), float(holding), 0.25]
+    )
+
+
+def test_own_position_and_a_payload_on_the_same_cell_agree(sample):
+    """
+    Test that own (x, y) and a message payload for the same cell are equal, so
+    an agent standing on the exit sees the same numbers as GO_EXIT carries.
+    """
+    _, scalars, slot = observe_ground(
+        sample, position=ENTRANCE, line=(Message.GO_EXIT, ENTRANCE)
+    )
+
+    assert scalars[:2].tolist() == pytest.approx(slot[len(Message) : -1].tolist())
+
+
+@pytest.mark.parametrize(
+    "line", [SILENCE, (Message.DROPPED, None), (Message.GUARD_WARNING, (6, 6))]
+)
+def test_slot_is_this_agents_line(sample, line):
+    """
+    Test that the slot is message_slot for what arrived on this agent's line.
+    """
+    _, _, slot = observe_ground(sample, line=line)
+
+    assert np.array_equal(slot, message_slot(*line, SMALL, FRAME))
+
+
+def test_an_exited_agent_has_no_position_or_window(sample):
+    """
+    Test that once the agent has exited the window and its x and y are zero,
+    while the flags, tau and the slot are still filled in.
+    """
+    window_part, scalars, slot = observe_ground(
+        sample, position=None, carrying=True, line=(Message.WAIT, None)
+    )
+
+    assert not window_part.any()
+    assert scalars.tolist() == pytest.approx([0.0, 0.0, 1.0, 0.0, 0.5])
+    assert np.flatnonzero(slot).tolist() == [Message.WAIT]
