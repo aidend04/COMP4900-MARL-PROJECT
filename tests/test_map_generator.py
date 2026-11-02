@@ -230,6 +230,7 @@ def test_all_floor_reachable_flags_a_cut_off_cell():
     grid[1, 1] = Tile.WALL
     assert map_generator._all_floor_reachable(grid, distances)
 
+
 # The config value and the top of the range the tunable-range test uses. A 10x10
 # map has the least room, so it is the hardest size to meet the distance on.
 @pytest.mark.parametrize("painting_min_distance", [10, 14])

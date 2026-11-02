@@ -2,9 +2,10 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from heist_env.frame import to_frame
 from heist_env.radio import Message
 
-# Imports go one way: radio <- observations.
+# Imports go one way: frame, radio <- observations.
 
 # The payload that follows the one-hot in every message slot. x is the column
 # and y is the row, as in CLAUDE.md.
@@ -17,25 +18,29 @@ MESSAGE_SLOT_SIZE = len(Message) + len(PAYLOAD)
 
 def scale_position(
     position: tuple[int, int],
+    offset: Sequence[int],
     max_map_size: Sequence[int],
 ) -> tuple[float, float]:
     """
-    Turn a (row, col) position into (x, y), each scaled to 0..1 by the padded
-    frame, so the same cell gives the same numbers on every map size.
+    Turn a (row, col) map position into (x, y) in the padded frame, each scaled
+    to 0..1, so it points at the same cell as the communicator's grid.
 
+    The position is shifted into the frame by the centring offset first, then
     x = col / (frame width - 1) and y = row / (frame height - 1), so the
     frame's top-left cell is (0, 0) and its bottom-right cell is (1, 1). The
     ground agents' own (x, y) uses this too (card "Observations").
 
     Parameters:
-        position: (row, col) of the cell.
+        position: (row, col) of the cell, in map coordinates.
+        offset: (row offset, col offset) of the map in the frame, from
+            frame_offset (CommunicatorMap.offset holds it too).
         max_map_size: The padded frame as (width, height), from the config.
 
     Returns:
         (x, y), each from 0 to 1.
     """
     frame_width, frame_height = max_map_size
-    row, col = position
+    row, col = to_frame(position, offset)
     x = col / (frame_width - 1)
     y = row / (frame_height - 1)
     return x, y
@@ -44,6 +49,7 @@ def scale_position(
 def message_slot(
     message: Message,
     position: Optional[tuple[int, int]],
+    offset: Sequence[int],
     max_map_size: Sequence[int],
 ) -> np.ndarray:
     """
@@ -59,7 +65,9 @@ def message_slot(
 
     Parameters:
         message: The Message that arrived on this line (NONE if nothing did).
-        position: (row, col) the message carries, or None.
+        position: (row, col) the message carries, in map coordinates, or None.
+        offset: (row offset, col offset) of the map in the frame, from
+            frame_offset.
         max_map_size: The padded frame as (width, height), from the config.
 
     Returns:
@@ -75,7 +83,7 @@ def message_slot(
     slot[message] = 1.0
 
     if position is not None:
-        slot[-3], slot[-2] = scale_position(position, max_map_size)
+        slot[-3], slot[-2] = scale_position(position, offset, max_map_size)
         slot[-1] = 1.0
     return slot
 

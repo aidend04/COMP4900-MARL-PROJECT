@@ -185,6 +185,8 @@ Ground agents see a 5x5 window around themselves, the communicator sees the map 
 
 Written out so both sessions build the same tensors.
 
+**Positions in observations** (own x and y, and every message payload) are frame positions, so they point at the same cell as the communicator's grid: the map position is shifted by the centring offset, then x = col / (frame width - 1) and y = row / (frame height - 1), each from 0 to 1. `scale_position` in `heist_env/observations.py` does this.
+
 **Ground agent** (thief and hacker), a tuple of:
 
 1. A 5x5 grid with 8 channels, centred on the agent: `wall`, `floor`, `exit`, `painting`, `alarm_zone`, `alarm_disabled`, `other_ground_agent`, `guard`. Cells outside the map count as wall. Cells that fail the line-of-sight check from the agent read as all-zero (unseen). `alarm_disabled` is only meaningful where `alarm_zone` is set.
