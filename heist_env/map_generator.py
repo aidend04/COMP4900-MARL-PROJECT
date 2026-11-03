@@ -6,6 +6,7 @@ import numpy as np
 
 from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
 from heist_env.grid_map import GridMap, bfs_distances, map_to_text, parse_map
+from heist_env.guard import guard_spawn_cells  # noqa: F401 (remove with the TODO)
 from heist_env.tiles import Tile
 
 
@@ -277,6 +278,7 @@ def generate_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    guard_spawn_min_distance: int,
     alarm_radius_small: int,
     alarm_radius_large: int,
     alarm_radius_max_side: int,
@@ -291,8 +293,10 @@ def generate_map(
     off no floor cell from the entrance, one entrance on the border, one painting
     at least painting_min_distance BFS steps from the entrance, and 0 to
     n_max_hall_alarms hall alarms. No two alarm zones
-    (the painting's included) share a cell. A map that breaks any rule is thrown
-    away and a new one is drawn, up to map_generation_attempts times.
+    (the painting's included) share a cell. At least one floor cell is
+    guard_spawn_min_distance BFS steps or more from the entrance, so the guard
+    can spawn. A map that breaks any rule is thrown away and a new one is drawn,
+    up to map_generation_attempts times.
 
     The keyword names match configs/env/heist.yaml, so the environment can pass
     the config keys straight in.
@@ -303,6 +307,8 @@ def generate_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Most hall alarms on a map.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard can spawn on.
         alarm_radius_small: Zone radius when both sides are alarm_radius_max_side
             or less.
         alarm_radius_large: Zone radius for wider maps.
@@ -351,6 +357,16 @@ def generate_map(
             max_side=alarm_radius_max_side,
         )
         _place_hall_alarms(rng, grid, distances, painting, radius, n_max_hall_alarms)
+
+        # TODO (Ethan, Spawn Generation Logic): reject a map with no guard spawn
+        # cell, like the painting step above.
+        # 1. Call guard_spawn_cells with grid, distances and
+        #    guard_spawn_min_distance. distances is still right: the painting and
+        #    the alarms sit on walkable cells, so they change no BFS distance.
+        # 2. If it returns no cells, `continue` to draw a new map. This attempt
+        #    still counts against map_generation_attempts.
+        # It runs after the alarms on purpose: an alarm placed on the only far
+        # floor cell takes that cell away (an ALARM cell is not FLOOR).
 
         try:
             return _validate_map(

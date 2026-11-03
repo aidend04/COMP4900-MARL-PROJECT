@@ -70,7 +70,7 @@ Alarm states:
 The guard walks at random until an alarm goes off, then runs to each alarm in turn at 1.5x agent speed. Seeing a ground agent ends the episode.
 
 - One guard. It is part of the environment, not a learning agent.
-- **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8). On the baseline map, see above.
+- **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8); `spawn_guard` in `heist_env/guard.py` picks it. A random training map with no such cell is regenerated (the painting cell is not floor, so the painting-distance rule alone does not guarantee one). On the baseline map, see above.
 - **Patrol**: one cell per step to a random walkable neighbour. Over a long run it covers every floor cell.
 - Hears every alert on the map, at any distance. Cannot hear the radio.
 - **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached.

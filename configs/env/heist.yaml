@@ -74,7 +74,8 @@ alarm_radius_max_side: 12
 
 # Spawn on a random floor cell at least this many BFS steps from the entrance.
 # Not used on the baseline map, where the guard starts on the floor cell
-# farthest from both the entrance and the painting. [4.2]
+# farthest from both the entrance and the painting. The random map generator
+# rejects a map with no such cell and draws a new one. [4.2]
 # Tunable: 4 to 8.
 guard_spawn_min_distance: 6
 
