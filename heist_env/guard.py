@@ -3,10 +3,10 @@
 import numpy as np
 
 from heist_env.grid_map import GridMap
-from heist_env.grid_map import MOVES  # noqa: F401 (remove with the TODO)
+from heist_env.grid_map import MOVES
 from heist_env.grid_map import bfs_distances
 from heist_env.tiles import Tile
-from heist_env.tiles import is_walkable  # noqa: F401 (remove with the TODO)
+from heist_env.tiles import is_walkable
 
 
 def guard_spawn_cells(
@@ -82,11 +82,11 @@ def spawn_guard(
     return int(row), int(col)
 
 
-def walkable_neighbours(
+def get_walkable_neighbors(
     grid: np.ndarray, position: tuple[int, int]
 ) -> list[tuple[int, int]]:
     """
-    Return the walkable cells one step from position: up, down, left and right,
+    Return the walkable adjacent cells one step from position: up, down, left and right,
     in the order of MOVES.
 
     Walkable means floor, the entrance, the painting or a hall alarm cell, the
@@ -108,7 +108,19 @@ def walkable_neighbours(
     #    bfs_distances in grid_map.py does the same check.
     # 3. Skip it when is_walkable says the tile cannot be stood on.
     # 4. Keep the rest in MOVES order, as tuples of Python ints.
-    raise NotImplementedError
+
+    candidates = []
+    for d_row, d_col in MOVES:
+        adj_cell = (position[0] + d_row, position[1] + d_col)
+
+        if (
+            0 <= adj_cell[0] < grid.shape[0]
+            and 0 <= adj_cell[1] < grid.shape[1]
+            and is_walkable(grid[adj_cell])
+        ):
+            candidates.append(adj_cell)
+
+    return candidates
 
 
 def patrol_step(
@@ -133,11 +145,11 @@ def patrol_step(
     Raises:
         ValueError: If position has no walkable neighbour.
     """
-    # TODO (Ethan, Random Movement):
-    # 1. Get the candidates with walkable_neighbours.
-    # 2. None: raise ValueError naming position. This cannot happen on a valid
-    #    map, so it means the guard was put somewhere it should not be.
-    # 3. Pick one with rng.integers(0, len(candidates)) (the high end is
-    #    excluded), the same way spawn_guard picks a spawn cell, and return it.
-    #    Use only the rng passed in, never np.random, so a seed replays the walk.
-    raise NotImplementedError
+
+    cells = get_walkable_neighbors(grid, position)
+
+    if len(cells) == 0:
+        raise ValueError(f"Guard at {position} has no walkable neighbour.")
+
+    index = rng.integers(0, len(cells))
+    return cells[index]
