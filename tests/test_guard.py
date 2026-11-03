@@ -1,14 +1,16 @@
-from collections import Counter
+from collections import Counter, deque
 
 import numpy as np
 import pytest
-from limits import GEN_KWARGS, LIMITS
+from limits import GEN_KWARGS, LIMITS, SEARCH_PACE
 from sample_map import MAP, NO_SPAWN_MAP
 
 from heist_env.grid_map import bfs_distances, parse_map
 from heist_env.guard import (
     guard_spawn_cells,
     patrol_step,
+    search_path,
+    search_step,
     spawn_guard,
     walkable_neighbours,
 )
@@ -536,3 +538,395 @@ def test_patrol_visits_every_floor_cell_on_generated_maps():
         start = spawn_guard(rng, grid_map, D_MIN)
 
         assert steps_to_cover(rng, grid_map, start) is not None, seed
+
+
+# Search tests
+
+# A 1x12 corridor of floor: a path along it is the cells in between, in order.
+CORRIDOR = np.full((1, 12), F, dtype=np.int8)
+
+# A wall down the middle of the top two rows, so the only shortest path from
+# (0, 0) to (0, 2) goes down, along the bottom row and back up.
+DETOUR_GRID = np.array(
+    [
+        [F, W, F],
+        [F, W, F],
+        [F, F, F],
+    ],
+    dtype=np.int8,
+)
+DETOUR_PATH = [(1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2)]
+
+# Two floor cells with a wall between them: neither can reach the other.
+SPLIT_GRID = np.array([[F, W, F]], dtype=np.int8)
+
+# Steps a whole search may take before the test gives up, so a search_step that
+# never empties the queue fails instead of hanging.
+SEARCH_STEP_LIMIT = 1_000
+
+
+def run_search(grid, start, alarms, guard_search_pace=SEARCH_PACE):
+    """
+    Search from start until every alarm has been reached, calling search_step with
+    the pace index it returns each time.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        start: (row, col) of the guard.
+        alarms: Alarm positions to visit, oldest first.
+        guard_search_pace: Cells per step, repeated in order.
+
+    Returns:
+        A list with one entry per step: the cells moved through that step.
+    """
+    queue, position, pace_index, steps = deque(alarms), start, 0, []
+
+    while queue:
+        assert len(steps) < SEARCH_STEP_LIMIT, "the search never ended"
+        moved, pace_index = search_step(
+            grid, position, queue, pace_index, guard_search_pace
+        )
+        steps.append(moved)
+        if moved:
+            position = moved[-1]
+
+    assert pace_index == 0
+    return steps
+
+
+def expected_counts(total, guard_search_pace=SEARCH_PACE):
+    """
+    Return the cells moved on each step of a search that covers total cells,
+    worked out here without search_step: the pace in order, with the last step
+    cut short.
+
+    Parameters:
+        total: The cells to cover, the sum of the BFS distances.
+        guard_search_pace: Cells per step, repeated in order.
+
+    Returns:
+        A list of cell counts, one per step.
+    """
+    counts, index = [], 0
+    while total > 0:
+        count = min(guard_search_pace[index % len(guard_search_pace)], total)
+        counts.append(count)
+        total -= count
+        index += 1
+    return counts
+
+
+def test_search_path_along_a_corridor():
+    """
+    Test that the path along a corridor is every cell after start, in order,
+    ending on the goal, in both directions.
+    """
+    assert search_path(CORRIDOR, (0, 2), (0, 6)) == [(0, 3), (0, 4), (0, 5), (0, 6)]
+    assert search_path(CORRIDOR, (0, 6), (0, 2)) == [(0, 5), (0, 4), (0, 3), (0, 2)]
+
+
+def test_search_path_to_its_own_cell_is_empty():
+    """
+    Test that a guard already on the goal gets an empty path.
+    """
+    assert search_path(CORRIDOR, (0, 4), (0, 4)) == []
+
+
+def test_search_path_goes_round_walls():
+    """
+    Test that the path goes round a wall instead of through it.
+    """
+    assert search_path(DETOUR_GRID, (0, 0), (0, 2)) == DETOUR_PATH
+
+
+@pytest.mark.parametrize(
+    "start, goal, expected",
+    [
+        ((0, 0), (2, 2), [(1, 0), (2, 0), (2, 1), (2, 2)]),
+        ((2, 2), (0, 0), [(1, 2), (0, 2), (0, 1), (0, 0)]),
+        ((0, 2), (2, 0), [(1, 2), (2, 2), (2, 1), (2, 0)]),
+    ],
+)
+def test_search_path_ties_go_to_moves_order(start, goal, expected):
+    """
+    Test that among the many shortest paths across an open grid, each step takes
+    the first neighbour in MOVES order (up, down, left, right) that keeps the
+    path shortest.
+
+    Parameters:
+        start: (row, col) of the guard.
+        goal: (row, col) of the alarm.
+        expected: The one path the tie rule allows.
+    """
+    assert search_path(OPEN_GRID, start, goal) == expected
+
+
+@pytest.mark.parametrize(
+    "goal, expected",
+    [
+        ((1, 0), [(1, 1), (1, 0)]),
+        ((0, 1), [(1, 1), (0, 1)]),
+        ((1, 3), [(1, 1), (1, 2), (1, 3)]),
+    ],
+)
+def test_search_path_crosses_every_walkable_tile(goal, expected):
+    """
+    Test that the path can end on a hall alarm, the entrance or a cell past the
+    painting, and walks across the painting on the way.
+
+    Parameters:
+        goal: (row, col) of the target.
+        expected: The path from (2, 1).
+    """
+    assert search_path(MIXED_GRID, (2, 1), goal) == expected
+
+
+def test_search_path_is_shortest_on_every_map(baseline):
+    """
+    Test the card's done-when line, "BFS shortest path to the alarm": from the
+    guard's spawn cell to every alarm (the painting's included) on the baseline,
+    the sample map and 50 generated maps, the path takes one legal step at a
+    time, ends on the alarm and is exactly the BFS distance long.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    grid_maps = [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(50)
+    ]
+
+    for index, grid_map in enumerate(grid_maps):
+        start = spawn_guard(np.random.default_rng(index), grid_map, D_MIN)
+
+        for alarm in grid_map.alarms:
+            path = search_path(grid_map.grid, start, alarm)
+
+            assert len(path) == bfs_distances(grid_map.grid, start)[alarm], index
+            assert path[-1] == alarm
+            assert all(
+                is_step(grid_map.grid, a, b) for a, b in zip([start] + path, path)
+            )
+
+
+def test_unreachable_goal_raises():
+    """
+    Test that a goal behind a wall raises instead of looping forever.
+    """
+    with pytest.raises(ValueError):
+        search_path(SPLIT_GRID, (0, 0), (0, 2))
+
+
+def test_search_path_gives_python_ints_and_leaves_the_grid_unchanged():
+    """
+    Test that a start held as numpy ints still gives a path of Python ints, and
+    that the grid is not changed.
+    """
+    grid = DETOUR_GRID.copy()
+    start = tuple(np.array([0, 0]))
+
+    path = search_path(grid, start, (0, 2))
+
+    assert path == DETOUR_PATH
+    assert all(type(value) is int for cell in path for value in cell)
+    assert np.array_equal(grid, DETOUR_GRID)
+
+
+def test_search_moves_1_2_1_2_cells():
+    """
+    Test the card's done-when line, "moves 1, 2, 1, 2 cells on alternating
+    steps": along a corridor to an alarm 11 cells away, the steps move
+    1, 2, 1, 2, 1, 2, 1 cells and then the 1 cell left, through every cell in
+    order.
+    """
+    steps = run_search(CORRIDOR, (0, 0), [(0, 11)])
+
+    assert [len(moved) for moved in steps] == [1, 2, 1, 2, 1, 2, 1, 1]
+    assert [cell for moved in steps for cell in moved] == [
+        (0, col) for col in range(1, 12)
+    ]
+
+
+def test_search_step_returns_the_next_pace_index():
+    """
+    Test the pace index each step hands on: 1 after the first step, 0 after the
+    second (wrapped round), and 0 once the queue is empty.
+    """
+    queue = deque([(0, 11)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE) == ([(0, 1)], 1)
+    assert search_step(CORRIDOR, (0, 1), queue, 1, SEARCH_PACE) == (
+        [(0, 2), (0, 3)],
+        0,
+    )
+    assert search_step(CORRIDOR, (0, 10), queue, 1, SEARCH_PACE) == ([(0, 11)], 0)
+    assert not queue
+
+
+def test_search_step_stops_on_the_last_alarm():
+    """
+    Test that a 2-cell step whose first cell reaches the only queued alarm stops
+    there, empties the queue and resets the pace.
+    """
+    queue = deque([(0, 1)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 1, SEARCH_PACE) == ([(0, 1)], 0)
+    assert not queue
+
+
+def test_spare_cell_carries_on_to_the_next_alarm():
+    """
+    Test the decided rule for a 2-cell step that reaches a queued alarm on its
+    first cell while another is queued: the second cell heads for the next
+    alarm, and only the reached alarm leaves the queue.
+    """
+    queue = deque([(0, 1), (0, 5)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 1, SEARCH_PACE) == (
+        [(0, 1), (0, 2)],
+        0,
+    )
+    assert queue == deque([(0, 5)])
+
+
+def test_pace_carries_on_across_queued_alarms():
+    """
+    Test the card's done-when line, "the pace carries on across queued alarms":
+    reaching the first of two alarms on a 1-cell step is followed by a 2-cell
+    step, not a restart at 1.
+    """
+    steps = run_search(CORRIDOR, (0, 0), [(0, 1), (0, 8)])
+
+    assert [len(moved) for moved in steps] == [1, 2, 1, 2, 1, 1]
+
+
+def test_pace_restarts_at_1_after_every_alarm_is_reached():
+    """
+    Test the card's done-when line, "restarts at 1 only after every queued alarm
+    has been reached": the next search after the queue empties starts with a
+    1-cell step, even though the last step had a 2-cell budget.
+    """
+    queue = deque([(0, 2)])
+    _, pace_index = search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE)
+    moved, pace_index = search_step(CORRIDOR, (0, 1), queue, pace_index, SEARCH_PACE)
+
+    assert moved == [(0, 2)] and pace_index == 0
+
+    queue = deque([(0, 9)])
+    moved, _ = search_step(CORRIDOR, (0, 2), queue, pace_index, SEARCH_PACE)
+
+    assert moved == [(0, 3)]
+
+
+def test_alarm_under_the_guard_is_reached_without_moving():
+    """
+    Test that an alarm on the guard's own cell is reached at once: it leaves the
+    queue without spending a cell, and the step heads on to the next alarm.
+    With nothing else queued, the guard does not move at all.
+    """
+    queue = deque([(0, 0), (0, 5)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE) == ([(0, 1)], 1)
+    assert queue == deque([(0, 5)])
+
+    queue = deque([(0, 4)])
+
+    assert search_step(CORRIDOR, (0, 4), queue, 1, SEARCH_PACE) == ([], 0)
+    assert not queue
+
+
+def test_search_step_keeps_unreached_alarms_in_order():
+    """
+    Test that only reached alarms leave the queue, from its front, and the rest
+    keep their order: the oldest is always visited first, even when a newer one
+    is nearer.
+    """
+    queue = deque([(0, 2), (0, 9), (0, 5)])
+
+    search_step(CORRIDOR, (0, 0), queue, 1, SEARCH_PACE)
+
+    assert queue == deque([(0, 9), (0, 5)])
+
+
+@pytest.mark.parametrize(
+    "guard_search_pace, counts",
+    [((1,), [1] * 7), ((3,), [3, 3, 1]), ((1, 2, 3), [1, 2, 3, 1])],
+)
+def test_search_follows_any_pace(guard_search_pace, counts):
+    """
+    Test that the pace comes from guard_search_pace, not from numbers in the
+    code: other patterns, including a 3-long one that wraps round, give their
+    own cell counts along a 7-cell corridor search.
+
+    Parameters:
+        guard_search_pace: Cells per step, repeated in order.
+        counts: The cells moved on each step.
+    """
+    steps = run_search(CORRIDOR, (0, 0), [(0, 7)], guard_search_pace)
+
+    assert [len(moved) for moved in steps] == counts
+
+
+def test_empty_queue_raises():
+    """
+    Test that searching with nothing queued raises.
+    """
+    with pytest.raises(ValueError):
+        search_step(CORRIDOR, (0, 0), deque(), 0, SEARCH_PACE)
+
+
+def test_unreachable_alarm_raises():
+    """
+    Test that an alarm the guard cannot reach raises instead of looping forever.
+    """
+    with pytest.raises(ValueError):
+        search_step(SPLIT_GRID, (0, 0), deque([(0, 2)]), 0, SEARCH_PACE)
+
+
+def test_search_step_gives_python_ints_and_leaves_the_grid_unchanged():
+    """
+    Test that a position held as numpy ints still gives cells of Python ints,
+    and that the grid is not changed.
+    """
+    grid = DETOUR_GRID.copy()
+    position = tuple(np.array([0, 0]))
+
+    moved, pace_index = search_step(grid, position, deque([(0, 2)]), 1, SEARCH_PACE)
+
+    assert moved == DETOUR_PATH[:2] and pace_index == 0
+    assert all(type(value) is int for cell in moved for value in cell)
+    assert np.array_equal(grid, DETOUR_GRID)
+
+
+def test_search_reaches_every_alarm_on_shortest_paths(baseline):
+    """
+    Test a whole search on real maps: from its spawn cell, the guard visits every
+    alarm of the baseline, the sample map and 50 generated maps, queued in a
+    random order. Every cell is one legal step on from the last, the guard
+    reaches each alarm in queue order after exactly the BFS distances between
+    them, and the steps follow the config's pace without a restart.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    grid_maps = [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(50)
+    ]
+
+    for index, grid_map in enumerate(grid_maps):
+        rng = np.random.default_rng(index)
+        start = spawn_guard(rng, grid_map, D_MIN)
+        alarms = [grid_map.alarms[i] for i in rng.permutation(len(grid_map.alarms))]
+
+        steps = run_search(grid_map.grid, start, alarms)
+        cells = [cell for moved in steps for cell in moved]
+
+        # Cells walked by the time each alarm is reached, if every leg is a
+        # shortest path in queue order
+        stops = [start] + alarms
+        legs = [bfs_distances(grid_map.grid, a)[b] for a, b in zip(stops, stops[1:])]
+        reached_at = np.cumsum(legs)
+
+        assert all(is_step(grid_map.grid, a, b) for a, b in zip([start] + cells, cells))
+        assert [cells[n - 1] for n in reached_at] == alarms, index
+        assert len(cells) == reached_at[-1]
+        assert [len(moved) for moved in steps] == expected_counts(len(cells)), index

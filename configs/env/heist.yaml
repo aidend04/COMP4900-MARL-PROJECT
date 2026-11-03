@@ -84,7 +84,8 @@ guard_spawn_min_distance: 6
 guard_sight_radius: 1
 
 # Cells moved per step while searching, repeated in order (1, 2, 1, 2, ...).
-# The pattern restarts only after every queued alarm has been reached. [4.5]
+# The pattern restarts only after every queued alarm has been reached, and a
+# cell left over after reaching a queued alarm carries on toward the next. [4.5]
 # Fixed.
 guard_search_pace: [1, 2]
 

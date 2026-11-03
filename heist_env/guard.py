@@ -1,4 +1,10 @@
-"""The scripted guard: where it spawns, and how it patrols until an alarm goes off."""
+"""
+The scripted guard: where it spawns, how it patrols, and how it searches when an
+alarm goes off.
+"""
+
+from collections import deque
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -146,3 +152,100 @@ def patrol_step(
 
     index = rng.integers(0, len(cells))
     return cells[index]
+
+
+def search_path(
+    grid: np.ndarray, start: tuple[int, int], goal: tuple[int, int]
+) -> list[tuple[int, int]]:
+    """
+    Return a BFS shortest path from start to goal, for the searching guard.
+
+    When several shortest paths exist, each step takes the first neighbour in
+    MOVES order (up, down, left, right) that keeps the path shortest, so the same
+    grid, start and goal always give the same path.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        start: (row, col) of the guard.
+        goal: (row, col) of the alarm it is heading for.
+
+    Returns:
+        The cells after start, in order, ending on goal, as Python ints. Its
+        length is the BFS distance from start to goal. Empty when start is goal.
+
+    Raises:
+        ValueError: If goal cannot be reached from start.
+    """
+
+    # TODO (Ethan, 2.4.3 Searching Algorithm):
+    #   1. If start is already goal, return an empty list.
+    #   2. Run bfs_distances from the GOAL, not from start. Then every cell knows
+    #      how many steps it is from the goal, and walking downhill reaches it.
+    #   3. If start's distance is -1, raise ValueError: the goal is unreachable.
+    #   4. From start, repeat until you stand on goal: take the first cell from
+    #      walkable_neighbours (it is already in MOVES order and Python ints)
+    #      whose distance is exactly one less than the current cell's, append it,
+    #      and stand on it.
+    #   Gotchas: bfs_distances returns numpy int32, so compare with it but never
+    #   put its values in the path. start may hold numpy ints; convert it before
+    #   comparing it with goal.
+    raise NotImplementedError
+
+
+def search_step(
+    grid: np.ndarray,
+    position: tuple[int, int],
+    queue: deque[tuple[int, int]],
+    pace_index: int,
+    guard_search_pace: Sequence[int],
+) -> tuple[list[tuple[int, int]], int]:
+    """
+    Move the searching guard one step along search_path toward the oldest alarm
+    in the queue, at the search pace (1, 2, 1, 2, ... cells with the config
+    values).
+
+    The step moves guard_search_pace[pace_index] cells. Reaching an alarm removes
+    it from the front of the queue, and any cells left in the step carry on
+    toward the next queued alarm. An alarm the guard is already standing on is
+    reached at once, without spending a cell. The step ends early when the queue
+    empties. The pace carries on across queued alarms and goes back to the start
+    of guard_search_pace only once the queue is empty.
+
+    Adding alerts to the queue and going back to patrol belong to the caller.
+    The caller also checks the guard's sight after each cell in the returned list.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        position: (row, col) of the guard before the step.
+        queue: Alarm positions still to visit, oldest first. Reached alarms are
+            removed from its front.
+        pace_index: Index into guard_search_pace for this step: 0 for the first
+            step after the queue was empty.
+        guard_search_pace: Cells per step, repeated in order.
+
+    Returns:
+        The cells the guard moved through, in order, as Python ints; the last
+        one is its new position (empty if it did not move). And the pace_index
+        for the next step: the next index, wrapped round guard_search_pace, or 0
+        when the queue is now empty.
+
+    Raises:
+        ValueError: If the queue is empty, or an alarm in it cannot be reached.
+    """
+
+    # TODO (Ethan, 2.4.3 Searching Algorithm):
+    #   1. If the queue is empty, raise ValueError: there is nothing to search.
+    #   2. Look up this step's cell budget in guard_search_pace at pace_index.
+    #   3. Loop:
+    #      a. While the queue's front alarm is the cell the guard stands on,
+    #         pop it (deque.popleft): that alarm is reached. Several in a row
+    #         cannot share a cell, but the loop keeps it simple.
+    #      b. Stop if the queue is empty or the budget is used up.
+    #      c. Otherwise take the first cell of search_path toward the queue's
+    #         front alarm, record it and stand on it.
+    #   4. Return the recorded cells and the next pace_index: 0 if the queue is
+    #      now empty, else pace_index + 1 wrapped with % len(guard_search_pace).
+    #   Gotchas: the path is worked out again from the guard's new cell, so the
+    #   spare cell after reaching an alarm heads for the next one. Don't stop at
+    #   the first alarm while the queue still has more.
+    raise NotImplementedError

@@ -24,3 +24,7 @@ GEN_KWARGS: dict[str, Any] = dict(
     max_wall_density=0.2,
     map_generation_attempts=100,
 )
+
+# The guard's search pace, as in configs/env/heist.yaml: cells per step, repeated
+# in order. Kept out of GEN_KWARGS because generate_map does not take it.
+SEARCH_PACE = (1, 2)
