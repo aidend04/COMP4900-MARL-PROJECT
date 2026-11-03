@@ -365,14 +365,14 @@ def generate_map(
             n_max_hall_alarms,
         )
 
-        guard_start_cells = guard_spawn_cells(
+        spawn_cells = guard_spawn_cells(
             grid,
             from_entrance,
             guard_spawn_min_distance,
         )
 
-        if len(guard_start_cells) == 0:
-            continue  # No valid guard spawn cell found, try again
+        if len(spawn_cells) == 0:
+            continue
 
         try:
             return _validate_map(

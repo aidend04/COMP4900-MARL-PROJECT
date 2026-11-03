@@ -69,7 +69,7 @@ def spawn_guard(
 
     if len(spawn_cells) == 0:
         raise ValueError(
-            f"No cells on map meet guard_spawn_min_distance"
+            "No cells on map meet guard_spawn_min_distance "
             f"requirement {guard_spawn_min_distance} steps from entrance."
         )
 
