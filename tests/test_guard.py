@@ -6,9 +6,14 @@ from limits import GEN_KWARGS, LIMITS
 from sample_map import MAP, NO_SPAWN_MAP
 
 from heist_env.grid_map import bfs_distances, parse_map
-from heist_env.guard import guard_spawn_cells, spawn_guard
+from heist_env.guard import (
+    guard_spawn_cells,
+    patrol_step,
+    spawn_guard,
+    walkable_neighbours,
+)
 from heist_env.map_generator import generate_map
-from heist_env.tiles import Tile
+from heist_env.tiles import Tile, is_walkable
 
 # D_min from the config, through the shared test values.
 D_MIN = GEN_KWARGS["guard_spawn_min_distance"]
@@ -17,6 +22,7 @@ D_MIN = GEN_KWARGS["guard_spawn_min_distance"]
 D_MIN_RANGE = [4, D_MIN, 8]
 
 F, W, E, P, A = Tile.FLOOR, Tile.WALL, Tile.ENTRANCE_EXIT, Tile.PAINTING, Tile.ALARM
+X = Tile.PADDING
 
 # A 3x5 grid for guard_spawn_cells, with hand-set BFS distances: -1 is
 # unreachable. Every non-floor tile has a large distance, so only the floor
@@ -236,3 +242,277 @@ def test_no_spawn_cell_raises():
 
     with pytest.raises(ValueError, match="guard_spawn_min_distance"):
         spawn_guard(np.random.default_rng(0), grid_map, 8)
+
+
+# Patrol tests
+
+# Steps a patrol test walks before it gives up on covering the map. Over 500
+# generated maps at the config values, a walk from the spawn cell covered every
+# floor cell in at most 6,014 steps (median 1,292); the baseline and sample maps
+# took at most about 1,800. The tests use fixed seeds, so they cannot flake.
+PATROL_STEPS = 20_000
+
+# An open 3x3 of floor with no wall ring, so the corners and edges have
+# neighbours off the grid.
+OPEN_GRID = np.full((3, 3), F, dtype=np.int8)
+
+# Every walkable type round (1, 1): the entrance above, floor below, a hall alarm
+# to the left and the painting to the right. (1, 3) has a wall above, padding
+# below and a wall to the right, so its only way out is the painting.
+MIXED_GRID = np.array(
+    [
+        [W, E, W, W, W],
+        [A, F, P, F, W],
+        [W, F, W, X, W],
+    ],
+    dtype=np.int8,
+)
+
+
+def boxed_in_grid():
+    """
+    Return a 3x3 grid of walls with one floor cell in the middle.
+    """
+    grid = np.full((3, 3), W, dtype=np.int8)
+    grid[1, 1] = F
+    return grid
+
+
+def is_step(grid, a, b):
+    """
+    Return whether b is one cell up, down, left or right of a and can be stood
+    on, worked out here without walkable_neighbours.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        a: (row, col) before the step.
+        b: (row, col) after the step.
+
+    Returns:
+        True for a legal one-cell patrol step.
+    """
+    height, width = grid.shape
+    return (
+        abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1
+        and 0 <= b[0] < height
+        and 0 <= b[1] < width
+        and is_walkable(grid[b])
+    )
+
+
+def walk(rng, grid, start, steps):
+    """
+    Return the cells a patrolling guard stands on, start first, over steps calls
+    to patrol_step.
+
+    Parameters:
+        rng: The random number generator.
+        grid: 2D array of Tile values.
+        start: (row, col) of the first cell.
+        steps: How many steps to take.
+
+    Returns:
+        A list of steps + 1 cells.
+    """
+    cells = [start]
+    for _ in range(steps):
+        cells.append(patrol_step(rng, grid, cells[-1]))
+    return cells
+
+
+def steps_to_cover(rng, grid_map, start):
+    """
+    Return how many patrol steps from start it takes to stand on every floor cell
+    of the map, or None if PATROL_STEPS is not enough.
+
+    Parameters:
+        rng: The random number generator.
+        grid_map: The map.
+        start: (row, col) of the guard's first cell.
+
+    Returns:
+        The step count, or None.
+    """
+    floor = {tuple(map(int, cell)) for cell in np.argwhere(grid_map.grid == F)}
+    seen, position = {start}, start
+
+    for step in range(1, PATROL_STEPS + 1):
+        position = patrol_step(rng, grid_map.grid, position)
+        seen.add(position)
+        if floor <= seen:
+            return step
+    return None
+
+
+# walkable_neighbours tests
+
+
+def test_neighbours_in_the_open_are_all_four_in_moves_order():
+    """
+    Test that a cell with floor on every side has four neighbours, in the order
+    up, down, left, right, and no diagonals.
+    """
+    assert walkable_neighbours(OPEN_GRID, (1, 1)) == [(0, 1), (2, 1), (1, 0), (1, 2)]
+
+
+@pytest.mark.parametrize(
+    "position, expected",
+    [
+        ((0, 0), [(1, 0), (0, 1)]),
+        ((0, 2), [(1, 2), (0, 1)]),
+        ((2, 0), [(1, 0), (2, 1)]),
+        ((2, 2), [(1, 2), (2, 1)]),
+        ((0, 1), [(1, 1), (0, 0), (0, 2)]),
+    ],
+)
+def test_neighbours_never_wrap_off_the_grid(position, expected):
+    """
+    Test that cells off the grid are left out at every corner and on an edge. A
+    negative index does not raise in numpy, it wraps to the far side, which on
+    this grid is floor, so a missing bounds check shows up here.
+
+    Parameters:
+        position: The cell to look around.
+        expected: Its neighbours in MOVES order.
+    """
+    assert walkable_neighbours(OPEN_GRID, position) == expected
+
+
+def test_neighbours_include_every_walkable_tile():
+    """
+    Test that the entrance, floor, a hall alarm and the painting all count as
+    neighbours, not just floor.
+    """
+    assert walkable_neighbours(MIXED_GRID, (1, 1)) == [(0, 1), (2, 1), (1, 0), (1, 2)]
+
+
+def test_neighbours_skip_walls_and_padding():
+    """
+    Test that walls and padding are never neighbours: (1, 3) has a wall above,
+    padding below and a wall to the right, so only the painting to its left is
+    left.
+    """
+    assert walkable_neighbours(MIXED_GRID, (1, 3)) == [(1, 2)]
+
+
+def test_neighbours_are_python_ints_and_leave_the_grid_unchanged():
+    """
+    Test that every neighbour is a tuple of Python ints, and that the grid is not
+    changed.
+    """
+    grid = MIXED_GRID.copy()
+    neighbours = walkable_neighbours(grid, (1, 1))
+
+    assert all(isinstance(cell, tuple) for cell in neighbours)
+    assert all(type(value) is int for cell in neighbours for value in cell)
+    assert np.array_equal(grid, MIXED_GRID)
+
+
+def test_boxed_in_cell_has_no_neighbours():
+    """
+    Test that a cell walled in on every side has an empty list of neighbours.
+    """
+    assert walkable_neighbours(boxed_in_grid(), (1, 1)) == []
+
+
+# patrol_step tests
+
+
+def test_every_patrol_step_is_one_cell_to_a_walkable_neighbour(baseline):
+    """
+    Test that every step of a long walk moves exactly one cell up, down, left or
+    right onto a walkable cell, never stays put and never moves diagonally, on
+    the baseline, the sample map and 5 generated maps. Each cell is a tuple of
+    Python ints.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    maps = [baseline, sample_map()]
+    maps += [generate_map(seed, **GEN_KWARGS) for seed in range(5)]
+
+    for seed, grid_map in enumerate(maps):
+        rng = np.random.default_rng(seed)
+        start = spawn_guard(rng, grid_map, D_MIN)
+        cells = walk(rng, grid_map.grid, start, 2000)
+
+        for a, b in zip(cells, cells[1:]):
+            assert is_step(grid_map.grid, a, b), f"{a} -> {b} on map {seed}"
+            assert isinstance(b, tuple)
+            assert all(type(value) is int for value in b)
+
+
+def test_dead_end_takes_its_only_way_out():
+    """
+    Test that a guard with one walkable neighbour always steps onto it.
+    """
+    for seed in range(20):
+        assert patrol_step(np.random.default_rng(seed), MIXED_GRID, (1, 3)) == (1, 2)
+
+
+def test_patrol_step_picks_each_neighbour_evenly():
+    """
+    Test that from a cell with four walkable neighbours each one gets at least
+    3/4 of its even share over 4,000 steps from one rng, so the pick is uniform
+    and not stuck on the first neighbour.
+    """
+    rng = np.random.default_rng(0)
+    counts = Counter(patrol_step(rng, OPEN_GRID, (1, 1)) for _ in range(4000))
+
+    assert set(counts) == {(0, 1), (2, 1), (1, 0), (1, 2)}
+    assert all(count >= 0.75 * 4000 / 4 for count in counts.values())
+
+
+def test_same_seed_gives_the_same_walk():
+    """
+    Test that the same seed replays the same 500-step walk, even when numpy's
+    global random state changes in between, so patrol_step uses only its rng.
+    """
+    for seed in range(5):
+        grid_map = generate_map(seed, **GEN_KWARGS)
+        start = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+        a = walk(np.random.default_rng(seed), grid_map.grid, start, 500)
+        np.random.seed(seed + 1)
+        b = walk(np.random.default_rng(seed), grid_map.grid, start, 500)
+
+        assert a == b
+
+
+def test_boxed_in_guard_raises():
+    """
+    Test that patrol_step raises ValueError instead of failing inside numpy when
+    the guard has nowhere to go.
+    """
+    with pytest.raises(ValueError):
+        patrol_step(np.random.default_rng(0), boxed_in_grid(), (1, 1))
+
+
+def test_patrol_visits_every_floor_cell_on_the_fixed_maps(baseline):
+    """
+    Test the card's done-when line: over a long run the patrol visits every floor
+    cell. From the guard's fixed start on the baseline and from a random spawn on
+    the sample map, 20 seeds each, within PATROL_STEPS.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    for grid_map in [baseline, sample_map()]:
+        for seed in range(20):
+            rng = np.random.default_rng(seed)
+            start = spawn_guard(rng, grid_map, D_MIN)
+
+            assert steps_to_cover(rng, grid_map, start) is not None, seed
+
+
+def test_patrol_visits_every_floor_cell_on_generated_maps():
+    """
+    Test the card's done-when line on random training maps: from its spawn cell
+    the patrol visits every floor cell of 100 generated maps, at the config
+    values, within PATROL_STEPS.
+    """
+    for seed in range(100):
+        grid_map = generate_map(seed, **GEN_KWARGS)
+        rng = np.random.default_rng(seed)
+        start = spawn_guard(rng, grid_map, D_MIN)
+
+        assert steps_to_cover(rng, grid_map, start) is not None, seed

@@ -1,10 +1,12 @@
-"""The scripted guard: where it spawns at the start of an episode."""
+"""The scripted guard: where it spawns, and how it patrols until an alarm goes off."""
 
 import numpy as np
 
 from heist_env.grid_map import GridMap
+from heist_env.grid_map import MOVES  # noqa: F401 (remove with the TODO)
 from heist_env.grid_map import bfs_distances
 from heist_env.tiles import Tile
+from heist_env.tiles import is_walkable  # noqa: F401 (remove with the TODO)
 
 
 def guard_spawn_cells(
@@ -78,3 +80,64 @@ def spawn_guard(
     row, col = spawn_cells[index]
 
     return int(row), int(col)
+
+
+def walkable_neighbours(
+    grid: np.ndarray, position: tuple[int, int]
+) -> list[tuple[int, int]]:
+    """
+    Return the walkable cells one step from position: up, down, left and right,
+    in the order of MOVES.
+
+    Walkable means floor, the entrance, the painting or a hall alarm cell, the
+    same rule the agents move by. Walls, padding and cells off the grid are left
+    out. Diagonal cells are never neighbours.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        position: (row, col) of the cell to look around.
+
+    Returns:
+        A list of (row, col) as Python ints, in MOVES order. Empty when every
+        neighbour is blocked.
+    """
+    # TODO (Ethan, Random Movement):
+    # 1. For each (d_row, d_col) in MOVES, work out the neighbour's row and col.
+    # 2. Skip it when it is off the grid. Check the bounds yourself before
+    #    indexing: grid[-1, col] does not raise, it wraps round to the last row.
+    #    bfs_distances in grid_map.py does the same check.
+    # 3. Skip it when is_walkable says the tile cannot be stood on.
+    # 4. Keep the rest in MOVES order, as tuples of Python ints.
+    raise NotImplementedError
+
+
+def patrol_step(
+    rng: np.random.Generator, grid: np.ndarray, position: tuple[int, int]
+) -> tuple[int, int]:
+    """
+    Move the patrolling guard one cell, to a walkable neighbour picked uniformly
+    at random.
+
+    The guard never stays put while patrolling. Every floor cell of a valid map
+    can be reached from the entrance, so over a long run this random walk visits
+    every floor cell.
+
+    Parameters:
+        rng: The environment's random number generator.
+        grid: 2D array of Tile values.
+        position: (row, col) of the guard before the step.
+
+    Returns:
+        (row, col) of the guard after the step, as Python ints.
+
+    Raises:
+        ValueError: If position has no walkable neighbour.
+    """
+    # TODO (Ethan, Random Movement):
+    # 1. Get the candidates with walkable_neighbours.
+    # 2. None: raise ValueError naming position. This cannot happen on a valid
+    #    map, so it means the guard was put somewhere it should not be.
+    # 3. Pick one with rng.integers(0, len(candidates)) (the high end is
+    #    excluded), the same way spawn_guard picks a spawn cell, and return it.
+    #    Use only the rng passed in, never np.random, so a seed replays the walk.
+    raise NotImplementedError
