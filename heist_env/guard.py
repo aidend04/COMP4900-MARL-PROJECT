@@ -3,8 +3,8 @@
 import numpy as np
 
 from heist_env.grid_map import GridMap
-from heist_env.grid_map import bfs_distances  # noqa: F401 (remove with the TODO)
-from heist_env.tiles import Tile  # noqa: F401 (remove with the TODO)
+from heist_env.grid_map import bfs_distances
+from heist_env.tiles import Tile
 
 
 def guard_spawn_cells(
@@ -29,14 +29,11 @@ def guard_spawn_cells(
         Array of shape (n, 2), one (row, col) per spawn cell in row-major order.
         Shape (0, 2) when there is none.
     """
-    # TODO (Ethan, Spawn Generation Logic):
-    # 1. Build a boolean mask of cells that are FLOOR and whose distance is at
-    #    least guard_spawn_min_distance. A distance of -1 (unreachable) is below
-    #    any D_min in the tunable range (4 to 8), so the >= check drops it too.
-    # 2. Return the positions of the True cells. _place_painting in
-    #    map_generator.py does the same with np.argwhere, which also gives the
-    #    (0, 2) shape when no cell matches.
-    raise NotImplementedError
+
+    # Mask cells that are FLOOR and at least min distance from entrance
+    mask = (grid == Tile.FLOOR) & (from_entrance >= guard_spawn_min_distance)
+
+    return np.argwhere(mask)
 
 
 def spawn_guard(
@@ -60,14 +57,24 @@ def spawn_guard(
     Raises:
         ValueError: If the map has no fixed start and no spawn cell.
     """
-    # TODO (Ethan, Spawn Generation Logic):
-    # 1. If grid_map.guard_start is set (the baseline map), return it and do not
-    #    touch rng.
-    # 2. Otherwise get the BFS distances from grid_map.entrance with
-    #    bfs_distances, and the candidates with guard_spawn_cells.
-    # 3. No candidates: raise ValueError naming guard_spawn_min_distance. A
-    #    generated map always has one (generate_map rejects maps without), but a
-    #    hand-made evaluation map might not.
-    # 4. Pick one with rng.integers(0, len(candidates)) (the high end is
-    #    excluded) and return it as a tuple of Python ints, like _place_painting.
-    raise NotImplementedError
+
+    if grid_map.guard_start is not None:
+        return grid_map.guard_start
+
+    # Calculate BFS distances from the entrance
+    from_entrance = bfs_distances(grid_map.grid, grid_map.entrance)
+    spawn_cells = guard_spawn_cells(
+        grid_map.grid, from_entrance, guard_spawn_min_distance
+    )
+
+    if len(spawn_cells) == 0:
+        raise ValueError(
+            f"No cells on map meet guard_spawn_min_distance"
+            f"requirement {guard_spawn_min_distance} steps from entrance."
+        )
+
+    # Pick a random spawn cell
+    index = rng.integers(0, len(spawn_cells))
+    row, col = spawn_cells[index]
+
+    return int(row), int(col)

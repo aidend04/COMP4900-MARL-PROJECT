@@ -6,7 +6,7 @@ import numpy as np
 
 from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
 from heist_env.grid_map import GridMap, bfs_distances, map_to_text, parse_map
-from heist_env.guard import guard_spawn_cells  # noqa: F401 (remove with the TODO)
+from heist_env.guard import guard_spawn_cells
 from heist_env.tiles import Tile
 
 
@@ -128,7 +128,7 @@ def _place_entrance(
     return entrance
 
 
-def _all_floor_reachable(grid: np.ndarray, distances: np.ndarray) -> bool:
+def _all_floor_reachable(grid: np.ndarray, from_entrance: np.ndarray) -> bool:
     """
     Return whether every floor cell can be reached from the entrance.
 
@@ -137,18 +137,18 @@ def _all_floor_reachable(grid: np.ndarray, distances: np.ndarray) -> bool:
 
     Parameters:
         grid: 2D array of Tile values.
-        distances: BFS distances from the entrance, or -1 if unreachable.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
 
     Returns:
         True if no floor cell has a distance of -1.
     """
-    return not np.any((grid == Tile.FLOOR) & (distances < 0))
+    return not np.any((grid == Tile.FLOOR) & (from_entrance < 0))
 
 
 def _place_painting(
     rng: np.random.Generator,
     grid: np.ndarray,
-    distances: np.ndarray,
+    from_entrance: np.ndarray,
     painting_min_distance: int,
 ) -> Optional[tuple[int, int]]:
     """
@@ -158,14 +158,14 @@ def _place_painting(
     Parameters:
         rng: The generator's random number generator.
         grid: 2D array of Tile values, changed in place.
-        distances: BFS distances from the entrance, or -1 if unreachable.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
         painting_min_distance: Minimum BFS steps from the entrance to the painting.
 
     Returns:
         (row, col) of the painting, or None if no cell is far enough.
     """
     painting_candidates = np.argwhere(
-        (grid == Tile.FLOOR) & (distances >= painting_min_distance)
+        (grid == Tile.FLOOR) & (from_entrance >= painting_min_distance)
     )
 
     if len(painting_candidates) == 0:
@@ -182,7 +182,7 @@ def _place_painting(
 def _place_hall_alarms(
     rng: np.random.Generator,
     grid: np.ndarray,
-    distances: np.ndarray,
+    from_entrance: np.ndarray,
     painting: tuple[int, int],
     radius: int,
     n_max_hall_alarms: int,
@@ -199,13 +199,13 @@ def _place_hall_alarms(
     Parameters:
         rng: The generator's random number generator.
         grid: 2D array of Tile values, changed in place.
-        distances: BFS distances from the entrance, or -1 if unreachable.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
         painting: (row, col) of the painting, whose alarm is already on the map.
         radius: The zone radius r, from alarm_radius.
         n_max_hall_alarms: Most hall alarms on a map.
     """
     num_alarms = rng.integers(0, n_max_hall_alarms + 1)
-    alarm_candidates = np.argwhere((grid == Tile.FLOOR) & (distances >= 0))
+    alarm_candidates = np.argwhere((grid == Tile.FLOOR) & (from_entrance >= 0))
 
     # An ALARM cell is walkable and not a wall, so placing an alarm never
     # changes the zones already placed
@@ -341,11 +341,11 @@ def generate_map(
         if entrance is None:
             continue  # No valid entrance found, try again
 
-        distances = bfs_distances(grid, entrance)
-        if not _all_floor_reachable(grid, distances):
+        from_entrance = bfs_distances(grid, entrance)
+        if not _all_floor_reachable(grid, from_entrance):
             continue  # Walls cut off some floor, try again
 
-        painting = _place_painting(rng, grid, distances, painting_min_distance)
+        painting = _place_painting(rng, grid, from_entrance, painting_min_distance)
         if painting is None:
             continue  # No valid painting spot found, try again
 
@@ -356,17 +356,23 @@ def generate_map(
             large=alarm_radius_large,
             max_side=alarm_radius_max_side,
         )
-        _place_hall_alarms(rng, grid, distances, painting, radius, n_max_hall_alarms)
+        _place_hall_alarms(
+            rng,
+            grid,
+            from_entrance,
+            painting,
+            radius,
+            n_max_hall_alarms,
+        )
 
-        # TODO (Ethan, Spawn Generation Logic): reject a map with no guard spawn
-        # cell, like the painting step above.
-        # 1. Call guard_spawn_cells with grid, distances and
-        #    guard_spawn_min_distance. distances is still right: the painting and
-        #    the alarms sit on walkable cells, so they change no BFS distance.
-        # 2. If it returns no cells, `continue` to draw a new map. This attempt
-        #    still counts against map_generation_attempts.
-        # It runs after the alarms on purpose: an alarm placed on the only far
-        # floor cell takes that cell away (an ALARM cell is not FLOOR).
+        guard_start_cells = guard_spawn_cells(
+            grid,
+            from_entrance,
+            guard_spawn_min_distance,
+        )
+
+        if len(guard_start_cells) == 0:
+            continue  # No valid guard spawn cell found, try again
 
         try:
             return _validate_map(
