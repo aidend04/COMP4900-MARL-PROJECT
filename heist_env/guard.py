@@ -82,7 +82,7 @@ def spawn_guard(
     return int(row), int(col)
 
 
-def get_walkable_neighbors(
+def walkable_neighbours(
     grid: np.ndarray, position: tuple[int, int]
 ) -> list[tuple[int, int]]:
     """
@@ -101,17 +101,10 @@ def get_walkable_neighbors(
         A list of (row, col) as Python ints, in MOVES order. Empty when every
         neighbour is blocked.
     """
-    # TODO (Ethan, Random Movement):
-    # 1. For each (d_row, d_col) in MOVES, work out the neighbour's row and col.
-    # 2. Skip it when it is off the grid. Check the bounds yourself before
-    #    indexing: grid[-1, col] does not raise, it wraps round to the last row.
-    #    bfs_distances in grid_map.py does the same check.
-    # 3. Skip it when is_walkable says the tile cannot be stood on.
-    # 4. Keep the rest in MOVES order, as tuples of Python ints.
 
     candidates = []
     for d_row, d_col in MOVES:
-        adj_cell = (position[0] + d_row, position[1] + d_col)
+        adj_cell = (int(position[0] + d_row), int(position[1] + d_col))
 
         if (
             0 <= adj_cell[0] < grid.shape[0]
@@ -146,7 +139,7 @@ def patrol_step(
         ValueError: If position has no walkable neighbour.
     """
 
-    cells = get_walkable_neighbors(grid, position)
+    cells = walkable_neighbours(grid, position)
 
     if len(cells) == 0:
         raise ValueError(f"Guard at {position} has no walkable neighbour.")

@@ -10,7 +10,7 @@ from heist_env.guard import (
     guard_spawn_cells,
     patrol_step,
     spawn_guard,
-    get_walkable_neighbors,
+    walkable_neighbours,
 )
 from heist_env.map_generator import generate_map
 from heist_env.tiles import Tile, is_walkable
@@ -352,7 +352,7 @@ def test_neighbours_in_the_open_are_all_four_in_moves_order():
     Test that a cell with floor on every side has four neighbours, in the order
     up, down, left, right, and no diagonals.
     """
-    assert get_walkable_neighbors(OPEN_GRID, (1, 1)) == [(0, 1), (2, 1), (1, 0), (1, 2)]
+    assert walkable_neighbours(OPEN_GRID, (1, 1)) == [(0, 1), (2, 1), (1, 0), (1, 2)]
 
 
 @pytest.mark.parametrize(
@@ -375,7 +375,7 @@ def test_neighbours_never_wrap_off_the_grid(position, expected):
         position: The cell to look around.
         expected: Its neighbours in MOVES order.
     """
-    assert get_walkable_neighbors(OPEN_GRID, position) == expected
+    assert walkable_neighbours(OPEN_GRID, position) == expected
 
 
 def test_neighbours_include_every_walkable_tile():
@@ -383,7 +383,7 @@ def test_neighbours_include_every_walkable_tile():
     Test that the entrance, floor, a hall alarm and the painting all count as
     neighbours, not just floor.
     """
-    assert get_walkable_neighbors(MIXED_GRID, (1, 1)) == [
+    assert walkable_neighbours(MIXED_GRID, (1, 1)) == [
         (0, 1),
         (2, 1),
         (1, 0),
@@ -397,7 +397,7 @@ def test_neighbours_skip_walls_and_padding():
     padding below and a wall to the right, so only the painting to its left is
     left.
     """
-    assert get_walkable_neighbors(MIXED_GRID, (1, 3)) == [(1, 2)]
+    assert walkable_neighbours(MIXED_GRID, (1, 3)) == [(1, 2)]
 
 
 def test_neighbours_are_python_ints_and_leave_the_grid_unchanged():
@@ -406,18 +406,33 @@ def test_neighbours_are_python_ints_and_leave_the_grid_unchanged():
     changed.
     """
     grid = MIXED_GRID.copy()
-    neighbours = get_walkable_neighbors(grid, (1, 1))
+    neighbours = walkable_neighbours(grid, (1, 1))
 
     assert all(isinstance(cell, tuple) for cell in neighbours)
     assert all(type(value) is int for cell in neighbours for value in cell)
     assert np.array_equal(grid, MIXED_GRID)
 
 
+def test_numpy_int_position_still_gives_python_ints():
+    """
+    Test that a position made of numpy ints, such as a row of np.argwhere, still
+    gives neighbours and a patrol step made of Python ints, so numpy ints never
+    leak into the guard's position.
+    """
+    position = tuple(np.argwhere(OPEN_GRID == F)[4])
+    neighbours = walkable_neighbours(OPEN_GRID, position)
+    step = patrol_step(np.random.default_rng(0), OPEN_GRID, position)
+
+    assert neighbours == [(0, 1), (2, 1), (1, 0), (1, 2)]
+    assert all(type(value) is int for cell in neighbours for value in cell)
+    assert all(type(value) is int for value in step)
+
+
 def test_boxed_in_cell_has_no_neighbours():
     """
     Test that a cell walled in on every side has an empty list of neighbours.
     """
-    assert get_walkable_neighbors(boxed_in_grid(), (1, 1)) == []
+    assert walkable_neighbours(boxed_in_grid(), (1, 1)) == []
 
 
 # patrol_step tests
