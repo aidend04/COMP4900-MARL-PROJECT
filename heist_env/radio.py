@@ -253,7 +253,7 @@ def resolve_lines(
 # Coordinate fill (card "Message types and coordinate fill"): the environment
 # fills in the position each message carries (see the Communication protocol
 # table in CLAUDE.md). Every position here is (row, col) in map coordinates;
-# message_slot in observations.py shifts it into the frame.
+# message_slot in heist_env.observations shifts it into the frame.
 #
 # Call these in stage 2, with the positions at the start of the step, for each
 # message that was sent. A message that is dropped carries nothing, so only
