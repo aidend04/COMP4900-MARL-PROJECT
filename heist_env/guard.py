@@ -300,6 +300,7 @@ class Guard:
             alarms (the true state has one queue slot per alarm).
         pace_index: Index into guard_search_pace for the next search step.
         guard_search_pace: Cells per search step, repeated in order.
+        searching: True while the queue holds an alarm, False while patrolling.
     """
 
     def __init__(
@@ -340,13 +341,10 @@ class Guard:
                 first, from Alarms.alerts.
         """
 
-        # TODO (Ethan, Queue on Alarms for Search):
-        #   1. Go through alerts in order.
-        #   2. Turn each position into a tuple of Python ints, as __init__ does
-        #      for position, so a numpy position still matches a queued one.
-        #   3. Append it to self.queue only if it is not already in the queue.
-        #      Gotcha: hear may get the same alarm twice in one call too.
-        raise NotImplementedError
+        for alert in alerts:
+            alert_pos = (int(alert[0]), int(alert[1]))
+            if alert_pos not in self.queue:
+                self.queue.append(alert_pos)
 
     def step(self, rng: np.random.Generator, grid: np.ndarray) -> list[tuple[int, int]]:
         """
@@ -375,12 +373,16 @@ class Guard:
                 guard has no walkable neighbour.
         """
 
-        # TODO (Ethan, Queue on Alarms for Search):
-        #   1. If searching: call search_step with self.queue, self.pace_index
-        #      and self.guard_search_pace. It pops reached alarms off the queue
-        #      itself. Store the pace index it returns in self.pace_index.
-        #   2. Otherwise: call patrol_step with rng and wrap its cell in a list.
-        #   3. If any cell was moved through, the last one is the new
-        #      self.position.
-        #   4. Return the cells.
-        raise NotImplementedError
+        if self.searching:
+            moved_cells, next_pace_index = search_step(
+                grid, self.position, self.queue, self.pace_index, self.guard_search_pace
+            )
+            self.pace_index = next_pace_index
+
+        else:
+            moved_cells = [patrol_step(rng, grid, self.position)]
+
+        if moved_cells:
+            self.position = moved_cells[-1]
+
+        return moved_cells
