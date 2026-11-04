@@ -192,6 +192,8 @@ Ground agents see a 5x5 window around themselves, the communicator sees the map 
 
 Written out so both sessions build the same tensors.
 
+**Positions in observations** (own x and y, and every message payload) are frame positions, so they point at the same cell as the communicator's grid: the map position is shifted by the centring offset, then x = col / (frame width - 1) and y = row / (frame height - 1), each from 0 to 1. `scale_position` in `heist_env/observations/helper.py` does this.
+
 **Ground agent** (thief and hacker), a tuple of:
 
 1. A 5x5 grid with 8 channels, centred on the agent: `wall`, `floor`, `exit`, `painting`, `alarm_zone`, `alarm_disabled`, `other_ground_agent`, `guard`. Cells outside the map count as wall. Cells that fail the line-of-sight check from the agent read as all-zero (unseen). `alarm_disabled` is only meaningful where `alarm_zone` is set.
@@ -203,6 +205,12 @@ Written out so both sessions build the same tensors.
 1. A 16x12 grid with 7 channels: `wall`, `exit`, `painting`, `known_alarm`, `guard_last_reported`, `thief`, `hacker`.
 2. A scalar vector: tau.
 3. Two message slots, one per line (thief line, then hacker line), each in the same format as the ground agent's slot.
+
+**True state** (critics, `info["state"]`): one flat float32 vector of fixed length, `true_state_size` in `heist_env/observations/critic_obs.py` (1,932 with the default config), in this order:
+
+1. 10 grids the size of the 16x12 frame, flattened row by row: `wall` (padding included), `exit`, `painting`, `alarm` (every alarm, the painting's included), `alarm_zone_armed`, `alarm_zone_alert`, `alarm_zone_disabled`, `guard`, `thief`, `hacker`. An agent that has exited is not drawn.
+2. The guard's alert queue, oldest first: `N_max` + 1 slots of (x, y, `present`), positions scaled like every other; unused slots are zero.
+3. `carrying`, `holding`, tau. tau stands in for t, so every value is between 0 and 1.
 
 ### What goes in `info`
 
