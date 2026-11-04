@@ -13,8 +13,8 @@ from heist_env.agents import Agent
 from heist_env.grid_map import GridMap
 from heist_env.grid_map import MOVES
 from heist_env.grid_map import bfs_distances
-from heist_env.tiles import Tile
-from heist_env.tiles import is_walkable
+from heist_env.line_of_sight import has_line_of_sight
+from heist_env.tiles import Tile, is_walkable
 
 
 def guard_spawn_cells(
@@ -414,18 +414,30 @@ def guard_sight(
         The (row, col) cells in sight, as Python ints.
     """
 
-    # TODO (Ethan, 2.4.5):
-    #   1. Convert position to Python ints, as alarm_zone does with the alarm.
-    #   2. Loop over the square: d_row and d_col each from -r to r inclusive
-    #      (range's high end is exclusive, so stop at r + 1).
-    #   3. Skip a cell that is off the grid, before indexing grid with it
-    #      (a negative index would wrap to the far side).
-    #   4. Skip a cell that is not walkable (is_walkable, already imported).
-    #   5. Skip a cell the guard has no line of sight to: has_line_of_sight in
-    #      heist_env/line_of_sight.py (add `from heist_env.line_of_sight import
-    #      has_line_of_sight` to the imports). Do not skip the entrance.
-    #   6. Return the cells as a frozenset, like alarm_zone.
-    raise NotImplementedError
+    row, col = int(position[0]), int(position[1])
+
+    seen_cells = set()
+    for d_row in range(-guard_sight_radius, guard_sight_radius + 1):
+        for d_col in range(-guard_sight_radius, guard_sight_radius + 1):
+            cell = (row + d_row, col + d_col)
+
+            # Skip off-grid cells
+            if not (0 <= cell[0] < grid.shape[0] and 0 <= cell[1] < grid.shape[1]):
+                continue
+
+            # Skip non-walkable cells
+            if not is_walkable(grid[cell]):
+                continue
+
+            # Skip cells without line of sight, except the entrance
+            if cell != Tile.ENTRANCE_EXIT and not has_line_of_sight(
+                grid, position, cell
+            ):
+                continue
+
+            seen_cells.add(cell)
+
+    return frozenset(seen_cells)
 
 
 def caught_agents(
@@ -461,15 +473,19 @@ def caught_agents(
         is caught.
     """
 
-    # TODO (Ethan, 2.4.5):
-    #   1. Build the list of cells to check from: guard_start, then each cell in
-    #      moved_cells.
-    #   2. For each agent in Agent order (sorted(agent_positions) sorts by the
-    #      IntEnum value), skip it if its position is None.
-    #   3. Convert its position to a tuple: a numpy array is not hashable, so it
-    #      cannot be looked up in the frozenset guard_sight returns.
-    #   4. The agent is caught if its cell is in guard_sight(grid, cell,
-    #      guard_sight_radius) for any of the cells from step 1. Agents do not
-    #      move during stage 6, so their positions stay fixed across the cells.
-    #   5. Return the caught agents.
-    raise NotImplementedError
+    cells_to_check = [guard_start] + list(moved_cells)
+    caught = []
+
+    for agent in sorted(agent_positions):
+        agent_pos = agent_positions[agent]
+        if agent_pos is None:
+            continue
+
+        agent_cell = (int(agent_pos[0]), int(agent_pos[1]))
+
+        for cell in cells_to_check:
+            if agent_cell in guard_sight(grid, cell, guard_sight_radius):
+                caught.append(agent)
+                break
+
+    return caught
