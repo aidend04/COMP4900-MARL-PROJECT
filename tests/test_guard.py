@@ -5,8 +5,10 @@ import pytest
 from limits import GEN_KWARGS, LIMITS, SEARCH_PACE
 from sample_map import MAP, NO_SPAWN_MAP
 
+from heist_env.alarms import Alarms, alarm_radius
 from heist_env.grid_map import bfs_distances, parse_map
 from heist_env.guard import (
+    Guard,
     guard_spawn_cells,
     patrol_step,
     search_path,
@@ -947,3 +949,351 @@ def test_search_reaches_every_alarm_on_shortest_paths(baseline):
         assert [cells[n - 1] for n in reached_at] == alarms, index
         assert len(cells) == reached_at[-1]
         assert [len(moved) for moved in steps] == expected_counts(len(cells)), index
+
+
+# Queue tests
+
+# Steps the queue test on real maps runs per map, setting alarms off at random.
+QUEUE_TEST_STEPS = 300
+
+
+def finish_search(rng, grid, guard):
+    """
+    Step the guard until its queue is empty, with no new alerts.
+
+    Parameters:
+        rng: The random number generator.
+        grid: 2D array of Tile values.
+        guard: The Guard, searching or not.
+
+    Returns:
+        A list with one entry per step: the cells moved through that step.
+    """
+    steps = []
+    while guard.searching:
+        assert len(steps) < SEARCH_STEP_LIMIT, "the search never ended"
+        steps.append(guard.step(rng, grid))
+    return steps
+
+
+def test_new_guard_patrols_with_an_empty_queue():
+    """
+    Test that a new guard stands on its start, as Python ints, with an empty
+    queue, at the start of the pace, and patrolling.
+    """
+    guard = Guard(np.array([2, 3]), list(SEARCH_PACE))
+
+    assert guard.position == (2, 3)
+    assert all(type(value) is int for value in guard.position)
+    assert guard.queue == deque()
+    assert guard.pace_index == 0
+    assert guard.guard_search_pace == SEARCH_PACE
+    assert not guard.searching
+
+
+def test_hear_queues_alerts_oldest_first():
+    """
+    Test that alerts join the back of the queue in the order they went off,
+    across steps, and that a queued alarm starts the search.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 3), (0, 8)])
+    guard.hear([(0, 1)])
+
+    assert guard.queue == deque([(0, 3), (0, 8), (0, 1)])
+    assert guard.searching
+
+
+def test_hear_nothing_leaves_the_guard_patrolling():
+    """
+    Test that a step with no alerts queues nothing.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([])
+
+    assert guard.queue == deque()
+    assert not guard.searching
+
+
+def test_hear_skips_an_alarm_already_queued():
+    """
+    Test that a second alert from an alarm still in the queue is not queued
+    again, and the alarm keeps its first place.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 3), (0, 8)])
+    guard.hear([(0, 8), (0, 1), (0, 3)])
+
+    assert guard.queue == deque([(0, 3), (0, 8), (0, 1)])
+
+
+def test_hear_skips_a_repeat_within_one_call():
+    """
+    Test that the same alarm twice in one step's alerts is queued once.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 3), (0, 3)])
+
+    assert guard.queue == deque([(0, 3)])
+
+
+def test_hear_matches_numpy_positions_to_queued_ones():
+    """
+    Test that a numpy position is stored as Python ints, so it matches the same
+    alarm given as a tuple and is not queued twice.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([np.array([0, 3])])
+    guard.hear([(0, 3), (np.int64(0), np.int64(3))])
+
+    assert guard.queue == deque([(0, 3)])
+    assert all(type(value) is int for value in guard.queue[0])
+
+
+def test_alarms_are_visited_oldest_first():
+    """
+    Test the card's first rule on a corridor. The guard at (0, 5) hears (0, 3),
+    then (0, 8), then (0, 6), one alert per step. It goes to (0, 3) first, then
+    to (0, 8), walking past (0, 6) without stopping, and only then back to
+    (0, 6). Heading for the newest alarm, or the nearest, would reach (0, 6)
+    sooner. The pace carries on throughout: 1, 2, 1, 2, 1, 2 cells.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 5), SEARCH_PACE)
+    steps = []
+
+    for alert in [(0, 3), (0, 8), (0, 6)]:
+        guard.hear([alert])
+        steps.append(guard.step(rng, CORRIDOR))
+    steps += finish_search(rng, CORRIDOR, guard)
+
+    assert steps == [
+        [(0, 4)],
+        [(0, 3), (0, 4)],
+        [(0, 5)],
+        [(0, 6), (0, 7)],
+        [(0, 8)],
+        [(0, 7), (0, 6)],
+    ]
+    assert guard.position == (0, 6)
+
+
+def test_alert_while_patrolling_starts_the_search_that_step():
+    """
+    Test that the guard heads for an alarm on the same step it hears it, along
+    search_path rather than at random.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 5), SEARCH_PACE)
+
+    guard.hear([(0, 9)])
+
+    assert guard.step(rng, CORRIDOR) == [(0, 6)]
+    assert guard.step(rng, CORRIDOR) == [(0, 7), (0, 8)]
+    assert guard.position == (0, 8)
+
+
+def test_search_stops_on_the_last_alarm():
+    """
+    Test that a 2-cell step that reaches the last queued alarm on its first cell
+    stops there: the spare cell is not spent patrolling, and the pace restarts.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 2)])
+
+    assert guard.step(rng, CORRIDOR) == [(0, 1)]
+    assert guard.step(rng, CORRIDOR) == [(0, 2)]
+    assert guard.position == (0, 2)
+    assert not guard.searching
+    assert guard.pace_index == 0
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_guard_returns_to_patrol_from_the_last_alarm(seed):
+    """
+    Test the card's second rule on the sample map: after reaching its only
+    alarm, the guard patrols from that cell. Its next steps are the same as
+    patrol_step from the alarm with the same seed.
+
+    Parameters:
+        seed: The seed for the guard's rng and the twin rng.
+    """
+    grid_map = sample_map()
+    alarm = grid_map.alarms[-1]
+    start = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+    guard = Guard(start, SEARCH_PACE)
+
+    guard.hear([alarm])
+    rng = np.random.default_rng(seed)
+    finish_search(rng, grid_map.grid, guard)
+
+    assert guard.position == alarm
+
+    twin = np.random.default_rng(seed)
+    expected = walk(twin, grid_map.grid, alarm, 20)[1:]
+    cells = [guard.step(rng, grid_map.grid) for _ in range(20)]
+
+    assert cells == [[cell] for cell in expected]
+    assert guard.position == expected[-1]
+    assert not guard.searching
+
+
+def test_patrolling_guard_takes_one_patrol_step(baseline):
+    """
+    Test that with an empty queue every step is one patrol_step: one cell, the
+    same cell a twin rng gives, and the guard's position follows it.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    rng, twin = np.random.default_rng(3), np.random.default_rng(3)
+    guard = Guard(baseline.guard_start, SEARCH_PACE)
+    expected = walk(twin, baseline.grid, baseline.guard_start, 200)[1:]
+
+    for cell in expected:
+        assert guard.step(rng, baseline.grid) == [cell]
+        assert guard.position == cell
+
+
+def test_search_does_not_use_rng():
+    """
+    Test that a search replays the same way whatever the rng, and draws nothing
+    from it, so the episode's other random draws are not shifted.
+    """
+    walks = []
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        before = rng.bit_generator.state
+        guard = Guard((0, 0), SEARCH_PACE)
+        guard.hear([(0, 7), (0, 2)])
+
+        walks.append(finish_search(rng, CORRIDOR, guard))
+        assert rng.bit_generator.state == before
+
+    assert walks[0] == walks[1] == walks[2]
+
+
+def test_alarm_under_a_patrolling_guard_is_reached_without_moving():
+    """
+    Test that an alarm going off under a patrolling guard is reached at once:
+    the guard does not move that step, and patrols again on the next.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 4), SEARCH_PACE)
+
+    guard.hear([(0, 4)])
+
+    assert guard.step(rng, CORRIDOR) == []
+    assert guard.position == (0, 4)
+    assert not guard.searching
+    assert guard.pace_index == 0
+    assert guard.step(rng, CORRIDOR) in ([(0, 3)], [(0, 5)])
+
+
+def test_reached_alarm_is_queued_again_on_a_new_alert():
+    """
+    Test that once an alarm has been reached, a new alert from it is queued
+    again, at the back.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 1), (0, 5)])
+    guard.step(rng, CORRIDOR)
+    guard.hear([(0, 1)])
+
+    assert guard.queue == deque([(0, 5), (0, 1)])
+
+
+def test_pace_restarts_at_1_after_a_search_that_ended_on_a_1_cell_step():
+    """
+    Test that the guard keeps the pace index search_step returns: a search that
+    ended on a 1-cell step would go on with 2 cells if the guard only counted
+    up, but the next search starts with 1.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 1)])
+    assert guard.step(rng, CORRIDOR) == [(0, 1)]
+
+    guard.hear([(0, 6)])
+    assert guard.step(rng, CORRIDOR) == [(0, 2)]
+    assert guard.step(rng, CORRIDOR) == [(0, 3), (0, 4)]
+
+
+def test_unreachable_queued_alarm_raises():
+    """
+    Test that a queued alarm the guard cannot reach raises instead of hanging.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+    guard.hear([(0, 2)])
+
+    with pytest.raises(ValueError):
+        guard.step(np.random.default_rng(0), SPLIT_GRID)
+
+
+def test_queue_on_real_maps_with_alarms(baseline):
+    """
+    Test the guard against Alarms on the baseline, the sample map and 30
+    generated maps. For QUEUE_TEST_STEPS steps, random alarms are TRIPped and
+    the guard hears Alarms.alerts, then steps. On every step:
+        - each cell is one legal step on from the last;
+        - alarms only leave the front of the queue, so they are reached oldest
+          first, and each one that leaves was stood on that step;
+        - the queue holds each alarm at most once, as Python ints, so it never
+          has more entries than the true state's queue slots.
+    Once the alerts stop, the guard reaches every queued alarm and patrols.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    grid_maps = [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(30)
+    ]
+
+    for index, grid_map in enumerate(grid_maps):
+        rng = np.random.default_rng(index)
+        trips = np.random.default_rng(1_000 + index)
+        radius = alarm_radius(
+            grid_map.width,
+            grid_map.height,
+            small=GEN_KWARGS["alarm_radius_small"],
+            large=GEN_KWARGS["alarm_radius_large"],
+            max_side=GEN_KWARGS["alarm_radius_max_side"],
+        )
+        alarms = Alarms(grid_map, radius)
+        guard = Guard(spawn_guard(rng, grid_map, D_MIN), SEARCH_PACE)
+
+        for _ in range(QUEUE_TEST_STEPS):
+            alarms.begin_step()
+            for alarm in trips.permutation(len(alarms.positions)):
+                if trips.random() < 0.1:
+                    alarms.trip(int(alarm))
+
+            guard.hear(alarms.alerts)
+            start, before = guard.position, list(guard.queue)
+            cells = guard.step(rng, grid_map.grid)
+            after = list(guard.queue)
+            walked = [start] + cells
+
+            assert all(is_step(grid_map.grid, a, b) for a, b in zip(walked, cells))
+            assert guard.position == walked[-1]
+
+            reached = before[: len(before) - len(after)]
+            assert after == before[len(reached) :], index
+            assert all(alarm in walked for alarm in reached), index
+
+            assert len(set(after)) == len(after) <= len(alarms.positions)
+            assert all(type(value) is int for cell in after for value in cell)
+
+        finish_search(rng, grid_map.grid, guard)
+        assert guard.pace_index == 0
+        assert len(guard.step(rng, grid_map.grid)) == 1
