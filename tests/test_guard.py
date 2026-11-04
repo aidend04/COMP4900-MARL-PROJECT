@@ -2,13 +2,16 @@ from collections import Counter, deque
 
 import numpy as np
 import pytest
-from limits import GEN_KWARGS, LIMITS, SEARCH_PACE
+from limits import GEN_KWARGS, LIMITS, SEARCH_PACE, SIGHT_RADIUS
 from sample_map import MAP, NO_SPAWN_MAP
 
+from heist_env.agents import Agent
 from heist_env.alarms import Alarms, alarm_radius
 from heist_env.grid_map import bfs_distances, parse_map
 from heist_env.guard import (
     Guard,
+    caught_agents,
+    guard_sight,
     guard_spawn_cells,
     patrol_step,
     search_path,
@@ -16,6 +19,7 @@ from heist_env.guard import (
     spawn_guard,
     walkable_neighbours,
 )
+from heist_env.line_of_sight import has_line_of_sight
 from heist_env.map_generator import generate_map
 from heist_env.tiles import Tile, is_walkable
 
@@ -1297,3 +1301,406 @@ def test_queue_on_real_maps_with_alarms(baseline):
         finish_search(rng, grid_map.grid, guard)
         assert guard.pace_index == 0
         assert len(guard.step(rng, grid_map.grid)) == 1
+
+
+# Sight tests
+
+# Steps the catch test on real maps runs per map.
+SIGHT_TEST_STEPS = 200
+
+# A 5x5 room of floor.
+OPEN_ROOM = np.full((5, 5), F, dtype=np.int8)
+
+# A guard at (1, 1) cannot see (0, 0): the diagonal step squeezes between the
+# walls at (0, 1) and (1, 0), which touch at a corner. It can see (0, 2) and
+# (2, 0), where only one cell beside the diagonal step is a wall.
+SQUEEZE_GRID = np.array(
+    [
+        [F, W, F],
+        [W, F, F],
+        [F, F, F],
+    ],
+    dtype=np.int8,
+)
+SQUEEZE_SIGHT = {(0, 2), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)}
+
+# Every walkable tile other than floor, next to a guard at (1, 1).
+TILES_GRID = np.array(
+    [
+        [E, P, A],
+        [F, F, F],
+    ],
+    dtype=np.int8,
+)
+
+# A wall at (0, 2) between a guard at (0, 1) and the cells past it, for r = 2.
+WALLED_CORRIDOR = np.array([[F, F, W, F, F]], dtype=np.int8)
+
+
+def square_sight(grid, position, radius):
+    """
+    The sight rule written out from has_line_of_sight, to check guard_sight
+    against: every walkable cell within radius rows and columns of position that
+    the guard has a line of sight to.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        position: (row, col) of the guard.
+        radius: The sight radius r.
+
+    Returns:
+        A set of (row, col) cells.
+    """
+    return {
+        (row, col)
+        for row in range(grid.shape[0])
+        for col in range(grid.shape[1])
+        if max(abs(row - position[0]), abs(col - position[1])) <= radius
+        and is_walkable(grid[row, col])
+        and has_line_of_sight(grid, position, (row, col))
+    }
+
+
+def walkable_cells(grid):
+    """
+    Every walkable cell of a grid, in row-major order.
+
+    Parameters:
+        grid: 2D array of Tile values.
+
+    Returns:
+        A list of (row, col) as Python ints.
+    """
+    return [
+        (row, col)
+        for row in range(grid.shape[0])
+        for col in range(grid.shape[1])
+        if is_walkable(grid[row, col])
+    ]
+
+
+def sight_test_maps(baseline):
+    """
+    The maps the sight tests run on: the baseline, the sample map and 30
+    generated maps.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+
+    Returns:
+        A list of GridMap objects.
+    """
+    return [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(30)
+    ]
+
+
+def test_guard_sees_the_3x3_square_in_the_open():
+    """
+    Test that in an open room the guard sees the 3x3 square around it, its own
+    cell included, as a frozenset of Python ints.
+    """
+    sight = guard_sight(OPEN_ROOM, (2, 2), SIGHT_RADIUS)
+
+    assert type(sight) is frozenset
+    assert sight == {(row, col) for row in range(1, 4) for col in range(1, 4)}
+    assert all(type(value) is int for cell in sight for value in cell)
+
+
+@pytest.mark.parametrize(
+    "position, expected",
+    [
+        ((0, 0), {(0, 0), (0, 1), (1, 0), (1, 1)}),
+        ((4, 4), {(3, 3), (3, 4), (4, 3), (4, 4)}),
+        ((0, 2), {(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3)}),
+    ],
+)
+def test_sight_is_cut_to_the_map(position, expected):
+    """
+    Test that sight at a corner or an edge stops at the map, and never wraps to
+    the far side.
+
+    Parameters:
+        position: (row, col) of the guard.
+        expected: The cells it should see.
+    """
+    assert guard_sight(OPEN_ROOM, position, SIGHT_RADIUS) == expected
+
+
+def test_sight_skips_walls_and_a_squeezed_diagonal():
+    """
+    Test that walls are never in sight, and that a diagonal cell is hidden only
+    when both cells beside the diagonal step are walls.
+    """
+    assert guard_sight(SQUEEZE_GRID, (1, 1), SIGHT_RADIUS) == SQUEEZE_SIGHT
+
+
+def test_sight_includes_the_entrance_painting_and_alarm_cells():
+    """
+    Test that every walkable tile is in sight. The entrance is safe from alarm
+    zones, but not from the guard.
+    """
+    sight = guard_sight(TILES_GRID, (1, 1), SIGHT_RADIUS)
+
+    assert sight == {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)}
+
+
+def test_sight_uses_the_radius_it_is_given():
+    """
+    Test that r = 2 sees the 5x5 square, and that a wall between the guard and a
+    cell 2 away hides it.
+    """
+    assert len(guard_sight(OPEN_ROOM, (2, 2), 2)) == 25
+    assert guard_sight(WALLED_CORRIDOR, (0, 1), 2) == {(0, 0), (0, 1)}
+
+
+def test_sight_takes_numpy_positions():
+    """
+    Test that a numpy position gives the same cells as a tuple.
+    """
+    position = (np.int64(1), np.int64(1))
+
+    assert guard_sight(SQUEEZE_GRID, np.array([1, 1]), SIGHT_RADIUS) == SQUEEZE_SIGHT
+    assert guard_sight(SQUEEZE_GRID, position, SIGHT_RADIUS) == SQUEEZE_SIGHT
+
+
+def test_sight_on_real_maps(baseline):
+    """
+    Test on the baseline, the sample map and 30 generated maps that, from every
+    walkable cell, the guard sees exactly the walkable cells in its 3x3 square
+    that it has a line of sight to, its own cell always included. Sight goes
+    both ways: the guard at a sees b exactly when the guard at b sees a.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    for index, grid_map in enumerate(sight_test_maps(baseline)):
+        grid = grid_map.grid
+        cells = walkable_cells(grid)
+        sights = {cell: guard_sight(grid, cell, SIGHT_RADIUS) for cell in cells}
+
+        for cell, sight in sights.items():
+            assert sight == square_sight(grid, cell, SIGHT_RADIUS), (index, cell)
+            assert cell in sight
+            assert all(cell in sights[other] for other in sight), (index, cell)
+
+
+# Catch tests
+
+THIEF, HACKER = Agent.THIEF, Agent.HACKER
+
+
+def test_nobody_in_sight_is_not_caught():
+    """
+    Test that agents outside the guard's sight from every cell are not caught.
+    """
+    agents = {THIEF: (0, 5), HACKER: (0, 9)}
+
+    assert caught_agents(CORRIDOR, (0, 0), [(0, 1)], agents, SIGHT_RADIUS) == []
+
+
+def test_agent_next_to_the_start_is_caught_when_the_guard_walks_away():
+    """
+    Test that sight is checked from the guard's cell before it moves: a thief
+    that stepped next to the guard is caught, though the guard's 2-cell step
+    takes it out of sight.
+    """
+    agents = {THIEF: (0, 4), HACKER: None}
+    moved = [(0, 6), (0, 7)]
+
+    assert caught_agents(CORRIDOR, (0, 5), moved, agents, SIGHT_RADIUS) == [THIEF]
+
+
+def test_guard_that_does_not_move_still_checks_its_cell():
+    """
+    Test that a guard that reached an alarm under it without moving still sees
+    the agent next to it.
+    """
+    agents = {THIEF: (0, 6), HACKER: (0, 9)}
+
+    assert caught_agents(CORRIDOR, (0, 5), [], agents, SIGHT_RADIUS) == [THIEF]
+
+
+@pytest.mark.parametrize("agent_cell", [(0, 0), (0, 4), (0, 10)])
+def test_sight_is_checked_from_every_cell(agent_cell):
+    """
+    Test that sight is checked from the start and from each moved cell, not only
+    the first or the last. The cells are spread out so each agent cell is in
+    sight from one of them only; caught_agents does not need them to be a walk.
+
+    Parameters:
+        agent_cell: A cell in sight from the start, the first moved cell or the
+            second moved cell only.
+    """
+    agents = {THIEF: agent_cell, HACKER: None}
+    moved = [(0, 5), (0, 9)]
+
+    assert caught_agents(CORRIDOR, (0, 1), moved, agents, SIGHT_RADIUS) == [THIEF]
+
+
+def test_two_cell_step_checks_after_each_cell():
+    """
+    Test the card on a corridor with a searching guard. Its first step, 1 cell,
+    leaves the hacker out of sight. Its second, 2 cells, brings the hacker into
+    sight after the second cell, and the hacker is caught.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+    agents = {THIEF: None, HACKER: (0, 4)}
+    guard.hear([(0, 11)])
+
+    caught = []
+    for _ in range(2):
+        start = guard.position
+        moved = guard.step(rng, CORRIDOR)
+        caught.append(caught_agents(CORRIDOR, start, moved, agents, SIGHT_RADIUS))
+
+    assert caught == [[], [HACKER]]
+
+
+def test_agent_on_the_guards_cell_is_caught():
+    """
+    Test that an agent on the guard's start cell, and one on a cell it moves
+    onto, are both caught.
+    """
+    agents = {THIEF: (0, 3), HACKER: (0, 7)}
+    moved = [(0, 7)]
+
+    assert caught_agents(CORRIDOR, (0, 3), moved, agents, SIGHT_RADIUS) == [
+        THIEF,
+        HACKER,
+    ]
+
+
+def test_caught_agents_are_in_agent_order():
+    """
+    Test that the hacker can be caught, and that both agents come back thief
+    first, whatever order the positions are given in.
+    """
+    agents = {HACKER: (0, 1), THIEF: (0, 2)}
+
+    assert caught_agents(CORRIDOR, (0, 1), [], agents, SIGHT_RADIUS) == [
+        THIEF,
+        HACKER,
+    ]
+    assert caught_agents(CORRIDOR, (0, 0), [], {HACKER: (0, 1)}, SIGHT_RADIUS) == [
+        HACKER
+    ]
+
+
+def test_exited_agent_is_never_caught():
+    """
+    Test that an agent that has left the grid (position None) is not caught.
+    """
+    agents = {THIEF: None, HACKER: (0, 1)}
+
+    assert caught_agents(CORRIDOR, (0, 0), [], agents, SIGHT_RADIUS) == [HACKER]
+    assert caught_agents(CORRIDOR, (0, 0), [], {THIEF: None, HACKER: None}, 1) == []
+
+
+def test_catch_follows_the_sight_rule():
+    """
+    Test that a thief 2 cells away and one behind a squeezed diagonal are not
+    caught, and that one on a diagonal is.
+    """
+    room = {THIEF: (0, 2), HACKER: (1, 1)}
+    squeeze = {THIEF: (0, 0), HACKER: (0, 2)}
+
+    assert caught_agents(OPEN_ROOM, (2, 2), [], room, SIGHT_RADIUS) == [HACKER]
+    assert caught_agents(SQUEEZE_GRID, (1, 1), [], squeeze, SIGHT_RADIUS) == [HACKER]
+
+
+def test_catch_takes_numpy_positions():
+    """
+    Test that numpy positions for the agents and the guard are matched like
+    tuples.
+    """
+    agents = {THIEF: np.array([0, 2]), HACKER: (np.int64(0), np.int64(9))}
+    moved = [(np.int64(0), np.int64(8))]
+
+    assert caught_agents(CORRIDOR, np.array([0, 1]), moved, agents, 1) == [
+        THIEF,
+        HACKER,
+    ]
+
+
+def test_catch_uses_the_radius_it_is_given():
+    """
+    Test that a thief 2 cells away is caught with r = 2 but not with r = 1.
+    """
+    agents = {THIEF: (0, 7), HACKER: None}
+
+    assert caught_agents(CORRIDOR, (0, 5), [], agents, 1) == []
+    assert caught_agents(CORRIDOR, (0, 5), [], agents, 2) == [THIEF]
+
+
+def test_catch_leaves_its_inputs_unchanged():
+    """
+    Test that the moved cells and the agent positions are not changed.
+    """
+    agents = {THIEF: (0, 2), HACKER: None}
+    moved = [(0, 2), (0, 3)]
+
+    caught_agents(CORRIDOR, (0, 1), moved, agents, SIGHT_RADIUS)
+
+    assert agents == {THIEF: (0, 2), HACKER: None}
+    assert moved == [(0, 2), (0, 3)]
+
+
+def test_catch_on_real_maps(baseline):
+    """
+    Test on the baseline, the sample map and 30 generated maps, for
+    SIGHT_TEST_STEPS guard steps each with alarms going off at random, that an
+    agent on a random walkable cell (or exited) is caught exactly when the guard
+    has a line of sight to it, within r rows and columns, from its start or any
+    cell it moved through.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    catches = misses = 0
+    for index, grid_map in enumerate(sight_test_maps(baseline)):
+        grid = grid_map.grid
+        rng = np.random.default_rng(index)
+        agent_rng = np.random.default_rng(1_000 + index)
+        cells = walkable_cells(grid)
+        guard = Guard(spawn_guard(rng, grid_map, D_MIN), SEARCH_PACE)
+
+        for _ in range(SIGHT_TEST_STEPS):
+            if agent_rng.random() < 0.05:
+                guard.hear([grid_map.alarms[agent_rng.integers(len(grid_map.alarms))]])
+
+            start = guard.position
+            moved = guard.step(rng, grid)
+            checked = [start] + moved
+
+            # Most agents stand within 2 cells of the guard's path, so some are
+            # in sight and some are just out of it, behind walls or too far.
+            near = [
+                cell
+                for cell in cells
+                if any(max(abs(cell[0] - r), abs(cell[1] - c)) <= 2 for r, c in checked)
+            ]
+            choices = near + [None]
+            agents = {
+                agent: choices[agent_rng.integers(len(choices))]
+                for agent in (HACKER, THIEF)
+            }
+
+            expected = [
+                agent
+                for agent in (THIEF, HACKER)
+                if agents[agent] is not None
+                and any(
+                    agents[agent] in square_sight(grid, cell, SIGHT_RADIUS)
+                    for cell in checked
+                )
+            ]
+
+            caught = caught_agents(grid, start, moved, agents, SIGHT_RADIUS)
+            assert caught == expected, (index, start, moved, agents)
+            catches += len(caught)
+            misses += 2 - len(caught)
+
+    # Both outcomes happen often, so the test checks each of them.
+    assert catches > 1_000 and misses > 1_000

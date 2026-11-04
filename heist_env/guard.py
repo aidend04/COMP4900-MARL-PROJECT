@@ -1,13 +1,15 @@
 """
-The scripted guard: where it spawns, how it patrols, and how it searches when an
-alarm goes off.
+The scripted guard: where it spawns, how it patrols, how it searches when an
+alarm goes off, and which ground agents it sees.
 """
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Optional
 
 import numpy as np
 
+from heist_env.agents import Agent
 from heist_env.grid_map import GridMap
 from heist_env.grid_map import MOVES
 from heist_env.grid_map import bfs_distances
@@ -386,3 +388,88 @@ class Guard:
             self.position = moved_cells[-1]
 
         return moved_cells
+
+
+def guard_sight(
+    grid: np.ndarray, position: tuple[int, int], guard_sight_radius: int
+) -> frozenset[tuple[int, int]]:
+    """
+    Return the cells the guard sees from position.
+
+    Sight is the (2r+1) x (2r+1) square around the guard (3x3 with the config's
+    r = 1), cut to the map, keeping only walkable cells the guard can see by the
+    line-of-sight rule. Walls and padding are never in sight, since no agent can
+    stand on them. Unlike an alarm zone, the entrance is in sight: it is only
+    safe from alarms. The guard's own cell is always in sight.
+
+    With r = 1 every cell in the square is next to the guard, so a wall can only
+    hide a diagonal cell, when both cells beside the diagonal step are walls.
+
+    Parameters:
+        grid: 2D array of Tile values (the unpadded map).
+        position: (row, col) of the guard.
+        guard_sight_radius: The sight radius r, from the config.
+
+    Returns:
+        The (row, col) cells in sight, as Python ints.
+    """
+
+    # TODO (Ethan, 2.4.5):
+    #   1. Convert position to Python ints, as alarm_zone does with the alarm.
+    #   2. Loop over the square: d_row and d_col each from -r to r inclusive
+    #      (range's high end is exclusive, so stop at r + 1).
+    #   3. Skip a cell that is off the grid, before indexing grid with it
+    #      (a negative index would wrap to the far side).
+    #   4. Skip a cell that is not walkable (is_walkable, already imported).
+    #   5. Skip a cell the guard has no line of sight to: has_line_of_sight in
+    #      heist_env/line_of_sight.py (add `from heist_env.line_of_sight import
+    #      has_line_of_sight` to the imports). Do not skip the entrance.
+    #   6. Return the cells as a frozenset, like alarm_zone.
+    raise NotImplementedError
+
+
+def caught_agents(
+    grid: np.ndarray,
+    guard_start: tuple[int, int],
+    moved_cells: Sequence[tuple[int, int]],
+    agent_positions: Mapping[Agent, Optional[Sequence[int]]],
+    guard_sight_radius: int,
+) -> list[Agent]:
+    """
+    Stages 6 and 7: return the ground agents the guard sees this step.
+
+    Sight is checked from the guard's cell before it moves (after the agents'
+    moves at stage 3), then after every cell it moves, so twice on a 2-cell
+    step. A guard that does not move this step still checks from its cell. An
+    agent in sight from any of those cells is caught, the hacker included. An
+    agent that has left the grid after a safe exit is never caught.
+
+    The environment ends the episode as a loss (rewards.caught, -1) when the
+    list is not empty.
+
+    Parameters:
+        grid: 2D array of Tile values (the unpadded map).
+        guard_start: (row, col) of the guard before it moved this step.
+        moved_cells: The cells the guard moved through this step, in order, from
+            Guard.step. Empty if it did not move.
+        agent_positions: (row, col) of each ground agent by Agent, or None once
+            that agent has exited.
+        guard_sight_radius: The sight radius r, from the config.
+
+    Returns:
+        The caught agents in Agent order (thief, then hacker). Empty when nobody
+        is caught.
+    """
+
+    # TODO (Ethan, 2.4.5):
+    #   1. Build the list of cells to check from: guard_start, then each cell in
+    #      moved_cells.
+    #   2. For each agent in Agent order (sorted(agent_positions) sorts by the
+    #      IntEnum value), skip it if its position is None.
+    #   3. Convert its position to a tuple: a numpy array is not hashable, so it
+    #      cannot be looked up in the frozenset guard_sight returns.
+    #   4. The agent is caught if its cell is in guard_sight(grid, cell,
+    #      guard_sight_radius) for any of the cells from step 1. Agents do not
+    #      move during stage 6, so their positions stay fixed across the cells.
+    #   5. Return the caught agents.
+    raise NotImplementedError
