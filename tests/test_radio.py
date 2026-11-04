@@ -1,16 +1,26 @@
 import dataclasses
 
+import numpy as np
 import pytest
+from limits import LIMITS
+from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
 from heist_env.agents import Agent
+from heist_env.comm_map import CommunicatorMap
+from heist_env.grid_map import parse_map
 from heist_env.radio import (
     COMMUNICATOR_MESSAGES,
     HACKER_MESSAGES,
     THIEF_MESSAGES,
     Message,
+    instruction_position,
+    is_visible,
+    nearest,
+    report_position,
     resolve_lines,
 )
+from heist_env.tiles import Tile
 
 
 def test_message_ids_match_claude_md():
@@ -327,3 +337,312 @@ def test_line_result_is_read_only():
 
     with pytest.raises(dataclasses.FrozenInstanceError):
         result.thief_rx = Message.DROPPED
+
+
+# Coordinate fill
+
+# The sample map's grid and alarm list (the painting's alarm first).
+SAMPLE = parse_map("\n".join(MAP), **LIMITS)
+GRID = SAMPLE.grid
+ALARMS = SAMPLE.alarms
+
+# The sample map with one wall at (5, 4), for line-of-sight tests.
+WALLED_GRID = parse_map("\n".join(MAP[:5] + ["#...#....#"] + MAP[6:]), **LIMITS).grid
+
+# The ground window's side, from the config.
+WINDOW = 5
+
+
+def open_grid(height=5, width=7):
+    """
+    Return an all-floor grid, for nearest tests that don't need a valid map.
+    """
+    return np.full((height, width), Tile.FLOOR, dtype=np.int64)
+
+
+# nearest
+
+
+def test_nearest_of_nothing_is_none():
+    """
+    Test that with no candidates there is no nearest cell.
+    """
+    assert nearest(open_grid(), (2, 3), []) is None
+
+
+def test_nearest_picks_the_fewest_steps():
+    """
+    Test that the candidate the fewest BFS steps away is chosen.
+    """
+    assert nearest(open_grid(), (2, 3), [(0, 0), (2, 5), (4, 6)]) == (2, 5)
+
+
+def test_nearest_counts_walking_steps_around_walls():
+    """
+    Test that walls count: a cell two columns away behind a wall is farther to
+    walk than an open cell three rows away, so the open cell is nearest.
+    """
+    grid = open_grid(height=7, width=5)
+    grid[0:6, 2] = Tile.WALL  # a wall down column 2, open only at the bottom
+
+    assert nearest(grid, (0, 1), [(0, 3), (3, 1)]) == (3, 1)
+
+
+@pytest.mark.parametrize(
+    "candidates, expected",
+    [
+        ([(3, 3), (1, 3)], (1, 3)),
+        ([(2, 5), (2, 1)], (2, 1)),
+        ([(3, 2), (1, 4)], (1, 4)),
+    ],
+    ids=["lowest row", "then lowest column", "row before column"],
+)
+def test_nearest_breaks_ties_by_row_then_column(candidates, expected):
+    """
+    Test that between cells the same number of steps away, the lowest row
+    wins, then the lowest column, whatever order they come in. In the last
+    case the row and the column disagree, so the row must be checked first.
+    """
+    assert nearest(open_grid(), (2, 3), candidates) == expected
+    assert nearest(open_grid(), (2, 3), candidates[::-1]) == expected
+
+
+def test_nearest_skips_unreachable_cells():
+    """
+    Test that a candidate start can't walk to is ignored, even if it is
+    closer, and that only unreachable candidates give None.
+    """
+    grid = open_grid()
+    grid[:, 4] = Tile.WALL  # cuts off columns 5 and 6
+
+    assert nearest(grid, (2, 3), [(2, 5), (0, 0)]) == (0, 0)
+    assert nearest(grid, (2, 3), [(2, 5), (4, 6)]) is None
+
+
+def test_nearest_can_be_the_start_itself():
+    """
+    Test that a candidate on the start cell is 0 steps away.
+    """
+    assert nearest(open_grid(), (2, 3), [(0, 0), (2, 3)]) == (2, 3)
+
+
+def test_nearest_takes_a_set():
+    """
+    Test that a set works as the candidates, since known_alarms is a set.
+    """
+    assert nearest(open_grid(), (2, 3), {(0, 0), (2, 4)}) == (2, 4)
+
+
+# is_visible
+
+
+@pytest.mark.parametrize("target", [(5, 5), (3, 3), (7, 7), (3, 7), (7, 3), (5, 7)])
+def test_cells_in_the_window_are_visible(target):
+    """
+    Test that the agent's own cell and every corner and edge of its 5x5
+    window are visible on open floor.
+    """
+    assert is_visible(GRID, (5, 5), target, WINDOW)
+
+
+@pytest.mark.parametrize("target", [(2, 5), (8, 5), (5, 8), (5, 2), (8, 8)])
+def test_cells_outside_the_window_are_not_visible(target):
+    """
+    Test that a cell three steps away in either direction is outside the 5x5
+    window, even with nothing in between.
+    """
+    assert not is_visible(GRID, (5, 5), target, WINDOW)
+
+
+def test_window_size_sets_how_far_is_visible():
+    """
+    Test that a 3x3 window only reaches one cell, so the window size from the
+    config is used.
+    """
+    assert is_visible(GRID, (5, 5), (6, 6), 3)
+    assert not is_visible(GRID, (5, 5), (5, 7), 3)
+
+
+def test_a_wall_hides_what_is_behind_it():
+    """
+    Test that inside the window a cell behind a wall is not visible, but the
+    wall cell itself is.
+    """
+    assert is_visible(WALLED_GRID, (5, 3), (5, 4), WINDOW)
+    assert not is_visible(WALLED_GRID, (5, 3), (5, 5), WINDOW)
+
+
+# report_position
+
+
+def report(message, sender, alarms=ALARMS, guard=None, grid=GRID):
+    """
+    Return report_position on the sample map with its alarm list.
+    """
+    return report_position(message, grid, sender, alarms, guard, WINDOW)
+
+
+@pytest.mark.parametrize(
+    "sender, expected",
+    [((4, 4), HALL_ALARM), ((7, 7), PAINTING), ((1, 8), None)],
+    ids=["hall alarm", "painting's alarm", "none visible"],
+)
+def test_report_alarm_carries_the_visible_alarm(sender, expected):
+    """
+    Test that REPORT_ALARM carries the alarm the sender can see, the
+    painting's alarm included, or no position when none is visible.
+    """
+    assert report(Message.REPORT_ALARM, sender) == expected
+
+
+def test_report_alarm_picks_the_nearest_of_two_visible():
+    """
+    Test that with two alarms in view, REPORT_ALARM carries the one fewer
+    steps away.
+    """
+    alarms = [PAINTING, (3, 3), (3, 6)]
+
+    assert report(Message.REPORT_ALARM, (3, 5), alarms=alarms) == (3, 6)
+
+
+def test_report_alarm_ignores_an_alarm_behind_a_wall():
+    """
+    Test that an alarm inside the window but behind a wall is not reported.
+    """
+    alarms = [PAINTING, (5, 5)]
+
+    assert report(Message.REPORT_ALARM, (5, 3), alarms=alarms, grid=WALLED_GRID) is None
+
+
+def test_report_alarm_reads_the_alarm_list_not_the_grid():
+    """
+    Test that REPORT_ALARM only knows the alarms it is given: standing next to
+    the ALARM tile with an empty list reports nothing.
+    """
+    assert report(Message.REPORT_ALARM, (4, 4), alarms=[]) is None
+
+
+@pytest.mark.parametrize(
+    "guard, expected",
+    [((6, 7), (6, 7)), ((8, 2), None), (None, None)],
+    ids=["visible", "out of view", "no guard"],
+)
+def test_report_guard_carries_the_guard_only_if_seen(guard, expected):
+    """
+    Test that REPORT_GUARD carries the guard's position only when the sender
+    can see it.
+    """
+    assert report(Message.REPORT_GUARD, (5, 5), guard=guard) == expected
+
+
+def test_report_guard_behind_a_wall_carries_nothing():
+    """
+    Test that a guard inside the window but behind a wall is not reported.
+    """
+    assert report(Message.REPORT_GUARD, (5, 3), guard=(5, 5), grid=WALLED_GRID) is None
+
+
+def test_report_done_carries_nothing():
+    """
+    Test that REPORT_DONE has no position, even with an alarm and the guard in
+    view.
+    """
+    assert report(Message.REPORT_DONE, (4, 4), guard=(4, 5)) is None
+
+
+@pytest.mark.parametrize(
+    "message", [Message.REPORT_ALARM, Message.REPORT_GUARD, Message.REPORT_DONE]
+)
+def test_an_exited_sender_reports_nothing(message):
+    """
+    Test that a sender that has exited (None) carries no position.
+    """
+    assert report(message, None, guard=(5, 5)) is None
+
+
+# instruction_position
+
+
+def instruct(message, receiver=(5, 5), known=(), guard_last_reported=None):
+    """
+    Return instruction_position on the sample map.
+    """
+    return instruction_position(
+        message, GRID, receiver, PAINTING, ENTRANCE, set(known), guard_last_reported
+    )
+
+
+@pytest.mark.parametrize("receiver", [(5, 5), None])
+def test_go_painting_and_go_exit_carry_fixed_cells(receiver):
+    """
+    Test that GO_PAINTING carries the painting and GO_EXIT the exit, wherever
+    the receiver is.
+    """
+    assert instruct(Message.GO_PAINTING, receiver=receiver) == PAINTING
+    assert instruct(Message.GO_EXIT, receiver=receiver) == ENTRANCE
+
+
+def test_go_alarm_carries_the_known_alarm_nearest_the_hacker():
+    """
+    Test that GO_ALARM carries the known alarm the fewest steps from the
+    hacker.
+    """
+    known = [PAINTING, HALL_ALARM]
+
+    assert instruct(Message.GO_ALARM, receiver=(2, 2), known=known) == HALL_ALARM
+    assert instruct(Message.GO_ALARM, receiver=(7, 7), known=known) == PAINTING
+
+
+def test_go_alarm_only_uses_known_alarms():
+    """
+    Test that GO_ALARM ignores an alarm the communicator hasn't been told
+    about, even if it is nearer, and carries nothing when none is known.
+    """
+    assert instruct(Message.GO_ALARM, receiver=(3, 4), known=[PAINTING]) == PAINTING
+    assert instruct(Message.GO_ALARM, receiver=(3, 4), known=[]) is None
+
+
+def test_go_alarm_to_an_exited_hacker_carries_nothing():
+    """
+    Test that GO_ALARM with no receiver position (exited) carries nothing.
+    """
+    assert instruct(Message.GO_ALARM, receiver=None, known=[PAINTING]) is None
+
+
+@pytest.mark.parametrize("last", [(6, 6), None], ids=["reported", "never"])
+def test_guard_warning_carries_the_last_reported_position(last):
+    """
+    Test that GUARD_WARNING carries where the guard was last reported, or
+    nothing if it never was.
+    """
+    assert instruct(Message.GUARD_WARNING, guard_last_reported=last) == last
+
+
+def test_wait_carries_nothing():
+    """
+    Test that WAIT has no position.
+    """
+    assert instruct(Message.WAIT, known=[PAINTING], guard_last_reported=(6, 6)) is None
+
+
+def test_a_reported_alarm_becomes_the_go_alarm_target():
+    """
+    Test the round trip: the thief reports the hall alarm, the step function
+    writes it to the communicator's map, and GO_ALARM then sends the hacker
+    there.
+    """
+    comm_map = CommunicatorMap.from_grid_map(SAMPLE, max_map_size=(16, 12))
+
+    reported = report(Message.REPORT_ALARM, (4, 4))
+    comm_map.write_alarm(reported)
+    target = instruction_position(
+        Message.GO_ALARM,
+        GRID,
+        (2, 6),
+        PAINTING,
+        ENTRANCE,
+        comm_map.known_alarms,
+        comm_map.guard_last_reported,
+    )
+
+    assert target == HALL_ALARM
