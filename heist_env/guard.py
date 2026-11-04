@@ -10,9 +10,7 @@ from typing import Optional
 import numpy as np
 
 from heist_env.agents import Agent
-from heist_env.grid_map import GridMap
-from heist_env.grid_map import MOVES
-from heist_env.grid_map import bfs_distances
+from heist_env.grid_map import GridMap, MOVES, bfs_distances
 from heist_env.line_of_sight import has_line_of_sight
 from heist_env.tiles import Tile, is_walkable
 
