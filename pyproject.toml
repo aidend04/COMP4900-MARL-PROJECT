@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 dependencies = ["gymnasium<1.0.0", "numpy"]
 
 [project.optional-dependencies]
-dev = ["pytest", "black", "flake8", "pyyaml"]
+dev = ["pytest", "black", "flake8", "pyyaml", "omegaconf"]
 
 [tool.setuptools]
 packages = ["heist_env", "heist_env.maps", "heist_env.observations"]
