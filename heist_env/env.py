@@ -146,9 +146,18 @@ class HeistEnv(gym.Env):
         )
 
     # Reset builds the map, the alarms, the agents and the communicator's map,
+    # then returns the first observations and info.
     def reset(self, *, seed=None, options=None):
         """
         Reset the environment for a new episode.
+
+        Parameters:
+            seed: Seeds self.np_random. The codebase passes it once, then calls
+                reset() with no seed, so later episodes follow from the first.
+            options: Not used.
+
+        Returns:
+            (observations, info), the same layout as step returns.
         """
         super().reset(seed=seed)
 
@@ -161,7 +170,7 @@ class HeistEnv(gym.Env):
 
         self._set_episode_values()
 
-        first_obs = self._make_first_observations()
+        first_obs = self._make_observation()
 
         info = self._make_info()
 
@@ -228,8 +237,8 @@ class HeistEnv(gym.Env):
     def _get_map(self) -> GridMap:
         """
         Return a map for the episode. If self.map is None, generate a random
-        map with the given parameters. Otherwise, load the map from the file
-        path in self.map.
+        map from self.np_random. Otherwise, load the map file named self.map
+        (without .txt) from heist_env/maps.
 
         Returns:
             A GridMap object representing the map for the episode.
@@ -304,9 +313,6 @@ class HeistEnv(gym.Env):
         The guard starts on its spawn cell. The baseline map gives a fixed cell.
         Other maps give a random cell from self.np_random.
         The guard starts with an empty queue.
-
-        Parameters:
-            grid_map: The GridMap object representing the map for the episode.
         """
         # Place the thief and the hacker on the entrance cell
         self.thief_position = self.grid_map.entrance
@@ -325,9 +331,6 @@ class HeistEnv(gym.Env):
         Make the communicator's map for the episode. The communicator sees the
         whole map, but with a different representation than the ground agents.
 
-        Parameters:
-            grid_map: The GridMap object representing the map for the episode.
-
         Returns:
             A CommunicatorMap object representing the communicator's view of the map.
         """
@@ -339,19 +342,14 @@ class HeistEnv(gym.Env):
         """
         Set the episode values for the environment.
         - The thief does not carry the painting.
-        - The hacker does not hold an alarm.
         - No agent has exited.
         - The step counter t is 0.
         - Calculate T_max from N, the number of cells that are not walls on this map.
         - Each line holds NONE with no position.
         - Each metric counter is 0.
-
-        Parameters:
-            grid_map: The GridMap object representing the map for the episode.
         """
 
         self.thief_carrying_painting = False
-        self.hacker_holding_alarm = False
 
         self.thief_exited = False
         self.hacker_exited = False
@@ -389,33 +387,10 @@ class HeistEnv(gym.Env):
             "current_hold": current_hold,
         }
 
-    def _make_first_observations(self):
-        """
-        Make the first observations for the environment.
-
-        Parameters:
-            grid_map: The GridMap object representing the map for the episode.
-            comm_map: The CommunicatorMap object representing the communicator's view of the map.
-
-        Returns:
-            The first observations for the environment.
-        """
-        # Make one observation for each agent, in agent order. tau is 0.
-        tau = 0.0
-        return (
-            self._make_thief_observation(tau),
-            self._make_hacker_observation(tau),
-            self._make_communicator_observation(tau),
-        )
-
     def _make_info(self):
         """
-        Build steps info: eachs agent's action mask
-        and the true state of the environment.
-
-        Parameters:
-            grid_map: The GridMap object representing the map for the episode.
-            alarms: The Alarms object representing the alarms for the episode.
+        Build the step's info: each agent's action mask and the true state.
+        An agent that has exited is not drawn in the true state.
 
         Returns:
             A dictionary containing the info for the environment.
@@ -424,7 +399,7 @@ class HeistEnv(gym.Env):
             thief_position=self.thief_position,
             hacker_position=self.hacker_position,
             carrying=self.thief_carrying_painting,
-            holding=self.hacker_holding_alarm,
+            holding=self.alarms.held is not None,
             thief_exited=self.thief_exited,
             hacker_exited=self.hacker_exited,
             painting_position=self.grid_map.painting,
@@ -438,8 +413,8 @@ class HeistEnv(gym.Env):
             self.alarms,
             self.guard.position,
             list(self.guard.queue),
-            self.thief_position,
-            self.hacker_position,
+            self._position_on_grid(Agent.THIEF),
+            self._position_on_grid(Agent.HACKER),
             self.thief_carrying_painting,
             self.t / self.T_max,  # tau: 0 at reset
             self.max_map_size,
@@ -449,14 +424,17 @@ class HeistEnv(gym.Env):
         return {"action_mask": masks, "state": state}
 
     # Stages 1-9 in step order
-    def step(
-        self, actions: Sequence[int]
+    # gym.Env.step is typed for one agent with one float reward. This
+    # environment returns one reward per agent, as the codebase expects, so the
+    # return type differs from the base class on purpose.
+    def step(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, action: Sequence[int]
     ) -> tuple[tuple, list[float], bool, bool, dict]:
         """
         Run one step: the 9 stages of "Step order" in CLAUDE.md, in order.
 
         Parameters:
-            actions: One action ID per agent, in agent order (thief, hacker,
+            action: One action ID per agent, in agent order (thief, hacker,
                 communicator). The codebase passes a list of ints. Each action
                 is assumed valid under the last info["action_mask"].
 
@@ -472,41 +450,9 @@ class HeistEnv(gym.Env):
                 info: "action_mask" and "state", as from reset. On the last
                     step only, also "metrics" (see _metrics).
         """
-        # TODO (Ethan, EA-2.9): run the stages in this order.
-        #   1. Read the three actions (agent order). The codebase may pass numpy
-        #      ints, so convert each with int().
-        #   2. Radio: _resolve_radio. Do this before any move: positions in a
-        #      message are filled from the positions at the start of the step.
-        #   3. Moves: _move_agents.
-        #   4. STEAL, HACK, RELEASE, TRIP and EXIT: _act. If it reports an early
-        #      exit, end the episode here: reward early_exit - step_cost, no
-        #      alarm check, no guard move.
-        #   5. Alarm checks: _check_alarms gives the number of thief alerts.
-        #   6. + 7. Guard move and catch check: _move_guard.
-        #   8. End checks, in this priority: caught (-1), then win (+1), then
-        #      timeout (-1). Win needs carrying and both ground agents exited.
-        #      Increase t by 1 before the timeout check: timeout when t reaches
-        #      T_max, so a win on the step that reaches T_max still counts.
-        #   9. The step's reward is -step_cost, plus alarm_triggered for each
-        #      thief alert, plus the end reward if the episode ended. Give all
-        #      three agents the same value, as Python floats.
-        #      Build the observations with tau = t / T_max (after the t += 1).
-        #      Build info like reset does, and add info["metrics"] = _metrics()
-        #      when the episode ended.
-        # Gotchas:
-        #   - Your _make_first_observations hardcodes tau = 0 and always passes
-        #     the agents' positions. Step needs tau = t / T_max, and None for an
-        #     agent that has exited (the window and its x, y then read 0, and
-        #     the other agent no longer sees it). One shared builder for reset
-        #     and step keeps them the same.
-        #   - Use holding = self.alarms.held is not None everywhere (masks,
-        #     observations). A separate holding flag can drift from the alarm
-        #     states.
-        #   - action_masks still wants a position for an exited agent; its
-        #     exited flag short-circuits to STAY, so the last position is fine.
 
         # Stage 1: All agents choose their actions at the same time
-        actions = [int(action) for action in actions]
+        actions = [int(agent_action) for agent_action in action]
 
         # Stage 2: Messages are resolved:
         # if a ground agent and the communicator transmit on the same line this step,
@@ -520,6 +466,7 @@ class HeistEnv(gym.Env):
         early_exit = self._act(actions)
 
         alarm_triggered = 0
+        caught = False
         if not early_exit:
             # Stage 5: Alarm checks
             alarm_triggered = self._check_alarms()
@@ -536,11 +483,7 @@ class HeistEnv(gym.Env):
         elif caught:
             terminated = True
             outcome = "caught"
-        elif (
-            self.thief_carrying_painting
-            and self.thief_exited
-            and self.hacker_exited
-        ):
+        elif self.thief_carrying_painting and self.thief_exited and self.hacker_exited:
             terminated = True
             outcome = "win"
         elif self.t + 1 >= self.T_max:
@@ -653,25 +596,18 @@ class HeistEnv(gym.Env):
             or None if the message is NONE or DROPPED.
         """
         if message in (Message.REPORT_ALARM, Message.REPORT_GUARD, Message.REPORT_DONE):
-            # Get the position of the sender agent (None if the agent has exited)
-            if sender == Agent.THIEF:
-                agent_position = self.thief_position if not self.thief_exited else None
-            elif sender == Agent.HACKER:
-                agent_position = (
-                    self.hacker_position if not self.hacker_exited else None
-                )
-
-            # Get the position from report_position
+            # Get the position from report_position, using the sender's
+            # position (None if it has exited)
             position = report_position(
                 message,
                 self.grid_map.grid,
-                agent_position,
+                self._position_on_grid(sender),
                 self.alarms.positions,
                 self.guard.position,
                 self.ground_observation_window,
             )
 
-        elif message in (Message.NONE, Message.DROPPED):
+        else:  # NONE or DROPPED
             position = None
 
         return position
@@ -697,24 +633,17 @@ class HeistEnv(gym.Env):
             Message.GUARD_WARNING,
             Message.WAIT,
         ):
-            if receiver == Agent.THIEF:
-                agent_position = self.thief_position if not self.thief_exited else None
-            elif receiver == Agent.HACKER:
-                agent_position = (
-                    self.hacker_position if not self.hacker_exited else None
-                )
-
             position = instruction_position(
                 message,
                 self.grid_map.grid,
-                agent_position,
+                self._position_on_grid(receiver),
                 self.grid_map.painting,
                 self.grid_map.entrance,
                 self.comm_map.known_alarms,
                 self.comm_map.guard_last_reported,
             )
 
-        elif message in (Message.NONE, Message.DROPPED):
+        else:  # NONE or DROPPED
             position = None
 
         return position
@@ -784,16 +713,18 @@ class HeistEnv(gym.Env):
 
             if self.alarms.held is not None:
                 self.metrics["current_hold"] += 1
+            elif hacker_action == HackerAction.RELEASE and alarm_index is not None:
+                # RELEASE ended a hold: record its length and start again at 0
+                self.metrics["hold_lengths"].append(self.metrics["current_hold"])
+                self.metrics["current_hold"] = 0
 
         # Handle EXIT action for both ground agents
         for agent in GROUND_AGENTS:
             if agent == Agent.THIEF:
                 position = self.thief_position
-                carrying = self.thief_carrying_painting
                 exit_action = ThiefAction.EXIT
             elif agent == Agent.HACKER:
                 position = self.hacker_position
-                carrying = False  # The hacker cant carry the painting
                 exit_action = HackerAction.EXIT
 
             if actions[agent] == exit_action:
@@ -818,7 +749,7 @@ class HeistEnv(gym.Env):
             The number of thief alerts this step, for alarm_triggered each.
         """
 
-        thief_alerts = self.alarms.check_thief(self.thief_position)
+        thief_alerts = self.alarms.check_thief(self._position_on_grid(Agent.THIEF))
 
         self.metrics["alarm_trips"] += thief_alerts
 
@@ -842,11 +773,8 @@ class HeistEnv(gym.Env):
 
         for cell in cells:
             for agent in GROUND_AGENTS:
-                if agent == Agent.THIEF and not self.thief_exited:
-                    agent_position = self.thief_position
-                elif agent == Agent.HACKER and not self.hacker_exited:
-                    agent_position = self.hacker_position
-                else:
+                agent_position = self._position_on_grid(agent)
+                if agent_position is None:
                     continue  # Skip exited agents
 
                 if is_visible(
@@ -859,9 +787,23 @@ class HeistEnv(gym.Env):
 
         return caught
 
+    def _position_on_grid(self, agent: Agent) -> Optional[tuple[int, int]]:
+        """
+        Return a ground agent's position, or None once it has exited. An agent
+        that has exited is off the grid: it is not drawn, not seen, not caught
+        and sets off no alarm.
+
+        Parameters:
+            agent: Agent.THIEF or Agent.HACKER.
+        """
+        if agent == Agent.THIEF:
+            return None if self.thief_exited else self.thief_position
+        return None if self.hacker_exited else self.hacker_position
+
     def _make_observation(self) -> tuple:
         """
-        Build the observations for all three agents, in agent order.
+        Build the observations for all three agents, in agent order, with
+        tau = t / T_max (0 at reset).
         """
         return (
             self._make_thief_observation(),
@@ -869,19 +811,18 @@ class HeistEnv(gym.Env):
             self._make_communicator_observation(),
         )
 
-    def _make_thief_observation(self, tau=None) -> tuple:
+    def _make_thief_observation(self) -> tuple:
         """
         Build the thief's observation.
         """
-        if tau is None:
-            tau = self.t / self.T_max
+        tau = self.t / self.T_max
         offset = self.comm_map.offset
 
         return ground_observation(
             self.grid_map.grid,
             self.alarms,
-            self.thief_position if not self.thief_exited else None,
-            self.hacker_position if not self.hacker_exited else None,
+            self._position_on_grid(Agent.THIEF),
+            self._position_on_grid(Agent.HACKER),
             self.guard.position,
             self.thief_carrying_painting,
             False,  # The thief is never holding an alarm
@@ -892,22 +833,21 @@ class HeistEnv(gym.Env):
             self.ground_observation_window,
         )
 
-    def _make_hacker_observation(self, tau=None) -> tuple:
+    def _make_hacker_observation(self) -> tuple:
         """
         Build the hacker's observation.
         """
-        if tau is None:
-            tau = self.t / self.T_max
+        tau = self.t / self.T_max
         offset = self.comm_map.offset
 
         return ground_observation(
             self.grid_map.grid,
             self.alarms,
-            self.hacker_position if not self.hacker_exited else None,
-            self.thief_position if not self.thief_exited else None,
+            self._position_on_grid(Agent.HACKER),
+            self._position_on_grid(Agent.THIEF),
             self.guard.position,
             False,  # The hacker never carries painting
-            self.hacker_holding_alarm,
+            self.alarms.held is not None,  # holding
             self.hacker_line,
             tau,
             offset,
@@ -915,17 +855,16 @@ class HeistEnv(gym.Env):
             self.ground_observation_window,
         )
 
-    def _make_communicator_observation(self, tau=None) -> tuple:
+    def _make_communicator_observation(self) -> tuple:
         """
         Build the communicator's observation.
         """
-        if tau is None:
-            tau = self.t / self.T_max
+        tau = self.t / self.T_max
 
         return communicator_observation(
             self.comm_map,
-            self.thief_position if not self.thief_exited else None,
-            self.hacker_position if not self.hacker_exited else None,
+            self._position_on_grid(Agent.THIEF),
+            self._position_on_grid(Agent.HACKER),
             self.communicator_lines[Agent.THIEF],
             self.communicator_lines[Agent.HACKER],
             tau,
@@ -941,7 +880,8 @@ class HeistEnv(gym.Env):
         Parameters:
             step_cost: The cost of taking a step.
             alarm_triggered: The number of alarms triggered this step.
-            end_reward: The reward for ending the episode (win, caught, early exit, timeout).
+            end_reward: The reward for ending the episode (win, caught, early
+                exit, timeout).
 
         Returns:
             The step reward for all agents.
@@ -973,6 +913,11 @@ class HeistEnv(gym.Env):
                     hold still open at the end counts too.
                 trip_count: Hacker TRIPs that acted.
         """
+        # A hold still open when the episode ends counts too
+        hold_lengths = self.metrics["hold_lengths"][:]
+        if self.metrics["current_hold"] > 0:
+            hold_lengths.append(self.metrics["current_hold"])
+
         metrics = {
             "outcome": outcome,
             "caught": outcome == "caught",
@@ -981,7 +926,7 @@ class HeistEnv(gym.Env):
             "alarm_trips": self.metrics["alarm_trips"],
             "messages_sent": self.metrics["messages_sent"][:],
             "messages_dropped": self.metrics["messages_dropped"][:],
-            "hold_lengths": self.metrics["hold_lengths"][:],
+            "hold_lengths": hold_lengths,
             "trip_count": self.metrics["trip_count"],
         }
         return metrics
