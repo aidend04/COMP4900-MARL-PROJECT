@@ -75,8 +75,8 @@ The guard walks at random until an alarm goes off, then runs to each alarm in tu
 - Hears every alert on the map, at any distance. Cannot hear the radio.
 - **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. When several shortest paths exist, each step takes the first neighbour in `MOVES` order (up, down, left, right) that keeps the path shortest. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached. A cell left over after reaching a queued alarm carries on toward the next one. `search_path` and `search_step` in `heist_env/guard.py` do this.
 - **Queue**: alarms are visited oldest first. An alarm that alerts while it is still queued keeps its place and is not queued again, so the queue holds each alarm at most once (the true state has one queue slot per alarm); once reached, a new alert queues it again at the back. The guard hears alerts at stage 6, before it moves, so it starts searching on the step an alarm goes off. On reaching an alarm with an empty queue, the guard goes back to patrol from that cell on the next step; an alarm that goes off under it is reached without moving. `Guard` in `heist_env/guard.py` keeps the position, queue and pace.
-- **Sight**: the 3x3 square around the guard (r = 1), cut by walls using the line-of-sight rule.
-- Sight is checked after every cell the guard moves, so twice on a 2-cell step.
+- **Sight**: the 3x3 square around the guard (r = 1), cut by walls using the line-of-sight rule. The guard's own cell and the entrance are in sight (the entrance is only safe from alarm zones). `guard_sight` in `heist_env/guard.py` gives the cells.
+- Sight is checked from the guard's cell before it moves (after the agents' moves at stage 3), then after every cell it moves, so twice on a 2-cell step. A guard that does not move still checks from its cell. `caught_agents` in `heist_env/guard.py` does this.
 - Any ground agent in sight is caught, including the hacker. One catch ends the episode as a loss (-1).
 
 ## Agents and actions
