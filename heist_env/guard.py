@@ -300,10 +300,7 @@ class Guard:
             alarms (the true state has one queue slot per alarm).
         pace_index: Index into guard_search_pace for the next search step.
         guard_search_pace: Cells per search step, repeated in order.
-<<<<<<< HEAD
         searching: True while the queue holds an alarm, False while patrolling.
-=======
->>>>>>> 5776bc9 (EA-2.4.4: Add the guard queue skeleton and tests)
     """
 
     def __init__(
