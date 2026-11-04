@@ -1,18 +1,127 @@
 """
-The scripted guard: where it spawns, how it patrols, and how it searches when an
-alarm goes off.
+The scripted guard: where it spawns, how it patrols, how it searches when an
+alarm goes off, and which ground agents it sees.
 """
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Optional
 
 import numpy as np
 
-from heist_env.grid_map import GridMap
-from heist_env.grid_map import MOVES
-from heist_env.grid_map import bfs_distances
-from heist_env.tiles import Tile
-from heist_env.tiles import is_walkable
+from heist_env.agents import Agent
+from heist_env.grid_map import GridMap, MOVES, bfs_distances
+from heist_env.line_of_sight import has_line_of_sight
+from heist_env.tiles import Tile, is_walkable
+
+
+class Guard:
+    """
+    The scripted guard during an episode: where it is, the alarms it still has
+    to reach, and where it is in the search pace.
+
+    The guard patrols at random until it hears an alert. It then searches, going
+    to each queued alarm in turn, oldest first, at the search pace. On reaching
+    an alarm with an empty queue it goes back to patrol from that cell.
+
+    The environment calls these in step order:
+        reset: Guard(spawn_guard(...), guard_search_pace).
+        stage 6: hear(alarms.alerts), then step(rng, grid). Check the guard's
+            sight after each cell step returns.
+
+    Attributes:
+        position: (row, col) of the guard, as Python ints.
+        queue: Alarm positions still to reach, oldest first. Each alarm is in it
+            at most once, so it never holds more entries than the map has
+            alarms (the true state has one queue slot per alarm).
+        pace_index: Index into guard_search_pace for the next search step.
+        guard_search_pace: Cells per search step, repeated in order.
+        searching: True while the queue holds an alarm, False while patrolling.
+    """
+
+    def __init__(
+        self, position: tuple[int, int], guard_search_pace: Sequence[int]
+    ) -> None:
+        """
+        Place the guard on its starting cell, patrolling, with an empty queue.
+
+        Parameters:
+            position: (row, col) of the starting cell, from spawn_guard.
+            guard_search_pace: Cells per search step, from the config.
+        """
+
+        self.position = (int(position[0]), int(position[1]))
+        self.queue: deque[tuple[int, int]] = deque()
+        self.pace_index = 0
+        self.guard_search_pace = tuple(guard_search_pace)
+
+    @property
+    def searching(self) -> bool:
+        """
+        Whether the guard is searching: True while its queue holds an alarm.
+        """
+
+        return bool(self.queue)
+
+    def hear(self, alerts: Sequence[tuple[int, int]]) -> None:
+        """
+        Add this step's alerts to the back of the queue, in the order they went
+        off, so alarms are visited oldest first.
+
+        An alarm that is already in the queue is not added again and keeps its
+        place. An alarm the guard has already reached is no longer in the queue,
+        so a new alert from it is added at the back.
+
+        Parameters:
+            alerts: Positions of the alarms that went off this step, oldest
+                first, from Alarms.alerts.
+        """
+
+        for alert in alerts:
+            alert_pos = (int(alert[0]), int(alert[1]))
+            if alert_pos not in self.queue:
+                self.queue.append(alert_pos)
+
+    def step(self, rng: np.random.Generator, grid: np.ndarray) -> list[tuple[int, int]]:
+        """
+        Move the guard for one environment step.
+
+        While the queue holds an alarm, the guard searches: one search_step at
+        the current pace. Otherwise it patrols: one patrol_step. A search step
+        that reaches the last queued alarm ends on that alarm, so the guard goes
+        back to patrol from that cell on the next step. A search step whose only
+        alarm is under the guard reaches it without moving.
+
+        Only patrolling uses rng, so a search replays the same way whatever rng
+        holds.
+
+        Parameters:
+            rng: The environment's random number generator.
+            grid: 2D array of Tile values.
+
+        Returns:
+            The cells the guard moved through, in order, as Python ints, for the
+            sight checks. The last one is its new position. One cell when
+            patrolling; 0, 1 or 2 with the config pace when searching.
+
+        Raises:
+            ValueError: If a queued alarm cannot be reached, or a patrolling
+                guard has no walkable neighbour.
+        """
+
+        if self.searching:
+            moved_cells, next_pace_index = search_step(
+                grid, self.position, self.queue, self.pace_index, self.guard_search_pace
+            )
+            self.pace_index = next_pace_index
+
+        else:
+            moved_cells = [patrol_step(rng, grid, self.position)]
+
+        if moved_cells:
+            self.position = moved_cells[-1]
+
+        return moved_cells
 
 
 def guard_spawn_cells(
@@ -279,110 +388,101 @@ def search_step(
     return moved_cells, next_pace_index
 
 
-class Guard:
+def guard_sight(
+    grid: np.ndarray, position: tuple[int, int], guard_sight_radius: int
+) -> frozenset[tuple[int, int]]:
     """
-    The scripted guard during an episode: where it is, the alarms it still has
-    to reach, and where it is in the search pace.
+    Return the cells the guard sees from position.
 
-    The guard patrols at random until it hears an alert. It then searches, going
-    to each queued alarm in turn, oldest first, at the search pace. On reaching
-    an alarm with an empty queue it goes back to patrol from that cell.
+    Sight is the (2r+1) x (2r+1) square around the guard (3x3 with the config's
+    r = 1), cut to the map, keeping only walkable cells the guard can see by the
+    line-of-sight rule. Walls and padding are never in sight, since no agent can
+    stand on them. Unlike an alarm zone, the entrance is in sight: it is only
+    safe from alarms. The guard's own cell is always in sight.
 
-    The environment calls these in step order:
-        reset: Guard(spawn_guard(...), guard_search_pace).
-        stage 6: hear(alarms.alerts), then step(rng, grid). Check the guard's
-            sight after each cell step returns.
+    With r = 1 every cell in the square is next to the guard, so a wall can only
+    hide a diagonal cell, when both cells beside the diagonal step are walls.
 
-    Attributes:
-        position: (row, col) of the guard, as Python ints.
-        queue: Alarm positions still to reach, oldest first. Each alarm is in it
-            at most once, so it never holds more entries than the map has
-            alarms (the true state has one queue slot per alarm).
-        pace_index: Index into guard_search_pace for the next search step.
-        guard_search_pace: Cells per search step, repeated in order.
-        searching: True while the queue holds an alarm, False while patrolling.
+    Parameters:
+        grid: 2D array of Tile values (the unpadded map).
+        position: (row, col) of the guard.
+        guard_sight_radius: The sight radius r, from the config.
+
+    Returns:
+        The (row, col) cells in sight, as Python ints.
     """
 
-    def __init__(
-        self, position: tuple[int, int], guard_search_pace: Sequence[int]
-    ) -> None:
-        """
-        Place the guard on its starting cell, patrolling, with an empty queue.
+    row, col = int(position[0]), int(position[1])
 
-        Parameters:
-            position: (row, col) of the starting cell, from spawn_guard.
-            guard_search_pace: Cells per search step, from the config.
-        """
+    seen_cells = set()
+    for d_row in range(-guard_sight_radius, guard_sight_radius + 1):
+        for d_col in range(-guard_sight_radius, guard_sight_radius + 1):
+            cell = (row + d_row, col + d_col)
 
-        self.position = (int(position[0]), int(position[1]))
-        self.queue: deque[tuple[int, int]] = deque()
-        self.pace_index = 0
-        self.guard_search_pace = tuple(guard_search_pace)
+            # Skip off-grid cells
+            if not (0 <= cell[0] < grid.shape[0] and 0 <= cell[1] < grid.shape[1]):
+                continue
 
-    @property
-    def searching(self) -> bool:
-        """
-        Whether the guard is searching: True while its queue holds an alarm.
-        """
+            # Skip non-walkable cells
+            if not is_walkable(grid[cell]):
+                continue
 
-        return bool(self.queue)
+            # Skip cells without line of sight (the entrance included)
+            if not has_line_of_sight(grid, (row, col), cell):
+                continue
 
-    def hear(self, alerts: Sequence[tuple[int, int]]) -> None:
-        """
-        Add this step's alerts to the back of the queue, in the order they went
-        off, so alarms are visited oldest first.
+            seen_cells.add(cell)
 
-        An alarm that is already in the queue is not added again and keeps its
-        place. An alarm the guard has already reached is no longer in the queue,
-        so a new alert from it is added at the back.
+    return frozenset(seen_cells)
 
-        Parameters:
-            alerts: Positions of the alarms that went off this step, oldest
-                first, from Alarms.alerts.
-        """
 
-        for alert in alerts:
-            alert_pos = (int(alert[0]), int(alert[1]))
-            if alert_pos not in self.queue:
-                self.queue.append(alert_pos)
+def caught_agents(
+    grid: np.ndarray,
+    guard_start: tuple[int, int],
+    moved_cells: Sequence[tuple[int, int]],
+    agent_positions: Mapping[Agent, Optional[Sequence[int]]],
+    guard_sight_radius: int,
+) -> list[Agent]:
+    """
+    Stages 6 and 7: return the ground agents the guard sees this step.
 
-    def step(self, rng: np.random.Generator, grid: np.ndarray) -> list[tuple[int, int]]:
-        """
-        Move the guard for one environment step.
+    Sight is checked from the guard's cell before it moves (after the agents'
+    moves at stage 3), then after every cell it moves, so twice on a 2-cell
+    step. A guard that does not move this step still checks from its cell. An
+    agent in sight from any of those cells is caught, the hacker included. An
+    agent that has left the grid after a safe exit is never caught.
 
-        While the queue holds an alarm, the guard searches: one search_step at
-        the current pace. Otherwise it patrols: one patrol_step. A search step
-        that reaches the last queued alarm ends on that alarm, so the guard goes
-        back to patrol from that cell on the next step. A search step whose only
-        alarm is under the guard reaches it without moving.
+    The environment ends the episode as a loss (rewards.caught, -1) when the
+    list is not empty.
 
-        Only patrolling uses rng, so a search replays the same way whatever rng
-        holds.
+    Parameters:
+        grid: 2D array of Tile values (the unpadded map).
+        guard_start: (row, col) of the guard before it moved this step.
+        moved_cells: The cells the guard moved through this step, in order, from
+            Guard.step. Empty if it did not move.
+        agent_positions: (row, col) of each ground agent by Agent, or None once
+            that agent has exited.
+        guard_sight_radius: The sight radius r, from the config.
 
-        Parameters:
-            rng: The environment's random number generator.
-            grid: 2D array of Tile values.
+    Returns:
+        The caught agents in Agent order (thief, then hacker). Empty when nobody
+        is caught.
+    """
 
-        Returns:
-            The cells the guard moved through, in order, as Python ints, for the
-            sight checks. The last one is its new position. One cell when
-            patrolling; 0, 1 or 2 with the config pace when searching.
+    cells_to_check = [guard_start] + list(moved_cells)
 
-        Raises:
-            ValueError: If a queued alarm cannot be reached, or a patrolling
-                guard has no walkable neighbour.
-        """
+    # Work out the guard's sight from each cell once, shared by both agents
+    sights = [guard_sight(grid, cell, guard_sight_radius) for cell in cells_to_check]
+    caught = []
 
-        if self.searching:
-            moved_cells, next_pace_index = search_step(
-                grid, self.position, self.queue, self.pace_index, self.guard_search_pace
-            )
-            self.pace_index = next_pace_index
+    for agent in sorted(agent_positions):
+        agent_pos = agent_positions[agent]
+        if agent_pos is None:
+            continue
 
-        else:
-            moved_cells = [patrol_step(rng, grid, self.position)]
+        agent_cell = (int(agent_pos[0]), int(agent_pos[1]))
 
-        if moved_cells:
-            self.position = moved_cells[-1]
+        if any(agent_cell in sight for sight in sights):
+            caught.append(agent)
 
-        return moved_cells
+    return caught

@@ -28,3 +28,7 @@ GEN_KWARGS: dict[str, Any] = dict(
 # The guard's search pace, as in configs/env/heist.yaml: cells per step, repeated
 # in order. Kept out of GEN_KWARGS because generate_map does not take it.
 SEARCH_PACE = (1, 2)
+
+# The guard's sight radius r, as in configs/env/heist.yaml: it sees the
+# (2r+1) x (2r+1) square around it.
+SIGHT_RADIUS = 1

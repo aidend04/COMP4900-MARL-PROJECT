@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from limits import GEN_KWARGS, SEARCH_PACE
+from limits import GEN_KWARGS, SEARCH_PACE, SIGHT_RADIUS
 
 from heist_env.grid_map import load_baseline_map
 from heist_env.map_generator import generate_map
@@ -159,6 +159,27 @@ def test_search_pace_matches_the_config(config):
         config: The loaded config.
     """
     assert SEARCH_PACE == tuple(config["guard_search_pace"])
+
+
+def test_sight_radius_matches_the_config(config):
+    """
+    Test that SIGHT_RADIUS in tests/limits.py matches the config's
+    guard_sight_radius, so the sight tests check the radius training uses.
+
+    Parameters:
+        config: The loaded config.
+    """
+    assert SIGHT_RADIUS == config["guard_sight_radius"]
+
+
+def test_being_caught_costs_1(config):
+    """
+    Test that rewards.caught is -1, the loss a catch ends the episode with.
+
+    Parameters:
+        config: The loaded config.
+    """
+    assert config["rewards"]["caught"] == -1
 
 
 def test_generator_runs_with_the_config_values(config):
