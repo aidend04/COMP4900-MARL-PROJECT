@@ -1445,6 +1445,20 @@ def test_sight_includes_the_entrance_painting_and_alarm_cells():
     assert sight == {(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)}
 
 
+def test_walls_hide_the_entrance_like_any_cell():
+    """
+    Test that the line-of-sight rule applies to the entrance too: an entrance
+    behind a squeezed diagonal is hidden, and so is one behind a wall at r = 2.
+    """
+    squeezed = SQUEEZE_GRID.copy()
+    squeezed[0, 0] = E
+    walled = WALLED_CORRIDOR.copy()
+    walled[0, 3] = E
+
+    assert (0, 0) not in guard_sight(squeezed, (1, 1), SIGHT_RADIUS)
+    assert (0, 3) not in guard_sight(walled, (0, 1), 2)
+
+
 def test_sight_uses_the_radius_it_is_given():
     """
     Test that r = 2 sees the 5x5 square, and that a wall between the guard and a

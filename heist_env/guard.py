@@ -429,10 +429,8 @@ def guard_sight(
             if not is_walkable(grid[cell]):
                 continue
 
-            # Skip cells without line of sight, except the entrance
-            if cell != Tile.ENTRANCE_EXIT and not has_line_of_sight(
-                grid, position, cell
-            ):
+            # Skip cells without line of sight (the entrance included)
+            if not has_line_of_sight(grid, (row, col), cell):
                 continue
 
             seen_cells.add(cell)
@@ -474,6 +472,9 @@ def caught_agents(
     """
 
     cells_to_check = [guard_start] + list(moved_cells)
+
+    # Work out the guard's sight from each cell once, shared by both agents
+    sights = [guard_sight(grid, cell, guard_sight_radius) for cell in cells_to_check]
     caught = []
 
     for agent in sorted(agent_positions):
@@ -483,9 +484,7 @@ def caught_agents(
 
         agent_cell = (int(agent_pos[0]), int(agent_pos[1]))
 
-        for cell in cells_to_check:
-            if agent_cell in guard_sight(grid, cell, guard_sight_radius):
-                caught.append(agent)
-                break
+        if any(agent_cell in sight for sight in sights):
+            caught.append(agent)
 
     return caught
