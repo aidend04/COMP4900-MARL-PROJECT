@@ -177,19 +177,29 @@ def search_path(
         ValueError: If goal cannot be reached from start.
     """
 
-    # TODO (Ethan, 2.4.3 Searching Algorithm):
-    #   1. If start is already goal, return an empty list.
-    #   2. Run bfs_distances from the GOAL, not from start. Then every cell knows
-    #      how many steps it is from the goal, and walking downhill reaches it.
-    #   3. If start's distance is -1, raise ValueError: the goal is unreachable.
-    #   4. From start, repeat until you stand on goal: take the first cell from
-    #      walkable_neighbours (it is already in MOVES order and Python ints)
-    #      whose distance is exactly one less than the current cell's, append it,
-    #      and stand on it.
-    #   Gotchas: bfs_distances returns numpy int32, so compare with it but never
-    #   put its values in the path. start may hold numpy ints; convert it before
-    #   comparing it with goal.
-    raise NotImplementedError
+    # incase start and goal are numpy ints, convert to Python ints for indexing
+    start = int(start[0]), int(start[1])
+    goal = int(goal[0]), int(goal[1])
+
+    if start == goal:
+        return []
+
+    distances = bfs_distances(grid, goal)
+
+    if distances[start] == -1:
+        raise ValueError(f"Goal {goal} is unreachable from start {start}.")
+
+    path = []
+    curr = start
+
+    while curr != goal:
+        for cell in walkable_neighbours(grid, curr):
+            if distances[cell] == distances[curr] - 1:
+                path.append(cell)
+                curr = cell
+                break
+
+    return path
 
 
 def search_step(
@@ -233,19 +243,32 @@ def search_step(
         ValueError: If the queue is empty, or an alarm in it cannot be reached.
     """
 
-    # TODO (Ethan, 2.4.3 Searching Algorithm):
-    #   1. If the queue is empty, raise ValueError: there is nothing to search.
-    #   2. Look up this step's cell budget in guard_search_pace at pace_index.
-    #   3. Loop:
-    #      a. While the queue's front alarm is the cell the guard stands on,
-    #         pop it (deque.popleft): that alarm is reached. Several in a row
-    #         cannot share a cell, but the loop keeps it simple.
-    #      b. Stop if the queue is empty or the budget is used up.
-    #      c. Otherwise take the first cell of search_path toward the queue's
-    #         front alarm, record it and stand on it.
-    #   4. Return the recorded cells and the next pace_index: 0 if the queue is
-    #      now empty, else pace_index + 1 wrapped with % len(guard_search_pace).
-    #   Gotchas: the path is worked out again from the guard's new cell, so the
-    #   spare cell after reaching an alarm heads for the next one. Don't stop at
-    #   the first alarm while the queue still has more.
-    raise NotImplementedError
+    if not queue:
+        raise ValueError("The queue is empty, there is nothing to search.")
+
+    # Look up this step's pace in guard_search_pace at pace_index
+    max_steps = guard_search_pace[pace_index]
+
+    # Loop until the queue is empty or the budget is used up
+    moved_cells = []
+    while True:
+        while queue and position == queue[0]:
+            queue.popleft()  # visited
+
+        if not queue or len(moved_cells) >= max_steps:
+            break
+
+        # Take the first cell of search_path toward the queue's front alarm
+        path = search_path(grid, position, queue[0])
+
+        next_cell = path[0]  # first cell in the path
+        moved_cells.append(next_cell)
+        position = next_cell
+
+    # Return the recorded cells and the next pace_index
+    if not queue:
+        next_pace_index = 0
+    else:
+        next_pace_index = (pace_index + 1) % len(guard_search_pace)
+
+    return moved_cells, next_pace_index
