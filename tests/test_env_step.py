@@ -30,7 +30,7 @@ from heist_env.actions import HackerAction as H
 from heist_env.actions import ThiefAction as T
 from heist_env.agents import Agent
 from heist_env.comm_map import CHANNELS
-from heist_env.guard import search_path
+from heist_env.guard import guard_sight, search_path
 from heist_env.observations import (
     GROUND_CHANNELS,
     GROUND_SCALARS,
@@ -39,7 +39,7 @@ from heist_env.observations import (
     message_slot,
     true_state_size,
 )
-from heist_env.radio import Message, is_visible
+from heist_env.radio import Message
 from heist_env.tiles import is_walkable
 
 ENTRANCE = (0, 1)
@@ -817,15 +817,18 @@ def test_caught_when_the_guard_steps_next_to_an_agent(env):
     assert info["metrics"]["caught"] is True
 
 
-def find_pass_by(grid, goal):
+def find_scene(grid, goal, cells_moved, seen_from):
     """
-    Find a guard start G and an agent cell A on the baseline map, such that a
-    2-cell search step toward goal passes the agent: the guard sees A from the
-    first cell only, not from G and not from the second cell.
+    Find a guard start G and an agent cell A on the baseline map for a search
+    step toward goal that moves cells_moved cells. Of the cells the guard
+    checks its sight from (G, then each cell it moves through), A is in sight
+    only from the one at index seen_from.
 
     Parameters:
         grid: The baseline grid.
         goal: The cell the guard searches for.
+        cells_moved: 1 or 2, the cells the search step moves.
+        seen_from: 0 for G, 1 for the first cell moved, 2 for the second.
 
     Returns:
         (G, A).
@@ -839,36 +842,75 @@ def find_pass_by(grid, goal):
     ]
     for start in cells:
         path = search_path(grid, start, goal) if start != goal else []
-        if len(path) < 2:
+        if len(path) < cells_moved:
             continue
-        first, second = path[0], path[1]
+        sights = [guard_sight(grid, cell, 1) for cell in [start, *path[:cells_moved]]]
         for agent in cells:
-            if (
-                is_visible(grid, first, agent, 3)
-                and not is_visible(grid, second, agent, 3)
-                and not is_visible(grid, start, agent, 3)
-            ):
+            if [agent in sight for sight in sights] == [
+                index == seen_from for index in range(len(sights))
+            ]:
                 return start, agent
-    raise AssertionError("no pass-by scene on the baseline map")
+    raise AssertionError("no such scene on the baseline map")
 
 
-def test_sight_is_checked_after_each_cell(env):
+def search_scene(env, cells_moved, seen_from):
     """
-    Test that the guard checks its sight after each cell of a 2-cell step: an
-    agent seen only from the middle cell is caught.
+    Set up a search step toward the entrance with both ground agents on a cell
+    the guard sees from only one of the cells it checks (see find_scene).
+
+    Parameters:
+        env: The baseline environment.
+        cells_moved: 1 or 2, the cells the search step moves.
+        seen_from: The index of the only cell the agents are seen from.
+    """
+    start, agent = find_scene(env.grid_map.grid, ENTRANCE, cells_moved, seen_from)
+    env.guard.position = start
+    env.guard.queue = deque([ENTRANCE])
+    env.guard.pace_index = env.guard_search_pace.index(cells_moved)
+    env.hacker_position = agent
+    env.thief_position = agent
+
+
+@pytest.mark.parametrize(
+    "cells_moved, seen_from",
+    [(1, 0), (2, 1), (2, 2)],
+    ids=["before-moving", "first-of-two", "second-of-two"],
+)
+def test_sight_is_checked_from_every_cell(env, cells_moved, seen_from):
+    """
+    Test that the guard checks its sight from its cell before it moves, then
+    after each cell it moves: an agent in sight from only one of those cells is
+    caught, with -1 for all three agents.
+
+    Parameters:
+        env: The baseline environment.
+        cells_moved: 1 or 2, the cells the search step moves.
+        seen_from: The index of the only cell the agents are seen from.
+    """
+    search_scene(env, cells_moved, seen_from)
+
+    _, rewards, terminated, _, info = env.step(QUIET)
+
+    assert terminated is True
+    assert_rewards(rewards, -1 - STEP_COST)
+    assert info["metrics"]["outcome"] == "caught"
+
+
+def test_guard_that_does_not_move_still_sees(env):
+    """
+    Test that a guard that reaches its alarm without moving still checks its
+    sight from its cell: an agent beside it is caught.
 
     Parameters:
         env: The baseline environment.
     """
-    start, agent = find_pass_by(env.grid_map.grid, ENTRANCE)
-    env.guard.position = start
-    env.guard.queue = deque([ENTRANCE])
-    env.guard.pace_index = env.guard_search_pace.index(2)
-    env.hacker_position = agent
-    env.thief_position = agent
+    env.guard.position = (2, 7)
+    freeze_guard(env)
+    env.hacker_position = (2, 6)
 
     _, rewards, terminated, *_ = env.step(QUIET)
 
+    assert env.guard.position == (2, 7)
     assert terminated is True
     assert_rewards(rewards, -1 - STEP_COST)
 

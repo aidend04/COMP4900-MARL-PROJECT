@@ -22,7 +22,7 @@ from heist_env.actions import (
 from heist_env.agents import Agent, GROUND_AGENTS
 from heist_env.alarms import Alarms, alarm_radius
 from heist_env.comm_map import CHANNELS, CommunicatorMap
-from heist_env.guard import spawn_guard, Guard
+from heist_env.guard import Guard, caught_agents, spawn_guard
 from heist_env.grid_map import load_baseline_map, load_map, GridMap
 from heist_env.map_generator import generate_map
 from heist_env.masks import action_masks
@@ -40,7 +40,6 @@ from heist_env.radio import (
     resolve_lines,
     report_position,
     instruction_position,
-    is_visible,
 )
 
 
@@ -757,8 +756,9 @@ class HeistEnv(gym.Env):
 
     def _move_guard(self) -> bool:
         """
-        Stages 6 and 7: the guard hears this step's alerts, moves 1 or 2 cells,
-        and checks its sight after each cell.
+        Stages 6 and 7: the guard hears this step's alerts, moves 0, 1 or 2
+        cells, and checks its sight from its cell before it moves, then after
+        each cell it moves (caught_agents).
 
         Returns:
             True if the guard saw a ground agent that is still on the grid.
@@ -766,26 +766,19 @@ class HeistEnv(gym.Env):
 
         # Guard hears the alarms and moves
         self.guard.hear(self.alarms.alerts)
+        guard_start = self.guard.position
         cells = self.guard.step(self.np_random, self.grid_map.grid)
-        guard_sight_window = 2 * self.guard_sight_radius + 1
 
-        caught = False
+        # Exited agents are None, so they are never caught
+        caught = caught_agents(
+            self.grid_map.grid,
+            guard_start,
+            cells,
+            {agent: self._position_on_grid(agent) for agent in GROUND_AGENTS},
+            self.guard_sight_radius,
+        )
 
-        for cell in cells:
-            for agent in GROUND_AGENTS:
-                agent_position = self._position_on_grid(agent)
-                if agent_position is None:
-                    continue  # Skip exited agents
-
-                if is_visible(
-                    self.grid_map.grid,
-                    cell,
-                    agent_position,
-                    guard_sight_window,
-                ):
-                    caught = True  # Guard caught an agent
-
-        return caught
+        return bool(caught)
 
     def _position_on_grid(self, agent: Agent) -> Optional[tuple[int, int]]:
         """
