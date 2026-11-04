@@ -17,6 +17,115 @@ from heist_env.line_of_sight import has_line_of_sight
 from heist_env.tiles import Tile, is_walkable
 
 
+class Guard:
+    """
+    The scripted guard during an episode: where it is, the alarms it still has
+    to reach, and where it is in the search pace.
+
+    The guard patrols at random until it hears an alert. It then searches, going
+    to each queued alarm in turn, oldest first, at the search pace. On reaching
+    an alarm with an empty queue it goes back to patrol from that cell.
+
+    The environment calls these in step order:
+        reset: Guard(spawn_guard(...), guard_search_pace).
+        stage 6: hear(alarms.alerts), then step(rng, grid). Check the guard's
+            sight after each cell step returns.
+
+    Attributes:
+        position: (row, col) of the guard, as Python ints.
+        queue: Alarm positions still to reach, oldest first. Each alarm is in it
+            at most once, so it never holds more entries than the map has
+            alarms (the true state has one queue slot per alarm).
+        pace_index: Index into guard_search_pace for the next search step.
+        guard_search_pace: Cells per search step, repeated in order.
+        searching: True while the queue holds an alarm, False while patrolling.
+    """
+
+    def __init__(
+        self, position: tuple[int, int], guard_search_pace: Sequence[int]
+    ) -> None:
+        """
+        Place the guard on its starting cell, patrolling, with an empty queue.
+
+        Parameters:
+            position: (row, col) of the starting cell, from spawn_guard.
+            guard_search_pace: Cells per search step, from the config.
+        """
+
+        self.position = (int(position[0]), int(position[1]))
+        self.queue: deque[tuple[int, int]] = deque()
+        self.pace_index = 0
+        self.guard_search_pace = tuple(guard_search_pace)
+
+    @property
+    def searching(self) -> bool:
+        """
+        Whether the guard is searching: True while its queue holds an alarm.
+        """
+
+        return bool(self.queue)
+
+    def hear(self, alerts: Sequence[tuple[int, int]]) -> None:
+        """
+        Add this step's alerts to the back of the queue, in the order they went
+        off, so alarms are visited oldest first.
+
+        An alarm that is already in the queue is not added again and keeps its
+        place. An alarm the guard has already reached is no longer in the queue,
+        so a new alert from it is added at the back.
+
+        Parameters:
+            alerts: Positions of the alarms that went off this step, oldest
+                first, from Alarms.alerts.
+        """
+
+        for alert in alerts:
+            alert_pos = (int(alert[0]), int(alert[1]))
+            if alert_pos not in self.queue:
+                self.queue.append(alert_pos)
+
+    def step(self, rng: np.random.Generator, grid: np.ndarray) -> list[tuple[int, int]]:
+        """
+        Move the guard for one environment step.
+
+        While the queue holds an alarm, the guard searches: one search_step at
+        the current pace. Otherwise it patrols: one patrol_step. A search step
+        that reaches the last queued alarm ends on that alarm, so the guard goes
+        back to patrol from that cell on the next step. A search step whose only
+        alarm is under the guard reaches it without moving.
+
+        Only patrolling uses rng, so a search replays the same way whatever rng
+        holds.
+
+        Parameters:
+            rng: The environment's random number generator.
+            grid: 2D array of Tile values.
+
+        Returns:
+            The cells the guard moved through, in order, as Python ints, for the
+            sight checks. The last one is its new position. One cell when
+            patrolling; 0, 1 or 2 with the config pace when searching.
+
+        Raises:
+            ValueError: If a queued alarm cannot be reached, or a patrolling
+                guard has no walkable neighbour.
+        """
+
+        if self.searching:
+            moved_cells, next_pace_index = search_step(
+                grid, self.position, self.queue, self.pace_index, self.guard_search_pace
+            )
+            self.pace_index = next_pace_index
+
+        else:
+            moved_cells = [patrol_step(rng, grid, self.position)]
+
+        if moved_cells:
+            self.position = moved_cells[-1]
+
+        return moved_cells
+
+
 def guard_spawn_cells(
     grid: np.ndarray, from_entrance: np.ndarray, guard_spawn_min_distance: int
 ) -> np.ndarray:
@@ -279,115 +388,6 @@ def search_step(
         next_pace_index = (pace_index + 1) % len(guard_search_pace)
 
     return moved_cells, next_pace_index
-
-
-class Guard:
-    """
-    The scripted guard during an episode: where it is, the alarms it still has
-    to reach, and where it is in the search pace.
-
-    The guard patrols at random until it hears an alert. It then searches, going
-    to each queued alarm in turn, oldest first, at the search pace. On reaching
-    an alarm with an empty queue it goes back to patrol from that cell.
-
-    The environment calls these in step order:
-        reset: Guard(spawn_guard(...), guard_search_pace).
-        stage 6: hear(alarms.alerts), then step(rng, grid). Check the guard's
-            sight after each cell step returns.
-
-    Attributes:
-        position: (row, col) of the guard, as Python ints.
-        queue: Alarm positions still to reach, oldest first. Each alarm is in it
-            at most once, so it never holds more entries than the map has
-            alarms (the true state has one queue slot per alarm).
-        pace_index: Index into guard_search_pace for the next search step.
-        guard_search_pace: Cells per search step, repeated in order.
-        searching: True while the queue holds an alarm, False while patrolling.
-    """
-
-    def __init__(
-        self, position: tuple[int, int], guard_search_pace: Sequence[int]
-    ) -> None:
-        """
-        Place the guard on its starting cell, patrolling, with an empty queue.
-
-        Parameters:
-            position: (row, col) of the starting cell, from spawn_guard.
-            guard_search_pace: Cells per search step, from the config.
-        """
-
-        self.position = (int(position[0]), int(position[1]))
-        self.queue: deque[tuple[int, int]] = deque()
-        self.pace_index = 0
-        self.guard_search_pace = tuple(guard_search_pace)
-
-    @property
-    def searching(self) -> bool:
-        """
-        Whether the guard is searching: True while its queue holds an alarm.
-        """
-
-        return bool(self.queue)
-
-    def hear(self, alerts: Sequence[tuple[int, int]]) -> None:
-        """
-        Add this step's alerts to the back of the queue, in the order they went
-        off, so alarms are visited oldest first.
-
-        An alarm that is already in the queue is not added again and keeps its
-        place. An alarm the guard has already reached is no longer in the queue,
-        so a new alert from it is added at the back.
-
-        Parameters:
-            alerts: Positions of the alarms that went off this step, oldest
-                first, from Alarms.alerts.
-        """
-
-        for alert in alerts:
-            alert_pos = (int(alert[0]), int(alert[1]))
-            if alert_pos not in self.queue:
-                self.queue.append(alert_pos)
-
-    def step(self, rng: np.random.Generator, grid: np.ndarray) -> list[tuple[int, int]]:
-        """
-        Move the guard for one environment step.
-
-        While the queue holds an alarm, the guard searches: one search_step at
-        the current pace. Otherwise it patrols: one patrol_step. A search step
-        that reaches the last queued alarm ends on that alarm, so the guard goes
-        back to patrol from that cell on the next step. A search step whose only
-        alarm is under the guard reaches it without moving.
-
-        Only patrolling uses rng, so a search replays the same way whatever rng
-        holds.
-
-        Parameters:
-            rng: The environment's random number generator.
-            grid: 2D array of Tile values.
-
-        Returns:
-            The cells the guard moved through, in order, as Python ints, for the
-            sight checks. The last one is its new position. One cell when
-            patrolling; 0, 1 or 2 with the config pace when searching.
-
-        Raises:
-            ValueError: If a queued alarm cannot be reached, or a patrolling
-                guard has no walkable neighbour.
-        """
-
-        if self.searching:
-            moved_cells, next_pace_index = search_step(
-                grid, self.position, self.queue, self.pace_index, self.guard_search_pace
-            )
-            self.pace_index = next_pace_index
-
-        else:
-            moved_cells = [patrol_step(rng, grid, self.position)]
-
-        if moved_cells:
-            self.position = moved_cells[-1]
-
-        return moved_cells
 
 
 def guard_sight(
