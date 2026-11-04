@@ -23,3 +23,9 @@ extend-exclude = "^/codebase/"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+# gymnasium's passive checker assumes one agent with one float reward. HeistEnv
+# returns one reward per agent, as the codebase expects, so ignore only that
+# warning. The checker's other checks (observations, spaces) still run.
+filterwarnings = [
+    'ignore:.*The reward returned by `step\(\)` must be a float:UserWarning',
+]

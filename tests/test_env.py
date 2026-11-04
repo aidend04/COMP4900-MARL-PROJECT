@@ -1,12 +1,7 @@
-from pathlib import Path
-
 import gymnasium as gym
 import numpy as np
 import pytest
-import yaml
-from omegaconf import DictConfig
 
-import heist_env  # noqa: F401
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
 from heist_env.agents import Agent
 from heist_env.alarms import Alarms, alarm_radius
@@ -17,31 +12,14 @@ from heist_env.grid_map import load_baseline_map
 from heist_env.observations import communicator_observation, ground_observation
 from heist_env.radio import Message
 
-CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
-
-# The keys the codebase uses itself and does not pass to gym.make.
-CODEBASE_KEYS = ("name", "time_limit")
-
 
 @pytest.fixture
-def env_kwargs():
-    """
-    Fixture for the keyword arguments gym.make passes to HeistEnv: every key in
-    configs/env/heist.yaml except name and time_limit.
-    """
-    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
-    for key in CODEBASE_KEYS:
-        config.pop(key)
-    return config
-
-
-@pytest.fixture
-def env(env_kwargs):
+def env(make_env):
     """
     Fixture for a HeistEnv built the way the codebase builds it: gym.make with
     the config as a Hydra DictConfig, so lists arrive as ListConfig.
     """
-    return gym.make("heist_env:Heist-v0", **DictConfig(env_kwargs)).unwrapped
+    return make_env().unwrapped
 
 
 def test_gym_make_builds_heist_env(env):
