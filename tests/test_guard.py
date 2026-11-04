@@ -716,6 +716,22 @@ def test_unreachable_goal_raises():
         search_path(SPLIT_GRID, (0, 0), (0, 2))
 
 
+@pytest.mark.parametrize("tile", [W, X])
+def test_goal_that_is_not_walkable_raises(tile):
+    """
+    Test that a wall or padding goal next to the guard's corridor raises instead
+    of looping forever: BFS from it gives it distance 0, but no walkable
+    neighbour leads onto it.
+
+    Parameters:
+        tile: The goal's tile, wall or padding.
+    """
+    grid = np.array([[F, F, tile]], dtype=np.int8)
+
+    with pytest.raises(ValueError):
+        search_path(grid, (0, 0), (0, 2))
+
+
 def test_search_path_gives_python_ints_and_leaves_the_grid_unchanged():
     """
     Test that a start held as numpy ints still gives a path of Python ints, and
@@ -802,19 +818,19 @@ def test_pace_carries_on_across_queued_alarms():
 def test_pace_restarts_at_1_after_every_alarm_is_reached():
     """
     Test the card's done-when line, "restarts at 1 only after every queued alarm
-    has been reached": the next search after the queue empties starts with a
-    1-cell step, even though the last step had a 2-cell budget.
+    has been reached": the last alarm is reached on a 1-cell step, where the
+    pattern alone would hand on a 2-cell step, yet the next search starts with
+    a 1-cell step.
     """
-    queue = deque([(0, 2)])
-    _, pace_index = search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE)
-    moved, pace_index = search_step(CORRIDOR, (0, 1), queue, pace_index, SEARCH_PACE)
+    queue = deque([(0, 1)])
+    moved, pace_index = search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE)
 
-    assert moved == [(0, 2)] and pace_index == 0
+    assert moved == [(0, 1)] and pace_index == 0 and not queue
 
     queue = deque([(0, 9)])
-    moved, _ = search_step(CORRIDOR, (0, 2), queue, pace_index, SEARCH_PACE)
+    moved, _ = search_step(CORRIDOR, (0, 1), queue, pace_index, SEARCH_PACE)
 
-    assert moved == [(0, 3)]
+    assert moved == [(0, 2)]
 
 
 def test_alarm_under_the_guard_is_reached_without_moving():
@@ -836,15 +852,16 @@ def test_alarm_under_the_guard_is_reached_without_moving():
 
 def test_search_step_keeps_unreached_alarms_in_order():
     """
-    Test that only reached alarms leave the queue, from its front, and the rest
-    keep their order: the oldest is always visited first, even when a newer one
-    is nearer.
+    Test that the guard heads for the oldest alarm even when a newer one is
+    nearer and the other way, that only reached alarms leave the queue, from its
+    front, and that the rest keep their order.
     """
-    queue = deque([(0, 2), (0, 9), (0, 5)])
+    queue = deque([(0, 3), (0, 8), (0, 6)])
 
-    search_step(CORRIDOR, (0, 0), queue, 1, SEARCH_PACE)
+    moved, _ = search_step(CORRIDOR, (0, 5), queue, 1, SEARCH_PACE)
 
-    assert queue == deque([(0, 9), (0, 5)])
+    assert moved == [(0, 4), (0, 3)]
+    assert queue == deque([(0, 8), (0, 6)])
 
 
 @pytest.mark.parametrize(

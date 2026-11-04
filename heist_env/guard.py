@@ -174,15 +174,20 @@ def search_path(
         length is the BFS distance from start to goal. Empty when start is goal.
 
     Raises:
-        ValueError: If goal cannot be reached from start.
+        ValueError: If goal is not walkable, or cannot be reached from start.
     """
 
-    # incase start and goal are numpy ints, convert to Python ints for indexing
+    # in case start and goal are numpy ints, convert to Python ints for indexing
     start = int(start[0]), int(start[1])
     goal = int(goal[0]), int(goal[1])
 
     if start == goal:
         return []
+
+    # A wall goal would still get distance 0, but no walkable neighbour leads
+    # onto it, so the walk below would never end
+    if not is_walkable(grid[goal]):
+        raise ValueError(f"Goal {goal} is not walkable.")
 
     distances = bfs_distances(grid, goal)
 
@@ -246,8 +251,8 @@ def search_step(
     if not queue:
         raise ValueError("The queue is empty, there is nothing to search.")
 
-    # Look up this step's pace in guard_search_pace at pace_index
-    max_steps = guard_search_pace[pace_index]
+    # Look up this step's cell budget in guard_search_pace at pace_index
+    max_cells = guard_search_pace[pace_index]
 
     # Loop until the queue is empty or the budget is used up
     moved_cells = []
@@ -255,7 +260,7 @@ def search_step(
         while queue and position == queue[0]:
             queue.popleft()  # visited
 
-        if not queue or len(moved_cells) >= max_steps:
+        if not queue or len(moved_cells) >= max_cells:
             break
 
         # Take the first cell of search_path toward the queue's front alarm
