@@ -1,12 +1,17 @@
 from dataclasses import dataclass
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Optional
+from typing import Iterable, Optional, Sequence
+
+import numpy as np
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
 from heist_env.agents import Agent
+from heist_env.grid_map import bfs_distances
+from heist_env.line_of_sight import has_line_of_sight
 
-# Imports go one way: agents <- actions <- radio <- masks.
+# Imports go one way: agents <- actions <- radio <- masks. radio also reads
+# grid_map and line_of_sight, which import neither.
 
 # Naming: tx is a message an agent transmits, rx is one it receives.
 
@@ -245,7 +250,192 @@ def resolve_lines(
     )
 
 
-# Later in this file:
-#   - Message types and coordinate fill: the environment fills each message's
-#     position (see the Communication protocol table in CLAUDE.md). Take
-#     "visible alarms" and "guard if visible" as inputs.
+# Coordinate fill (card "Message types and coordinate fill"): the environment
+# fills in the position each message carries (see the Communication protocol
+# table in CLAUDE.md). Every position here is (row, col) in map coordinates;
+# message_slot in heist_env.observations shifts it into the frame.
+#
+# Call these in stage 2, with the positions at the start of the step, for each
+# message that was sent. A message that is dropped carries nothing, so only
+# delivered messages need a position.
+
+
+def nearest(
+    grid: np.ndarray,
+    start: tuple[int, int],
+    candidates: Iterable[tuple[int, int]],
+) -> Optional[tuple[int, int]]:
+    """
+    Return the candidate nearest to start, by BFS steps (bfs_distances), or
+    None if there is none.
+
+    Ties go to the lowest row, then the lowest column, so the same state always
+    gives the same answer. A candidate that start cannot reach is skipped.
+
+    Parameters:
+        grid: The episode's map grid, as Tile values.
+        start: (row, col) to measure from.
+        candidates: The (row, col) cells to choose from.
+
+    Returns:
+        The nearest candidate, or None if there are none or none is reachable.
+    """
+    # Walking steps from start to every cell, the same BFS the map checks use,
+    # so walls count. Unreachable cells read -1.
+    distances = bfs_distances(grid, start)
+
+    # Drop any candidate start can't walk to.
+    reachable = [cell for cell in candidates if distances[cell] != -1]
+    if not reachable:
+        return None
+
+    # Fewest steps wins; ties go to the lowest row, then the lowest column.
+    return min(reachable, key=lambda cell: (distances[cell], cell[0], cell[1]))
+
+
+def is_visible(
+    grid: np.ndarray,
+    position: tuple[int, int],
+    target: tuple[int, int],
+    window_size: int,
+) -> bool:
+    """
+    Return whether a ground agent at position can see target: target is inside
+    its window_size x window_size window and passes the line-of-sight check, the
+    same rule ground_window uses.
+
+    Parameters:
+        grid: The episode's map grid, as Tile values.
+        position: (row, col) of the ground agent.
+        target: (row, col) of the cell to check.
+        window_size: The window's side, ground_observation_window (5).
+
+    Returns:
+        True if target is in the window and in sight.
+    """
+    # Outside the window: too far to see, whatever is in between.
+    half = window_size // 2
+    row_diff = abs(target[0] - position[0])
+    col_diff = abs(target[1] - position[1])
+    if row_diff > half or col_diff > half:
+        return False
+
+    # Inside the window, a wall in between still hides it.
+    return has_line_of_sight(grid, position, target)
+
+
+def report_position(
+    message: Message,
+    grid: np.ndarray,
+    sender_position: Optional[tuple[int, int]],
+    alarm_positions: Sequence[tuple[int, int]],
+    guard_position: Optional[tuple[int, int]],
+    window_size: int,
+) -> Optional[tuple[int, int]]:
+    """
+    Return the position a ground agent's report carries to the communicator.
+
+    Rules (the Communication protocol table in CLAUDE.md):
+        - REPORT_ALARM: the visible alarm nearest to the sender, by BFS steps.
+          None if no alarm is visible.
+        - REPORT_GUARD: the guard's position if the sender can see it,
+          otherwise None.
+        - REPORT_DONE: None.
+
+    Parameters:
+        message: REPORT_ALARM, REPORT_GUARD or REPORT_DONE.
+        grid: The episode's map grid, as Tile values.
+        sender_position: (row, col) of the ground agent that sent it. None
+            (exited) carries no position; the masks stop it sending anyway.
+        alarm_positions: Every alarm's position, alarms.positions (the
+            painting's alarm included; never search the grid for ALARM tiles).
+        guard_position: (row, col) of the guard.
+        window_size: The window's side, ground_observation_window (5).
+
+    Returns:
+        (row, col) the message carries, or None.
+    """
+    # An agent that has exited has nothing to report from.
+    if sender_position is None:
+        return None
+
+    # The nearest alarm the sender can see right now. Alarm positions come from
+    # the alarm list, so the painting's alarm can be reported too.
+    if message == Message.REPORT_ALARM:
+        visible_alarms = [
+            alarm
+            for alarm in alarm_positions
+            if is_visible(grid, sender_position, alarm, window_size)
+        ]
+        return nearest(grid, sender_position, visible_alarms)
+
+    # The guard's position, only if the sender can see it.
+    if message == Message.REPORT_GUARD:
+        if guard_position is not None and is_visible(
+            grid, sender_position, guard_position, window_size
+        ):
+            return guard_position
+        return None
+
+    # REPORT_DONE carries no position.
+    return None
+
+
+def instruction_position(
+    message: Message,
+    grid: np.ndarray,
+    receiver_position: Optional[tuple[int, int]],
+    painting_position: tuple[int, int],
+    entrance_exit_cell: tuple[int, int],
+    known_alarms: Iterable[tuple[int, int]],
+    guard_last_reported: Optional[tuple[int, int]],
+) -> Optional[tuple[int, int]]:
+    """
+    Return the position the communicator's message carries to a ground agent.
+
+    The communicator fills these from what it knows, not the true state:
+    GO_ALARM picks from the alarms it has been told about, and GUARD_WARNING
+    sends the guard's last reported position.
+
+    Rules (the Communication protocol table in CLAUDE.md):
+        - GO_PAINTING: the painting's position.
+        - GO_EXIT: the exit's position.
+        - GO_ALARM: the known alarm nearest to the receiver (the hacker), by
+          BFS steps. None if no alarm is known.
+        - GUARD_WARNING: the guard's last reported position, or None if the
+          guard has never been reported.
+        - WAIT: None.
+
+    Parameters:
+        message: GO_PAINTING, GO_EXIT, GO_ALARM, GUARD_WARNING or WAIT.
+        grid: The episode's map grid, as Tile values.
+        receiver_position: (row, col) of the ground agent it is sent to, or
+            None once it has exited. Only GO_ALARM uses it.
+        painting_position: (row, col) of the painting.
+        entrance_exit_cell: (row, col) of the entrance/exit.
+        known_alarms: CommunicatorMap.known_alarms.
+        guard_last_reported: CommunicatorMap.guard_last_reported.
+
+    Returns:
+        (row, col) the message carries, or None.
+    """
+    # The painting and the exit never move, so these are fixed.
+    if message == Message.GO_PAINTING:
+        return painting_position
+    if message == Message.GO_EXIT:
+        return entrance_exit_cell
+
+    # The known alarm nearest to the hacker. Only alarms the communicator has
+    # been told about count, not every alarm on the map.
+    if message == Message.GO_ALARM:
+        if receiver_position is None:
+            return None
+        return nearest(grid, receiver_position, known_alarms)
+
+    # Where the guard was last reported, which may be out of date. None if the
+    # guard has never been reported.
+    if message == Message.GUARD_WARNING:
+        return guard_last_reported
+
+    # WAIT carries no position.
+    return None

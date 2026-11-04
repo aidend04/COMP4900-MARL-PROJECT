@@ -12,7 +12,7 @@ dependencies = ["gymnasium<1.0.0", "numpy"]
 dev = ["pytest", "black", "flake8", "pyyaml"]
 
 [tool.setuptools]
-packages = ["heist_env", "heist_env.maps"]
+packages = ["heist_env", "heist_env.maps", "heist_env.observations"]
 
 [tool.setuptools.package-data]
 "heist_env.maps" = ["*.txt"]
