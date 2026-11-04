@@ -70,11 +70,11 @@ Alarm states:
 The guard walks at random until an alarm goes off, then runs to each alarm in turn at 1.5x agent speed. Seeing a ground agent ends the episode.
 
 - One guard. It is part of the environment, not a learning agent.
-- **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8). On the baseline map, see above.
-- **Patrol**: one cell per step to a random walkable neighbour. Over a long run it covers every floor cell.
+- **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8); `spawn_guard` in `heist_env/guard.py` picks it. A random training map with no such cell is regenerated (the painting cell is not floor, so the painting-distance rule alone does not guarantee one). On the baseline map, see above.
+- **Patrol**: one cell per step to a random walkable neighbour (the entrance, the painting and alarm cells included); `patrol_step` in `heist_env/guard.py` takes the step. Over a long run it covers every floor cell.
 - Hears every alert on the map, at any distance. Cannot hear the radio.
-- **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached.
-- **Queue**: alarms are visited oldest first. On reaching an alarm with an empty queue, the guard goes back to patrol from that cell.
+- **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. When several shortest paths exist, each step takes the first neighbour in `MOVES` order (up, down, left, right) that keeps the path shortest. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached. A cell left over after reaching a queued alarm carries on toward the next one. `search_path` and `search_step` in `heist_env/guard.py` do this.
+- **Queue**: alarms are visited oldest first. An alarm that alerts while it is still queued keeps its place and is not queued again, so the queue holds each alarm at most once (the true state has one queue slot per alarm); once reached, a new alert queues it again at the back. The guard hears alerts at stage 6, before it moves, so it starts searching on the step an alarm goes off. On reaching an alarm with an empty queue, the guard goes back to patrol from that cell on the next step; an alarm that goes off under it is reached without moving. `Guard` in `heist_env/guard.py` keeps the position, queue and pace.
 - **Sight**: the 3x3 square around the guard (r = 1), cut by walls using the line-of-sight rule.
 - Sight is checked after every cell the guard moves, so twice on a 2-cell step.
 - Any ground agent in sight is caught, including the hacker. One catch ends the episode as a loss (-1).

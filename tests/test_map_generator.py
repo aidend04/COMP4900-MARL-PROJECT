@@ -5,7 +5,13 @@ from itertools import combinations
 import numpy as np
 import pytest
 from limits import GEN_KWARGS, LIMITS
-from sample_map import MAP
+from sample_map import (
+    MAP,
+    NO_SPAWN_ENTRANCE,
+    NO_SPAWN_FURTHEST_FLOOR,
+    NO_SPAWN_MAP,
+    NO_SPAWN_PAINTING,
+)
 
 from heist_env import map_generator
 from heist_env.alarms import alarm_radius, alarm_zone
@@ -24,6 +30,34 @@ SEEDS = range(1000)
 # The top of D_min's tunable range (4 to 8). The guard spawns on a floor cell at
 # least D_min BFS steps from the entrance, so every map needs one.
 LARGEST_GUARD_SPAWN_MIN_DISTANCE = 8
+
+# The regression config from review item 2.4.1: a painting distance lowered in
+# tuning to 8, with D_min at the top of its range. The painting cell is not floor,
+# so a map can meet the painting rule while its furthest floor cell is closer
+# than D_min. The defaults (painting 10, D_min 6) never hit this.
+SHORT_PAINTING_KWARGS = dict(
+    GEN_KWARGS, painting_min_distance=8, guard_spawn_min_distance=8
+)
+
+
+def has_guard_spawn_cell(grid_map, guard_spawn_min_distance):
+    """
+    Return whether a map has a floor cell at least guard_spawn_min_distance BFS
+    steps from the entrance, worked out here without guard_spawn_cells.
+
+    Parameters:
+        grid_map: A generated map.
+        guard_spawn_min_distance: D_min.
+
+    Returns:
+        True if the guard has somewhere to spawn.
+    """
+    from_entrance = bfs_distances(grid_map.grid, grid_map.entrance)
+    return bool(
+        np.any(
+            (grid_map.grid == Tile.FLOOR) & (from_entrance >= guard_spawn_min_distance)
+        )
+    )
 
 
 @pytest.fixture(scope="module")
@@ -401,12 +435,121 @@ def test_every_map_has_a_guard_spawn_cell(maps):
         maps: One generated map per seed.
     """
     for grid_map in maps:
-        from_entrance = bfs_distances(grid_map.grid, grid_map.entrance)
-        spawn_cells = (grid_map.grid == Tile.FLOOR) & (
-            from_entrance >= LARGEST_GUARD_SPAWN_MIN_DISTANCE
-        )
+        assert has_guard_spawn_cell(grid_map, LARGEST_GUARD_SPAWN_MIN_DISTANCE)
 
-        assert np.any(spawn_cells)
+
+def test_every_short_painting_map_has_a_guard_spawn_cell():
+    """
+    Test that with painting_min_distance 8 and guard_spawn_min_distance 8 (the
+    review's regression config), every map from 1,000 seeds has at least one
+    legal guard spawn cell.
+
+    Random walls alone have not made a map without one (0 of 1,000 seeds, even
+    with no check in generate_map), so this test guards against later changes to
+    the generator. The review-example tests below are the ones that fail when
+    the check is missing.
+    """
+    for seed in SEEDS:
+        grid_map = generate_map(seed, **SHORT_PAINTING_KWARGS)
+        assert has_guard_spawn_cell(grid_map, 8)
+
+
+def no_spawn_map_first(monkeypatch):
+    """
+    Make generate_map draw the review's example map (NO_SPAWN_MAP) on its first
+    attempt, and draw at random as usual after that.
+
+    The first attempt gets a 10x10 size, walls on every interior row from 2 down,
+    and the entrance at (0, 1). The real _place_painting then puts the painting
+    on (1, 8), the only floor cell 8 steps away.
+
+    Parameters:
+        monkeypatch: pytest's monkeypatch fixture.
+    """
+    real_size = map_generator._random_size
+    real_walls = map_generator._add_interior_walls
+    real_entrance = map_generator._place_entrance
+    calls = Counter()
+
+    def first_size(rng, min_map_size, max_map_size):
+        calls["size"] += 1
+        if calls["size"] == 1:
+            return 10, 10
+        return real_size(rng, min_map_size, max_map_size)
+
+    def first_walls(rng, grid, max_wall_density):
+        calls["walls"] += 1
+        if calls["walls"] == 1:
+            grid[2:-1, 1:-1] = Tile.WALL
+            return
+        real_walls(rng, grid, max_wall_density)
+
+    def first_entrance(rng, grid):
+        calls["entrance"] += 1
+        if calls["entrance"] == 1:
+            grid[NO_SPAWN_ENTRANCE] = Tile.ENTRANCE_EXIT
+            return NO_SPAWN_ENTRANCE
+        return real_entrance(rng, grid)
+
+    monkeypatch.setattr(map_generator, "_random_size", first_size)
+    monkeypatch.setattr(map_generator, "_add_interior_walls", first_walls)
+    monkeypatch.setattr(map_generator, "_place_entrance", first_entrance)
+
+
+def test_the_review_example_passes_every_other_rule(monkeypatch):
+    """
+    Test that the review's example map is only rejected for the guard rule: it
+    loads with painting_min_distance 8, and with guard_spawn_min_distance 7 (its
+    furthest floor cell) generate_map keeps it on the first attempt. Without this
+    check, the rejection test below could pass because of some other rule.
+
+    Parameters:
+        monkeypatch: pytest's monkeypatch fixture.
+    """
+    parse_map("\n".join(NO_SPAWN_MAP), **dict(LIMITS, painting_min_distance=8))
+
+    no_spawn_map_first(monkeypatch)
+    kwargs = dict(
+        SHORT_PAINTING_KWARGS,
+        guard_spawn_min_distance=NO_SPAWN_FURTHEST_FLOOR,
+        map_generation_attempts=1,
+    )
+    grid_map = generate_map(0, **kwargs)
+
+    assert grid_map.entrance == NO_SPAWN_ENTRANCE
+    assert grid_map.painting == NO_SPAWN_PAINTING
+    assert np.all(grid_map.grid[2:] == Tile.WALL)
+
+
+def test_the_review_example_is_rejected(monkeypatch):
+    """
+    Test that generate_map rejects the review's example map with
+    guard_spawn_min_distance 8, and that the rejected map uses up an attempt:
+    with one attempt it raises RuntimeError.
+
+    Parameters:
+        monkeypatch: pytest's monkeypatch fixture.
+    """
+    no_spawn_map_first(monkeypatch)
+    kwargs = dict(SHORT_PAINTING_KWARGS, map_generation_attempts=1)
+
+    with pytest.raises(RuntimeError):
+        generate_map(0, **kwargs)
+
+
+def test_a_rejected_map_is_replaced_by_one_with_a_spawn_cell(monkeypatch):
+    """
+    Test that after rejecting the review's example map, generate_map draws a new
+    map on its next attempt, and that one has a guard spawn cell.
+
+    Parameters:
+        monkeypatch: pytest's monkeypatch fixture.
+    """
+    no_spawn_map_first(monkeypatch)
+    grid_map = generate_map(0, **SHORT_PAINTING_KWARGS)
+
+    assert not np.all(grid_map.grid[2:] == Tile.WALL)
+    assert has_guard_spawn_cell(grid_map, 8)
 
 
 def test_every_map_passes_the_loader(maps):
@@ -443,15 +586,20 @@ def test_every_grid_is_read_only(maps):
         maps[0].grid[1, 1] = Tile.WALL
 
 
-def test_placement_never_needs_the_safety_net(monkeypatch):
+@pytest.mark.parametrize(
+    "kwargs", [GEN_KWARGS, SHORT_PAINTING_KWARGS], ids=["config", "short_painting"]
+)
+def test_placement_never_needs_the_safety_net(monkeypatch, kwargs):
     """
     Test that the placement steps alone make valid maps: _validate_map never
     rejects one. generate_map retries on a rejection, so without this test a
     placement bug would only make generation slower, and every rule test above
-    would still pass.
+    would still pass. It also runs on the review's regression config, where the
+    guard-spawn step rejects maps before they reach _validate_map.
 
     Parameters:
         monkeypatch: pytest's monkeypatch fixture.
+        kwargs: The generate_map arguments.
     """
     validate = map_generator._validate_map
     rejected = []
@@ -466,7 +614,7 @@ def test_placement_never_needs_the_safety_net(monkeypatch):
     monkeypatch.setattr(map_generator, "_validate_map", counting_validate)
 
     for seed in SEEDS:
-        generate_map(seed, **GEN_KWARGS)
+        generate_map(seed, **kwargs)
 
     assert rejected == []
 
@@ -474,12 +622,15 @@ def test_placement_never_needs_the_safety_net(monkeypatch):
 # Tunable range tests
 
 # Each end of a tunable range, one key at a time: N_max is 0 to 3,
-# max_wall_density is 0.0 to 0.5, and painting_min_distance moves in steps of 1.
+# max_wall_density is 0.0 to 0.5, guard_spawn_min_distance is 4 to 8, and
+# painting_min_distance moves in steps of 1.
 TUNABLE_OVERRIDES = [
     dict(n_max_hall_alarms=0),
     dict(n_max_hall_alarms=3),
     dict(max_wall_density=0.0),
     dict(max_wall_density=0.5),
+    dict(guard_spawn_min_distance=4),
+    dict(guard_spawn_min_distance=8),
     dict(painting_min_distance=14),
 ]
 
@@ -502,6 +653,7 @@ def test_generator_works_across_the_tunable_ranges(overrides):
         assert parse_map(map_to_text(grid_map.grid), **limits) == grid_map
         assert len(grid_map.alarms) - 1 <= kwargs["n_max_hall_alarms"]
         assert np.mean(interior == Tile.WALL) <= kwargs["max_wall_density"]
+        assert has_guard_spawn_cell(grid_map, kwargs["guard_spawn_min_distance"])
 
         for zone_a, zone_b in combinations(zones_of(grid_map, kwargs), 2):
             assert not zone_a & zone_b

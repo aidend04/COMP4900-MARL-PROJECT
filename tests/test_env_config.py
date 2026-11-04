@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from limits import GEN_KWARGS
+from limits import GEN_KWARGS, SEARCH_PACE
 
 from heist_env.grid_map import load_baseline_map
 from heist_env.map_generator import generate_map
@@ -20,6 +20,7 @@ MAP_KEYS = (
 
 # The config keys generate_map takes, by the same names.
 GENERATOR_KEYS = MAP_KEYS + (
+    "guard_spawn_min_distance",
     "alarm_radius_small",
     "alarm_radius_large",
     "alarm_radius_max_side",
@@ -147,6 +148,17 @@ def test_shared_test_values_match_the_config(config):
             expected = tuple(expected)
 
         assert value == expected, key
+
+
+def test_search_pace_matches_the_config(config):
+    """
+    Test that SEARCH_PACE in tests/limits.py matches the config's
+    guard_search_pace, so the search tests check the pace training uses.
+
+    Parameters:
+        config: The loaded config.
+    """
+    assert SEARCH_PACE == tuple(config["guard_search_pace"])
 
 
 def test_generator_runs_with_the_config_values(config):

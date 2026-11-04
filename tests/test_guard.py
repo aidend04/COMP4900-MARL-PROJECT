@@ -1,0 +1,1299 @@
+from collections import Counter, deque
+
+import numpy as np
+import pytest
+from limits import GEN_KWARGS, LIMITS, SEARCH_PACE
+from sample_map import MAP, NO_SPAWN_MAP
+
+from heist_env.alarms import Alarms, alarm_radius
+from heist_env.grid_map import bfs_distances, parse_map
+from heist_env.guard import (
+    Guard,
+    guard_spawn_cells,
+    patrol_step,
+    search_path,
+    search_step,
+    spawn_guard,
+    walkable_neighbours,
+)
+from heist_env.map_generator import generate_map
+from heist_env.tiles import Tile, is_walkable
+
+# D_min from the config, through the shared test values.
+D_MIN = GEN_KWARGS["guard_spawn_min_distance"]
+
+# The ends of D_min's tunable range (4 to 8) and the config value.
+D_MIN_RANGE = [4, D_MIN, 8]
+
+F, W, E, P, A = Tile.FLOOR, Tile.WALL, Tile.ENTRANCE_EXIT, Tile.PAINTING, Tile.ALARM
+X = Tile.PADDING
+
+# A 3x5 grid for guard_spawn_cells, with hand-set BFS distances: -1 is
+# unreachable. Every non-floor tile has a large distance, so only the floor
+# check keeps it out. (1, 0) is one step short of SPAWN_MIN_DISTANCE, and
+# (1, 1) and (2, 0) are exactly on it.
+SPAWN_GRID = np.array(
+    [
+        [E, F, F, F, W],
+        [F, F, A, F, F],
+        [F, P, F, F, F],
+    ],
+    dtype=np.int8,
+)
+SPAWN_DISTANCES = np.array(
+    [
+        [0, 1, 2, 3, 99],
+        [5, 6, 7, 8, 9],
+        [6, 7, 8, -1, 10],
+    ]
+)
+SPAWN_MIN_DISTANCE = 6
+SPAWN_CELLS = [(1, 1), (1, 3), (1, 4), (2, 0), (2, 2), (2, 4)]
+
+
+def sample_map():
+    """
+    Return the shared sample map, parsed with the config's limits.
+    """
+    return parse_map("\n".join(MAP), **LIMITS)
+
+
+def far_floor(grid_map, guard_spawn_min_distance):
+    """
+    Return the set of floor cells at least guard_spawn_min_distance BFS steps
+    from the entrance, worked out here without guard_spawn_cells, so the tests
+    do not check the code against itself.
+
+    Parameters:
+        grid_map: The map.
+        guard_spawn_min_distance: D_min.
+
+    Returns:
+        A set of (row, col).
+    """
+    from_entrance = bfs_distances(grid_map.grid, grid_map.entrance)
+    return {
+        (row, col)
+        for row in range(grid_map.height)
+        for col in range(grid_map.width)
+        if grid_map.grid[row, col] == Tile.FLOOR
+        and from_entrance[row, col] >= guard_spawn_min_distance
+    }
+
+
+# guard_spawn_cells tests
+
+
+def test_spawn_cells_are_far_reachable_floor_only():
+    """
+    Test that guard_spawn_cells returns exactly the floor cells at least D_min
+    steps away, in row-major order: no wall, entrance, painting, alarm or
+    unreachable cell, and the cells exactly D_min away are included.
+    """
+    cells = guard_spawn_cells(SPAWN_GRID, SPAWN_DISTANCES, SPAWN_MIN_DISTANCE)
+
+    assert cells.shape == (len(SPAWN_CELLS), 2)
+    assert [tuple(map(int, cell)) for cell in cells] == SPAWN_CELLS
+
+
+def test_spawn_cells_drop_the_cells_one_step_short():
+    """
+    Test that raising D_min by one drops the cells that were exactly D_min away.
+    """
+    cells = guard_spawn_cells(SPAWN_GRID, SPAWN_DISTANCES, SPAWN_MIN_DISTANCE + 1)
+    expected = [cell for cell in SPAWN_CELLS if cell not in {(1, 1), (2, 0)}]
+
+    assert [tuple(map(int, cell)) for cell in cells] == expected
+
+
+def test_spawn_cells_empty_has_shape_0_by_2():
+    """
+    Test that guard_spawn_cells returns an empty (0, 2) array when no floor cell
+    is far enough, so len() is 0 and callers can still index it by column.
+    """
+    cells = guard_spawn_cells(SPAWN_GRID, SPAWN_DISTANCES, 11)
+
+    assert cells.shape == (0, 2)
+
+
+def test_spawn_cells_leave_their_inputs_unchanged():
+    """
+    Test that guard_spawn_cells does not change the grid or the distances.
+    """
+    grid, distances = SPAWN_GRID.copy(), SPAWN_DISTANCES.copy()
+    guard_spawn_cells(grid, distances, SPAWN_MIN_DISTANCE)
+
+    assert np.array_equal(grid, SPAWN_GRID)
+    assert np.array_equal(distances, SPAWN_DISTANCES)
+
+
+@pytest.mark.parametrize("guard_spawn_min_distance", D_MIN_RANGE)
+def test_spawn_cells_on_the_sample_map(guard_spawn_min_distance):
+    """
+    Test that on the sample map guard_spawn_cells gives the same cells as
+    far_floor, across D_min's tunable range.
+
+    Parameters:
+        guard_spawn_min_distance: D_min.
+    """
+    grid_map = sample_map()
+    from_entrance = bfs_distances(grid_map.grid, grid_map.entrance)
+    cells = guard_spawn_cells(grid_map.grid, from_entrance, guard_spawn_min_distance)
+
+    assert {tuple(map(int, cell)) for cell in cells} == far_floor(
+        grid_map, guard_spawn_min_distance
+    )
+
+
+# spawn_guard tests
+
+
+@pytest.mark.parametrize("guard_spawn_min_distance", D_MIN_RANGE)
+def test_baseline_guard_spawns_on_its_fixed_start(baseline, guard_spawn_min_distance):
+    """
+    Test that on the baseline map the guard always starts on guard_start, for any
+    seed and any D_min, and that spawn_guard leaves the rng untouched there.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+        guard_spawn_min_distance: D_min.
+    """
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        state = rng.bit_generator.state
+
+        assert spawn_guard(rng, baseline, guard_spawn_min_distance) == (1, 8)
+        assert rng.bit_generator.state == state
+
+
+def test_random_spawn_is_a_far_floor_cell():
+    """
+    Test that on a map with no fixed start the guard spawns on a floor cell at
+    least D_min steps from the entrance, as a tuple of Python ints.
+    """
+    grid_map = sample_map()
+    allowed = far_floor(grid_map, D_MIN)
+
+    for seed in range(200):
+        spawn = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+
+        assert isinstance(spawn, tuple)
+        assert all(type(value) is int for value in spawn)
+        assert spawn in allowed
+
+
+def test_random_spawn_covers_every_spawn_cell_evenly():
+    """
+    Test that every spawn cell gets picked, each at least 3/4 of its even share,
+    so the spawn is uniform over the cells and not stuck on the first one. D_min
+    13 leaves 5 cells on the sample map; one rng draws 1,000 spawns, as one
+    environment would over 1,000 episodes.
+    """
+    grid_map = sample_map()
+    allowed = far_floor(grid_map, 13)
+    rng = np.random.default_rng(0)
+
+    counts = Counter(spawn_guard(rng, grid_map, 13) for _ in range(1000))
+
+    assert set(counts) == allowed
+    assert all(count >= 0.75 * 1000 / len(allowed) for count in counts.values())
+
+
+def test_same_seed_gives_the_same_spawn():
+    """
+    Test that the same seed gives the same spawn on the same map, even when
+    numpy's global random state changes in between.
+    """
+    for seed in range(20):
+        grid_map = generate_map(seed, **GEN_KWARGS)
+        a = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+        np.random.seed(seed + 1)
+        b = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+
+        assert a == b
+
+
+@pytest.mark.parametrize("guard_spawn_min_distance", D_MIN_RANGE)
+def test_guard_spawns_on_every_generated_map(guard_spawn_min_distance):
+    """
+    Test that the guard can spawn on every generated map, on a far floor cell,
+    when the generator and the spawn use the same D_min, across its tunable
+    range.
+
+    Parameters:
+        guard_spawn_min_distance: D_min.
+    """
+    kwargs = dict(GEN_KWARGS, guard_spawn_min_distance=guard_spawn_min_distance)
+
+    for seed in range(200):
+        grid_map = generate_map(seed, **kwargs)
+        spawn = spawn_guard(
+            np.random.default_rng(seed), grid_map, guard_spawn_min_distance
+        )
+
+        assert spawn in far_floor(grid_map, guard_spawn_min_distance)
+
+
+def test_no_spawn_cell_raises():
+    """
+    Test that spawn_guard raises ValueError naming the key on the review's
+    example map, where no floor cell is 8 steps from the entrance, instead of
+    failing inside numpy. A hand-made evaluation map could be like this.
+    """
+    grid_map = parse_map(
+        "\n".join(NO_SPAWN_MAP), **dict(LIMITS, painting_min_distance=8)
+    )
+
+    with pytest.raises(ValueError, match="guard_spawn_min_distance"):
+        spawn_guard(np.random.default_rng(0), grid_map, 8)
+
+
+# Patrol tests
+
+# Steps a patrol test walks before it gives up on covering the map. Over 500
+# generated maps at the config values, a walk from the spawn cell covered every
+# floor cell in at most 6,014 steps (median 1,292); the baseline and sample maps
+# took at most about 1,800. The tests use fixed seeds, so they cannot flake.
+PATROL_STEPS = 20_000
+
+# An open 3x3 of floor with no wall ring, so the corners and edges have
+# neighbours off the grid.
+OPEN_GRID = np.full((3, 3), F, dtype=np.int8)
+
+# Every walkable type round (1, 1): the entrance above, floor below, a hall alarm
+# to the left and the painting to the right. (1, 3) has a wall above, padding
+# below and a wall to the right, so its only way out is the painting.
+MIXED_GRID = np.array(
+    [
+        [W, E, W, W, W],
+        [A, F, P, F, W],
+        [W, F, W, X, W],
+    ],
+    dtype=np.int8,
+)
+
+
+def boxed_in_grid():
+    """
+    Return a 3x3 grid of walls with one floor cell in the middle.
+    """
+    grid = np.full((3, 3), W, dtype=np.int8)
+    grid[1, 1] = F
+    return grid
+
+
+def is_step(grid, a, b):
+    """
+    Return whether b is one cell up, down, left or right of a and can be stood
+    on, worked out here without walkable_neighbours.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        a: (row, col) before the step.
+        b: (row, col) after the step.
+
+    Returns:
+        True for a legal one-cell patrol step.
+    """
+    height, width = grid.shape
+    return (
+        abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1
+        and 0 <= b[0] < height
+        and 0 <= b[1] < width
+        and is_walkable(grid[b])
+    )
+
+
+def walk(rng, grid, start, steps):
+    """
+    Return the cells a patrolling guard stands on, start first, over steps calls
+    to patrol_step.
+
+    Parameters:
+        rng: The random number generator.
+        grid: 2D array of Tile values.
+        start: (row, col) of the first cell.
+        steps: How many steps to take.
+
+    Returns:
+        A list of steps + 1 cells.
+    """
+    cells = [start]
+    for _ in range(steps):
+        cells.append(patrol_step(rng, grid, cells[-1]))
+    return cells
+
+
+def steps_to_cover(rng, grid_map, start):
+    """
+    Return how many patrol steps from start it takes to stand on every floor cell
+    of the map, or None if PATROL_STEPS is not enough.
+
+    Parameters:
+        rng: The random number generator.
+        grid_map: The map.
+        start: (row, col) of the guard's first cell.
+
+    Returns:
+        The step count, or None.
+    """
+    floor = {tuple(map(int, cell)) for cell in np.argwhere(grid_map.grid == F)}
+    seen, position = {start}, start
+
+    for step in range(1, PATROL_STEPS + 1):
+        position = patrol_step(rng, grid_map.grid, position)
+        seen.add(position)
+        if floor <= seen:
+            return step
+    return None
+
+
+# walkable_neighbours tests
+
+
+def test_neighbours_in_the_open_are_all_four_in_moves_order():
+    """
+    Test that a cell with floor on every side has four neighbours, in the order
+    up, down, left, right, and no diagonals.
+    """
+    assert walkable_neighbours(OPEN_GRID, (1, 1)) == [(0, 1), (2, 1), (1, 0), (1, 2)]
+
+
+@pytest.mark.parametrize(
+    "position, expected",
+    [
+        ((0, 0), [(1, 0), (0, 1)]),
+        ((0, 2), [(1, 2), (0, 1)]),
+        ((2, 0), [(1, 0), (2, 1)]),
+        ((2, 2), [(1, 2), (2, 1)]),
+        ((0, 1), [(1, 1), (0, 0), (0, 2)]),
+    ],
+)
+def test_neighbours_never_wrap_off_the_grid(position, expected):
+    """
+    Test that cells off the grid are left out at every corner and on an edge. A
+    negative index does not raise in numpy, it wraps to the far side, which on
+    this grid is floor, so a missing bounds check shows up here.
+
+    Parameters:
+        position: The cell to look around.
+        expected: Its neighbours in MOVES order.
+    """
+    assert walkable_neighbours(OPEN_GRID, position) == expected
+
+
+def test_neighbours_include_every_walkable_tile():
+    """
+    Test that the entrance, floor, a hall alarm and the painting all count as
+    neighbours, not just floor.
+    """
+    assert walkable_neighbours(MIXED_GRID, (1, 1)) == [
+        (0, 1),
+        (2, 1),
+        (1, 0),
+        (1, 2),
+    ]
+
+
+def test_neighbours_skip_walls_and_padding():
+    """
+    Test that walls and padding are never neighbours: (1, 3) has a wall above,
+    padding below and a wall to the right, so only the painting to its left is
+    left.
+    """
+    assert walkable_neighbours(MIXED_GRID, (1, 3)) == [(1, 2)]
+
+
+def test_neighbours_are_python_ints_and_leave_the_grid_unchanged():
+    """
+    Test that every neighbour is a tuple of Python ints, and that the grid is not
+    changed.
+    """
+    grid = MIXED_GRID.copy()
+    neighbours = walkable_neighbours(grid, (1, 1))
+
+    assert all(isinstance(cell, tuple) for cell in neighbours)
+    assert all(type(value) is int for cell in neighbours for value in cell)
+    assert np.array_equal(grid, MIXED_GRID)
+
+
+def test_numpy_int_position_still_gives_python_ints():
+    """
+    Test that a position made of numpy ints, such as a row of np.argwhere, still
+    gives neighbours and a patrol step made of Python ints, so numpy ints never
+    leak into the guard's position.
+    """
+    position = tuple(np.argwhere(OPEN_GRID == F)[4])
+    neighbours = walkable_neighbours(OPEN_GRID, position)
+    step = patrol_step(np.random.default_rng(0), OPEN_GRID, position)
+
+    assert neighbours == [(0, 1), (2, 1), (1, 0), (1, 2)]
+    assert all(type(value) is int for cell in neighbours for value in cell)
+    assert all(type(value) is int for value in step)
+
+
+def test_boxed_in_cell_has_no_neighbours():
+    """
+    Test that a cell walled in on every side has an empty list of neighbours.
+    """
+    assert walkable_neighbours(boxed_in_grid(), (1, 1)) == []
+
+
+# patrol_step tests
+
+
+def test_every_patrol_step_is_one_cell_to_a_walkable_neighbour(baseline):
+    """
+    Test that every step of a long walk moves exactly one cell up, down, left or
+    right onto a walkable cell, never stays put and never moves diagonally, on
+    the baseline, the sample map and 5 generated maps. Each cell is a tuple of
+    Python ints.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    maps = [baseline, sample_map()]
+    maps += [generate_map(seed, **GEN_KWARGS) for seed in range(5)]
+
+    for seed, grid_map in enumerate(maps):
+        rng = np.random.default_rng(seed)
+        start = spawn_guard(rng, grid_map, D_MIN)
+        cells = walk(rng, grid_map.grid, start, 2000)
+
+        for a, b in zip(cells, cells[1:]):
+            assert is_step(grid_map.grid, a, b), f"{a} -> {b} on map {seed}"
+            assert isinstance(b, tuple)
+            assert all(type(value) is int for value in b)
+
+
+def test_dead_end_takes_its_only_way_out():
+    """
+    Test that a guard with one walkable neighbour always steps onto it.
+    """
+    for seed in range(20):
+        assert patrol_step(np.random.default_rng(seed), MIXED_GRID, (1, 3)) == (1, 2)
+
+
+def test_patrol_step_picks_each_neighbour_evenly():
+    """
+    Test that from a cell with four walkable neighbours each one gets at least
+    3/4 of its even share over 4,000 steps from one rng, so the pick is uniform
+    and not stuck on the first neighbour.
+    """
+    rng = np.random.default_rng(0)
+    counts = Counter(patrol_step(rng, OPEN_GRID, (1, 1)) for _ in range(4000))
+
+    assert set(counts) == {(0, 1), (2, 1), (1, 0), (1, 2)}
+    assert all(count >= 0.75 * 4000 / 4 for count in counts.values())
+
+
+def test_same_seed_gives_the_same_walk():
+    """
+    Test that the same seed replays the same 500-step walk, even when numpy's
+    global random state changes in between, so patrol_step uses only its rng.
+    """
+    for seed in range(5):
+        grid_map = generate_map(seed, **GEN_KWARGS)
+        start = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+        a = walk(np.random.default_rng(seed), grid_map.grid, start, 500)
+        np.random.seed(seed + 1)
+        b = walk(np.random.default_rng(seed), grid_map.grid, start, 500)
+
+        assert a == b
+
+
+def test_boxed_in_guard_raises():
+    """
+    Test that patrol_step raises ValueError instead of failing inside numpy when
+    the guard has nowhere to go.
+    """
+    with pytest.raises(ValueError):
+        patrol_step(np.random.default_rng(0), boxed_in_grid(), (1, 1))
+
+
+def test_patrol_visits_every_floor_cell_on_the_fixed_maps(baseline):
+    """
+    Test the card's done-when line: over a long run the patrol visits every floor
+    cell. From the guard's fixed start on the baseline and from a random spawn on
+    the sample map, 20 seeds each, within PATROL_STEPS.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    for grid_map in [baseline, sample_map()]:
+        for seed in range(20):
+            rng = np.random.default_rng(seed)
+            start = spawn_guard(rng, grid_map, D_MIN)
+
+            assert steps_to_cover(rng, grid_map, start) is not None, seed
+
+
+def test_patrol_visits_every_floor_cell_on_generated_maps():
+    """
+    Test the card's done-when line on random training maps: from its spawn cell
+    the patrol visits every floor cell of 100 generated maps, at the config
+    values, within PATROL_STEPS.
+    """
+    for seed in range(100):
+        grid_map = generate_map(seed, **GEN_KWARGS)
+        rng = np.random.default_rng(seed)
+        start = spawn_guard(rng, grid_map, D_MIN)
+
+        assert steps_to_cover(rng, grid_map, start) is not None, seed
+
+
+# Search tests
+
+# A 1x12 corridor of floor: a path along it is the cells in between, in order.
+CORRIDOR = np.full((1, 12), F, dtype=np.int8)
+
+# A wall down the middle of the top two rows, so the only shortest path from
+# (0, 0) to (0, 2) goes down, along the bottom row and back up.
+DETOUR_GRID = np.array(
+    [
+        [F, W, F],
+        [F, W, F],
+        [F, F, F],
+    ],
+    dtype=np.int8,
+)
+DETOUR_PATH = [(1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2)]
+
+# Two floor cells with a wall between them: neither can reach the other.
+SPLIT_GRID = np.array([[F, W, F]], dtype=np.int8)
+
+# Steps a whole search may take before the test gives up, so a search_step that
+# never empties the queue fails instead of hanging.
+SEARCH_STEP_LIMIT = 1_000
+
+
+def run_search(grid, start, alarms, guard_search_pace=SEARCH_PACE):
+    """
+    Search from start until every alarm has been reached, calling search_step with
+    the pace index it returns each time.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        start: (row, col) of the guard.
+        alarms: Alarm positions to visit, oldest first.
+        guard_search_pace: Cells per step, repeated in order.
+
+    Returns:
+        A list with one entry per step: the cells moved through that step.
+    """
+    queue, position, pace_index, steps = deque(alarms), start, 0, []
+
+    while queue:
+        assert len(steps) < SEARCH_STEP_LIMIT, "the search never ended"
+        moved, pace_index = search_step(
+            grid, position, queue, pace_index, guard_search_pace
+        )
+        steps.append(moved)
+        if moved:
+            position = moved[-1]
+
+    assert pace_index == 0
+    return steps
+
+
+def expected_counts(total, guard_search_pace=SEARCH_PACE):
+    """
+    Return the cells moved on each step of a search that covers total cells,
+    worked out here without search_step: the pace in order, with the last step
+    cut short.
+
+    Parameters:
+        total: The cells to cover, the sum of the BFS distances.
+        guard_search_pace: Cells per step, repeated in order.
+
+    Returns:
+        A list of cell counts, one per step.
+    """
+    counts, index = [], 0
+    while total > 0:
+        count = min(guard_search_pace[index % len(guard_search_pace)], total)
+        counts.append(count)
+        total -= count
+        index += 1
+    return counts
+
+
+def test_search_path_along_a_corridor():
+    """
+    Test that the path along a corridor is every cell after start, in order,
+    ending on the goal, in both directions.
+    """
+    assert search_path(CORRIDOR, (0, 2), (0, 6)) == [(0, 3), (0, 4), (0, 5), (0, 6)]
+    assert search_path(CORRIDOR, (0, 6), (0, 2)) == [(0, 5), (0, 4), (0, 3), (0, 2)]
+
+
+def test_search_path_to_its_own_cell_is_empty():
+    """
+    Test that a guard already on the goal gets an empty path.
+    """
+    assert search_path(CORRIDOR, (0, 4), (0, 4)) == []
+
+
+def test_search_path_goes_round_walls():
+    """
+    Test that the path goes round a wall instead of through it.
+    """
+    assert search_path(DETOUR_GRID, (0, 0), (0, 2)) == DETOUR_PATH
+
+
+@pytest.mark.parametrize(
+    "start, goal, expected",
+    [
+        ((0, 0), (2, 2), [(1, 0), (2, 0), (2, 1), (2, 2)]),
+        ((2, 2), (0, 0), [(1, 2), (0, 2), (0, 1), (0, 0)]),
+        ((0, 2), (2, 0), [(1, 2), (2, 2), (2, 1), (2, 0)]),
+    ],
+)
+def test_search_path_ties_go_to_moves_order(start, goal, expected):
+    """
+    Test that among the many shortest paths across an open grid, each step takes
+    the first neighbour in MOVES order (up, down, left, right) that keeps the
+    path shortest.
+
+    Parameters:
+        start: (row, col) of the guard.
+        goal: (row, col) of the alarm.
+        expected: The one path the tie rule allows.
+    """
+    assert search_path(OPEN_GRID, start, goal) == expected
+
+
+@pytest.mark.parametrize(
+    "goal, expected",
+    [
+        ((1, 0), [(1, 1), (1, 0)]),
+        ((0, 1), [(1, 1), (0, 1)]),
+        ((1, 3), [(1, 1), (1, 2), (1, 3)]),
+    ],
+)
+def test_search_path_crosses_every_walkable_tile(goal, expected):
+    """
+    Test that the path can end on a hall alarm, the entrance or a cell past the
+    painting, and walks across the painting on the way.
+
+    Parameters:
+        goal: (row, col) of the target.
+        expected: The path from (2, 1).
+    """
+    assert search_path(MIXED_GRID, (2, 1), goal) == expected
+
+
+def test_search_path_is_shortest_on_every_map(baseline):
+    """
+    Test the card's done-when line, "BFS shortest path to the alarm": from the
+    guard's spawn cell to every alarm (the painting's included) on the baseline,
+    the sample map and 50 generated maps, the path takes one legal step at a
+    time, ends on the alarm and is exactly the BFS distance long.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    grid_maps = [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(50)
+    ]
+
+    for index, grid_map in enumerate(grid_maps):
+        start = spawn_guard(np.random.default_rng(index), grid_map, D_MIN)
+
+        for alarm in grid_map.alarms:
+            path = search_path(grid_map.grid, start, alarm)
+
+            assert len(path) == bfs_distances(grid_map.grid, start)[alarm], index
+            assert path[-1] == alarm
+            assert all(
+                is_step(grid_map.grid, a, b) for a, b in zip([start] + path, path)
+            )
+
+
+def test_unreachable_goal_raises():
+    """
+    Test that a goal behind a wall raises instead of looping forever.
+    """
+    with pytest.raises(ValueError):
+        search_path(SPLIT_GRID, (0, 0), (0, 2))
+
+
+@pytest.mark.parametrize("tile", [W, X])
+def test_goal_that_is_not_walkable_raises(tile):
+    """
+    Test that a wall or padding goal next to the guard's corridor raises instead
+    of looping forever: BFS from it gives it distance 0, but no walkable
+    neighbour leads onto it.
+
+    Parameters:
+        tile: The goal's tile, wall or padding.
+    """
+    grid = np.array([[F, F, tile]], dtype=np.int8)
+
+    with pytest.raises(ValueError):
+        search_path(grid, (0, 0), (0, 2))
+
+
+def test_search_path_gives_python_ints_and_leaves_the_grid_unchanged():
+    """
+    Test that a start held as numpy ints still gives a path of Python ints, and
+    that the grid is not changed.
+    """
+    grid = DETOUR_GRID.copy()
+    start = tuple(np.array([0, 0]))
+
+    path = search_path(grid, start, (0, 2))
+
+    assert path == DETOUR_PATH
+    assert all(type(value) is int for cell in path for value in cell)
+    assert np.array_equal(grid, DETOUR_GRID)
+
+
+def test_search_moves_1_2_1_2_cells():
+    """
+    Test the card's done-when line, "moves 1, 2, 1, 2 cells on alternating
+    steps": along a corridor to an alarm 11 cells away, the steps move
+    1, 2, 1, 2, 1, 2, 1 cells and then the 1 cell left, through every cell in
+    order.
+    """
+    steps = run_search(CORRIDOR, (0, 0), [(0, 11)])
+
+    assert [len(moved) for moved in steps] == [1, 2, 1, 2, 1, 2, 1, 1]
+    assert [cell for moved in steps for cell in moved] == [
+        (0, col) for col in range(1, 12)
+    ]
+
+
+def test_search_step_returns_the_next_pace_index():
+    """
+    Test the pace index each step hands on: 1 after the first step, 0 after the
+    second (wrapped round), and 0 once the queue is empty.
+    """
+    queue = deque([(0, 11)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE) == ([(0, 1)], 1)
+    assert search_step(CORRIDOR, (0, 1), queue, 1, SEARCH_PACE) == (
+        [(0, 2), (0, 3)],
+        0,
+    )
+    assert search_step(CORRIDOR, (0, 10), queue, 1, SEARCH_PACE) == ([(0, 11)], 0)
+    assert not queue
+
+
+def test_search_step_stops_on_the_last_alarm():
+    """
+    Test that a 2-cell step whose first cell reaches the only queued alarm stops
+    there, empties the queue and resets the pace.
+    """
+    queue = deque([(0, 1)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 1, SEARCH_PACE) == ([(0, 1)], 0)
+    assert not queue
+
+
+def test_spare_cell_carries_on_to_the_next_alarm():
+    """
+    Test the decided rule for a 2-cell step that reaches a queued alarm on its
+    first cell while another is queued: the second cell heads for the next
+    alarm, and only the reached alarm leaves the queue.
+    """
+    queue = deque([(0, 1), (0, 5)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 1, SEARCH_PACE) == (
+        [(0, 1), (0, 2)],
+        0,
+    )
+    assert queue == deque([(0, 5)])
+
+
+def test_pace_carries_on_across_queued_alarms():
+    """
+    Test the card's done-when line, "the pace carries on across queued alarms":
+    reaching the first of two alarms on a 1-cell step is followed by a 2-cell
+    step, not a restart at 1.
+    """
+    steps = run_search(CORRIDOR, (0, 0), [(0, 1), (0, 8)])
+
+    assert [len(moved) for moved in steps] == [1, 2, 1, 2, 1, 1]
+
+
+def test_pace_restarts_at_1_after_every_alarm_is_reached():
+    """
+    Test the card's done-when line, "restarts at 1 only after every queued alarm
+    has been reached": the last alarm is reached on a 1-cell step, where the
+    pattern alone would hand on a 2-cell step, yet the next search starts with
+    a 1-cell step.
+    """
+    queue = deque([(0, 1)])
+    moved, pace_index = search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE)
+
+    assert moved == [(0, 1)] and pace_index == 0 and not queue
+
+    queue = deque([(0, 9)])
+    moved, _ = search_step(CORRIDOR, (0, 1), queue, pace_index, SEARCH_PACE)
+
+    assert moved == [(0, 2)]
+
+
+def test_alarm_under_the_guard_is_reached_without_moving():
+    """
+    Test that an alarm on the guard's own cell is reached at once: it leaves the
+    queue without spending a cell, and the step heads on to the next alarm.
+    With nothing else queued, the guard does not move at all.
+    """
+    queue = deque([(0, 0), (0, 5)])
+
+    assert search_step(CORRIDOR, (0, 0), queue, 0, SEARCH_PACE) == ([(0, 1)], 1)
+    assert queue == deque([(0, 5)])
+
+    queue = deque([(0, 4)])
+
+    assert search_step(CORRIDOR, (0, 4), queue, 1, SEARCH_PACE) == ([], 0)
+    assert not queue
+
+
+def test_search_step_keeps_unreached_alarms_in_order():
+    """
+    Test that the guard heads for the oldest alarm even when a newer one is
+    nearer and the other way, that only reached alarms leave the queue, from its
+    front, and that the rest keep their order.
+    """
+    queue = deque([(0, 3), (0, 8), (0, 6)])
+
+    moved, _ = search_step(CORRIDOR, (0, 5), queue, 1, SEARCH_PACE)
+
+    assert moved == [(0, 4), (0, 3)]
+    assert queue == deque([(0, 8), (0, 6)])
+
+
+@pytest.mark.parametrize(
+    "guard_search_pace, counts",
+    [((1,), [1] * 7), ((3,), [3, 3, 1]), ((1, 2, 3), [1, 2, 3, 1])],
+)
+def test_search_follows_any_pace(guard_search_pace, counts):
+    """
+    Test that the pace comes from guard_search_pace, not from numbers in the
+    code: other patterns, including a 3-long one that wraps round, give their
+    own cell counts along a 7-cell corridor search.
+
+    Parameters:
+        guard_search_pace: Cells per step, repeated in order.
+        counts: The cells moved on each step.
+    """
+    steps = run_search(CORRIDOR, (0, 0), [(0, 7)], guard_search_pace)
+
+    assert [len(moved) for moved in steps] == counts
+
+
+def test_empty_queue_raises():
+    """
+    Test that searching with nothing queued raises.
+    """
+    with pytest.raises(ValueError):
+        search_step(CORRIDOR, (0, 0), deque(), 0, SEARCH_PACE)
+
+
+def test_unreachable_alarm_raises():
+    """
+    Test that an alarm the guard cannot reach raises instead of looping forever.
+    """
+    with pytest.raises(ValueError):
+        search_step(SPLIT_GRID, (0, 0), deque([(0, 2)]), 0, SEARCH_PACE)
+
+
+def test_search_step_gives_python_ints_and_leaves_the_grid_unchanged():
+    """
+    Test that a position held as numpy ints still gives cells of Python ints,
+    and that the grid is not changed.
+    """
+    grid = DETOUR_GRID.copy()
+    position = tuple(np.array([0, 0]))
+
+    moved, pace_index = search_step(grid, position, deque([(0, 2)]), 1, SEARCH_PACE)
+
+    assert moved == DETOUR_PATH[:2] and pace_index == 0
+    assert all(type(value) is int for cell in moved for value in cell)
+    assert np.array_equal(grid, DETOUR_GRID)
+
+
+def test_search_reaches_every_alarm_on_shortest_paths(baseline):
+    """
+    Test a whole search on real maps: from its spawn cell, the guard visits every
+    alarm of the baseline, the sample map and 50 generated maps, queued in a
+    random order. Every cell is one legal step on from the last, the guard
+    reaches each alarm in queue order after exactly the BFS distances between
+    them, and the steps follow the config's pace without a restart.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    grid_maps = [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(50)
+    ]
+
+    for index, grid_map in enumerate(grid_maps):
+        rng = np.random.default_rng(index)
+        start = spawn_guard(rng, grid_map, D_MIN)
+        alarms = [grid_map.alarms[i] for i in rng.permutation(len(grid_map.alarms))]
+
+        steps = run_search(grid_map.grid, start, alarms)
+        cells = [cell for moved in steps for cell in moved]
+
+        # Cells walked by the time each alarm is reached, if every leg is a
+        # shortest path in queue order
+        stops = [start] + alarms
+        legs = [bfs_distances(grid_map.grid, a)[b] for a, b in zip(stops, stops[1:])]
+        reached_at = np.cumsum(legs)
+
+        assert all(is_step(grid_map.grid, a, b) for a, b in zip([start] + cells, cells))
+        assert [cells[n - 1] for n in reached_at] == alarms, index
+        assert len(cells) == reached_at[-1]
+        assert [len(moved) for moved in steps] == expected_counts(len(cells)), index
+
+
+# Queue tests
+
+# Steps the queue test on real maps runs per map, setting alarms off at random.
+QUEUE_TEST_STEPS = 300
+
+
+def finish_search(rng, grid, guard):
+    """
+    Step the guard until its queue is empty, with no new alerts.
+
+    Parameters:
+        rng: The random number generator.
+        grid: 2D array of Tile values.
+        guard: The Guard, searching or not.
+
+    Returns:
+        A list with one entry per step: the cells moved through that step.
+    """
+    steps = []
+    while guard.searching:
+        assert len(steps) < SEARCH_STEP_LIMIT, "the search never ended"
+        steps.append(guard.step(rng, grid))
+    return steps
+
+
+def test_new_guard_patrols_with_an_empty_queue():
+    """
+    Test that a new guard stands on its start, as Python ints, with an empty
+    queue, at the start of the pace, and patrolling.
+    """
+    guard = Guard(np.array([2, 3]), list(SEARCH_PACE))
+
+    assert guard.position == (2, 3)
+    assert all(type(value) is int for value in guard.position)
+    assert guard.queue == deque()
+    assert guard.pace_index == 0
+    assert guard.guard_search_pace == SEARCH_PACE
+    assert not guard.searching
+
+
+def test_hear_queues_alerts_oldest_first():
+    """
+    Test that alerts join the back of the queue in the order they went off,
+    across steps, and that a queued alarm starts the search.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 3), (0, 8)])
+    guard.hear([(0, 1)])
+
+    assert guard.queue == deque([(0, 3), (0, 8), (0, 1)])
+    assert guard.searching
+
+
+def test_hear_nothing_leaves_the_guard_patrolling():
+    """
+    Test that a step with no alerts queues nothing.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([])
+
+    assert guard.queue == deque()
+    assert not guard.searching
+
+
+def test_hear_skips_an_alarm_already_queued():
+    """
+    Test that a second alert from an alarm still in the queue is not queued
+    again, and the alarm keeps its first place.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 3), (0, 8)])
+    guard.hear([(0, 8), (0, 1), (0, 3)])
+
+    assert guard.queue == deque([(0, 3), (0, 8), (0, 1)])
+
+
+def test_hear_skips_a_repeat_within_one_call():
+    """
+    Test that the same alarm twice in one step's alerts is queued once.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 3), (0, 3)])
+
+    assert guard.queue == deque([(0, 3)])
+
+
+def test_hear_matches_numpy_positions_to_queued_ones():
+    """
+    Test that a numpy position is stored as Python ints, so it matches the same
+    alarm given as a tuple and is not queued twice.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([np.array([0, 3])])
+    guard.hear([(0, 3), (np.int64(0), np.int64(3))])
+
+    assert guard.queue == deque([(0, 3)])
+    assert all(type(value) is int for value in guard.queue[0])
+
+
+def test_alarms_are_visited_oldest_first():
+    """
+    Test the card's first rule on a corridor. The guard at (0, 5) hears (0, 3),
+    then (0, 8), then (0, 6), one alert per step. It goes to (0, 3) first, then
+    to (0, 8), walking past (0, 6) without stopping, and only then back to
+    (0, 6). Heading for the newest alarm, or the nearest, would reach (0, 6)
+    sooner. The pace carries on throughout: 1, 2, 1, 2, 1, 2 cells.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 5), SEARCH_PACE)
+    steps = []
+
+    for alert in [(0, 3), (0, 8), (0, 6)]:
+        guard.hear([alert])
+        steps.append(guard.step(rng, CORRIDOR))
+    steps += finish_search(rng, CORRIDOR, guard)
+
+    assert steps == [
+        [(0, 4)],
+        [(0, 3), (0, 4)],
+        [(0, 5)],
+        [(0, 6), (0, 7)],
+        [(0, 8)],
+        [(0, 7), (0, 6)],
+    ]
+    assert guard.position == (0, 6)
+
+
+def test_alert_while_patrolling_starts_the_search_that_step():
+    """
+    Test that the guard heads for an alarm on the same step it hears it, along
+    search_path rather than at random.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 5), SEARCH_PACE)
+
+    guard.hear([(0, 9)])
+
+    assert guard.step(rng, CORRIDOR) == [(0, 6)]
+    assert guard.step(rng, CORRIDOR) == [(0, 7), (0, 8)]
+    assert guard.position == (0, 8)
+
+
+def test_search_stops_on_the_last_alarm():
+    """
+    Test that a 2-cell step that reaches the last queued alarm on its first cell
+    stops there: the spare cell is not spent patrolling, and the pace restarts.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 2)])
+
+    assert guard.step(rng, CORRIDOR) == [(0, 1)]
+    assert guard.step(rng, CORRIDOR) == [(0, 2)]
+    assert guard.position == (0, 2)
+    assert not guard.searching
+    assert guard.pace_index == 0
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_guard_returns_to_patrol_from_the_last_alarm(seed):
+    """
+    Test the card's second rule on the sample map: after reaching its only
+    alarm, the guard patrols from that cell. Its next steps are the same as
+    patrol_step from the alarm with the same seed.
+
+    Parameters:
+        seed: The seed for the guard's rng and the twin rng.
+    """
+    grid_map = sample_map()
+    alarm = grid_map.alarms[-1]
+    start = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+    guard = Guard(start, SEARCH_PACE)
+
+    guard.hear([alarm])
+    rng = np.random.default_rng(seed)
+    finish_search(rng, grid_map.grid, guard)
+
+    assert guard.position == alarm
+
+    twin = np.random.default_rng(seed)
+    expected = walk(twin, grid_map.grid, alarm, 20)[1:]
+    cells = [guard.step(rng, grid_map.grid) for _ in range(20)]
+
+    assert cells == [[cell] for cell in expected]
+    assert guard.position == expected[-1]
+    assert not guard.searching
+
+
+def test_patrolling_guard_takes_one_patrol_step(baseline):
+    """
+    Test that with an empty queue every step is one patrol_step: one cell, the
+    same cell a twin rng gives, and the guard's position follows it.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    rng, twin = np.random.default_rng(3), np.random.default_rng(3)
+    guard = Guard(baseline.guard_start, SEARCH_PACE)
+    expected = walk(twin, baseline.grid, baseline.guard_start, 200)[1:]
+
+    for cell in expected:
+        assert guard.step(rng, baseline.grid) == [cell]
+        assert guard.position == cell
+
+
+def test_search_does_not_use_rng():
+    """
+    Test that a search replays the same way whatever the rng, and draws nothing
+    from it, so the episode's other random draws are not shifted.
+    """
+    walks = []
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        before = rng.bit_generator.state
+        guard = Guard((0, 0), SEARCH_PACE)
+        guard.hear([(0, 7), (0, 2)])
+
+        walks.append(finish_search(rng, CORRIDOR, guard))
+        assert rng.bit_generator.state == before
+
+    assert walks[0] == walks[1] == walks[2]
+
+
+def test_alarm_under_a_patrolling_guard_is_reached_without_moving():
+    """
+    Test that an alarm going off under a patrolling guard is reached at once:
+    the guard does not move that step, and patrols again on the next.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 4), SEARCH_PACE)
+
+    guard.hear([(0, 4)])
+
+    assert guard.step(rng, CORRIDOR) == []
+    assert guard.position == (0, 4)
+    assert not guard.searching
+    assert guard.pace_index == 0
+    assert guard.step(rng, CORRIDOR) in ([(0, 3)], [(0, 5)])
+
+
+def test_reached_alarm_is_queued_again_on_a_new_alert():
+    """
+    Test that once an alarm has been reached, a new alert from it is queued
+    again, at the back.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 1), (0, 5)])
+    guard.step(rng, CORRIDOR)
+    guard.hear([(0, 1)])
+
+    assert guard.queue == deque([(0, 5), (0, 1)])
+
+
+def test_pace_restarts_at_1_after_a_search_that_ended_on_a_1_cell_step():
+    """
+    Test that the guard keeps the pace index search_step returns: a search that
+    ended on a 1-cell step would go on with 2 cells if the guard only counted
+    up, but the next search starts with 1.
+    """
+    rng = np.random.default_rng(0)
+    guard = Guard((0, 0), SEARCH_PACE)
+
+    guard.hear([(0, 1)])
+    assert guard.step(rng, CORRIDOR) == [(0, 1)]
+
+    guard.hear([(0, 6)])
+    assert guard.step(rng, CORRIDOR) == [(0, 2)]
+    assert guard.step(rng, CORRIDOR) == [(0, 3), (0, 4)]
+
+
+def test_unreachable_queued_alarm_raises():
+    """
+    Test that a queued alarm the guard cannot reach raises instead of hanging.
+    """
+    guard = Guard((0, 0), SEARCH_PACE)
+    guard.hear([(0, 2)])
+
+    with pytest.raises(ValueError):
+        guard.step(np.random.default_rng(0), SPLIT_GRID)
+
+
+def test_queue_on_real_maps_with_alarms(baseline):
+    """
+    Test the guard against Alarms on the baseline, the sample map and 30
+    generated maps. For QUEUE_TEST_STEPS steps, random alarms are TRIPped and
+    the guard hears Alarms.alerts, then steps. On every step:
+        - each cell is one legal step on from the last;
+        - alarms only leave the front of the queue, so they are reached oldest
+          first, and each one that leaves was stood on that step;
+        - the queue holds each alarm at most once, as Python ints, so it never
+          has more entries than the true state's queue slots.
+    Once the alerts stop, the guard reaches every queued alarm and patrols.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    grid_maps = [baseline, sample_map()] + [
+        generate_map(seed, **GEN_KWARGS) for seed in range(30)
+    ]
+
+    for index, grid_map in enumerate(grid_maps):
+        rng = np.random.default_rng(index)
+        trips = np.random.default_rng(1_000 + index)
+        radius = alarm_radius(
+            grid_map.width,
+            grid_map.height,
+            small=GEN_KWARGS["alarm_radius_small"],
+            large=GEN_KWARGS["alarm_radius_large"],
+            max_side=GEN_KWARGS["alarm_radius_max_side"],
+        )
+        alarms = Alarms(grid_map, radius)
+        guard = Guard(spawn_guard(rng, grid_map, D_MIN), SEARCH_PACE)
+
+        for _ in range(QUEUE_TEST_STEPS):
+            alarms.begin_step()
+            for alarm in trips.permutation(len(alarms.positions)):
+                if trips.random() < 0.1:
+                    alarms.trip(int(alarm))
+
+            guard.hear(alarms.alerts)
+            start, before = guard.position, list(guard.queue)
+            cells = guard.step(rng, grid_map.grid)
+            after = list(guard.queue)
+            walked = [start] + cells
+
+            assert all(is_step(grid_map.grid, a, b) for a, b in zip(walked, cells))
+            assert guard.position == walked[-1]
+
+            reached = before[: len(before) - len(after)]
+            assert after == before[len(reached) :], index
+            assert all(alarm in walked for alarm in reached), index
+
+            assert len(set(after)) == len(after) <= len(alarms.positions)
+            assert all(type(value) is int for cell in after for value in cell)
+
+        finish_search(rng, grid_map.grid, guard)
+        assert guard.pace_index == 0
+        assert len(guard.step(rng, grid_map.grid)) == 1

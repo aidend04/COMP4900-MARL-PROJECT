@@ -21,6 +21,13 @@ pytest only collects `tests/`.
 .\.venv\Scripts\python.exe -m pytest
 ```
 
+or
+
+```powershell
+pytest; black .; flake8
+```
+to get everything PR ready in one go once setup
+
 Run `black .` (without `--check`) to reformat before committing.
 
 ## Smoke run
