@@ -181,13 +181,13 @@ def search_path(
     start = int(start[0]), int(start[1])
     goal = int(goal[0]), int(goal[1])
 
-    if start == goal:
-        return []
-
     # A wall goal would still get distance 0, but no walkable neighbour leads
     # onto it, so the walk below would never end
     if not is_walkable(grid[goal]):
         raise ValueError(f"Goal {goal} is not walkable.")
+
+    if start == goal:
+        return []
 
     distances = bfs_distances(grid, goal)
 
