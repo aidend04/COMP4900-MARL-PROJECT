@@ -6,6 +6,7 @@ from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.frame import to_frame
 from heist_env.grid_map import parse_map
+from heist_env.radio import Message
 from heist_env.tiles import Tile
 
 # Where the 10x10 sample map's (0, 0) sits in the 16x12 frame: centred, with 1
@@ -169,6 +170,81 @@ def test_marks_never_fade(comm_map):
     assert comm_map.known_alarms == {HALL_ALARM}
     known = channel(comm_map.to_channels(None, None), "known_alarm")
     assert known[framed(HALL_ALARM)] == 1
+
+
+# Update from one step's reports
+
+NOTHING = (Message.NONE, None)
+
+
+def test_update_writes_both_lines(comm_map):
+    """
+    Test that update_from_reports reads both lines: an alarm report on the
+    thief line and a guard report on the hacker line in the same step.
+    """
+    comm_map.update_from_reports(
+        ((Message.REPORT_ALARM, HALL_ALARM), (Message.REPORT_GUARD, (4, 4)))
+    )
+
+    assert comm_map.known_alarms == {HALL_ALARM}
+    assert comm_map.guard_last_reported == (4, 4)
+
+
+def test_update_reads_the_hacker_line_for_alarms(comm_map):
+    """
+    Test that an alarm report on the hacker line marks the alarm too, and a
+    guard report on the thief line sets the guard.
+    """
+    comm_map.update_from_reports(
+        ((Message.REPORT_GUARD, (5, 6)), (Message.REPORT_ALARM, PAINTING))
+    )
+
+    assert comm_map.known_alarms == {PAINTING}
+    assert comm_map.guard_last_reported == (5, 6)
+
+
+def test_update_with_no_positions_changes_nothing(comm_map):
+    """
+    Test that reports with no position (nothing was visible) leave the map as
+    it was: no alarm marked, and the last guard position kept.
+    """
+    comm_map.write_guard((4, 4))
+    comm_map.update_from_reports(
+        ((Message.REPORT_ALARM, None), (Message.REPORT_GUARD, None))
+    )
+
+    assert comm_map.known_alarms == set()
+    assert comm_map.guard_last_reported == (4, 4)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [Message.NONE, Message.DROPPED, Message.REPORT_DONE],
+    ids=lambda message: message.name,
+)
+def test_update_ignores_other_messages(comm_map, message):
+    """
+    Test that a line holding anything but REPORT_ALARM or REPORT_GUARD changes
+    nothing, even with a position beside it.
+
+    Parameters:
+        comm_map: The communicator's starting map.
+        message: A message that is not an alarm or guard report.
+    """
+    comm_map.update_from_reports(((message, HALL_ALARM), (message, (4, 4))))
+
+    assert comm_map.known_alarms == set()
+    assert comm_map.guard_last_reported is None
+
+
+def test_update_with_nothing_received(comm_map):
+    """
+    Test that a step with nothing on either line changes nothing.
+    """
+    comm_map.update_from_reports((NOTHING, NOTHING))
+
+    assert comm_map.known_alarms == set()
+    assert comm_map.guard_last_reported is None
 
 
 # Read
