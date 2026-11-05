@@ -1,10 +1,10 @@
 from collections.abc import Mapping, Sequence
-from gymnasium import spaces
 from importlib import resources
-from typing import Optional
 from math import ceil
+from typing import Optional
 
 import gymnasium as gym
+from gymnasium import spaces
 import numpy as np
 
 from heist_env.actions import (
@@ -544,13 +544,6 @@ class HeistEnv(gym.Env):
 
             position = self._handle_report(received_message, agent)
 
-            # write the position to the communicator's map
-            match received_message:
-                case Message.REPORT_ALARM:
-                    self.comm_map.write_alarm(position)
-                case Message.REPORT_GUARD:
-                    self.comm_map.write_guard(position)
-
             match agent:
                 case Agent.THIEF:
                     communicator_rx_thief = (received_message, position)
@@ -574,6 +567,11 @@ class HeistEnv(gym.Env):
                     self.thief_line = (received_message, position)
                 case Agent.HACKER:
                     self.hacker_line = (received_message, position)
+
+        # Write the reports onto the communicator's map only now, after the
+        # instructions are filled, so an instruction sent this step uses the map
+        # from the start of the step (it learns from a report at t+1)
+        self.comm_map.update_from_reports(self.communicator_lines)
 
         # Update the metrics for sent and dropped messages
         for agent in (Agent.THIEF, Agent.HACKER, Agent.COMMUNICATOR):

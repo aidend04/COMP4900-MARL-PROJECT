@@ -520,6 +520,54 @@ def test_report_guard_sets_the_last_reported_position(env):
     )
 
 
+def test_go_alarm_on_the_step_of_the_report_has_no_position(env):
+    """
+    Test that the communicator learns of a reported alarm only at t+1: a
+    GO_ALARM sent on the same step as the thief's REPORT_ALARM (on the other
+    line, so no collision) carries no position, and one sent on the next step
+    carries the painting's alarm.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.thief_position = ABOVE_ZONE
+
+    obs, *_ = env.step((T.REPORT_ALARM, H.STAY, C.GO_ALARM_HACKER))
+
+    np.testing.assert_array_equal(
+        obs[Agent.HACKER][2], expected_slot(env, Message.GO_ALARM)
+    )
+    assert env.comm_map.known_alarms == {PAINTING}
+
+    obs, *_ = env.step((T.STAY, H.STAY, C.GO_ALARM_HACKER))
+
+    np.testing.assert_array_equal(
+        obs[Agent.HACKER][2], expected_slot(env, Message.GO_ALARM, PAINTING)
+    )
+
+
+def test_guard_warning_on_the_step_of_the_report_uses_the_old_position(env):
+    """
+    Test that a GUARD_WARNING sent on the same step as a REPORT_GUARD carries
+    the guard position the communicator had at the start of the step, not the
+    one just reported.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.comm_map.write_guard(FAR)
+    env.hacker_position = (2, 6)
+    env.guard.position = (2, 8)
+    freeze_guard(env)
+
+    obs, *_ = env.step((T.STAY, H.REPORT_GUARD, C.GUARD_WARNING_THIEF))
+
+    np.testing.assert_array_equal(
+        obs[Agent.THIEF][2], expected_slot(env, Message.GUARD_WARNING, FAR)
+    )
+    assert env.comm_map.guard_last_reported == (2, 8)
+
+
 def test_report_uses_positions_from_the_start_of_the_step(env):
     """
     Test that a message's position is filled in stage 2, from the positions at

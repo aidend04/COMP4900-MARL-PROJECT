@@ -4,6 +4,7 @@ import numpy as np
 
 from heist_env.frame import frame_offset, pad_to_frame, to_frame
 from heist_env.grid_map import GridMap
+from heist_env.radio import Message
 from heist_env.tiles import Tile
 
 # The communicator's 7 observation channels, in the order CLAUDE.md fixes
@@ -146,3 +147,28 @@ class CommunicatorMap:
             channels[channel["hacker"]][to_frame(hacker_position, self.offset)] = 1.0
 
         return channels
+
+    def update_from_reports(
+        self,
+        reports: Sequence[tuple[Message, Optional[tuple[int, int]]]],
+    ) -> None:
+        """
+        Write this step's delivered reports onto the map: a REPORT_ALARM with a
+        position marks that alarm, and a REPORT_GUARD with a position becomes the
+        guard's last reported position. Every other message changes nothing.
+
+        The environment calls this after it has filled in the communicator's
+        instructions for the step, so an instruction sent on the same step as a
+        report still uses the map from the start of the step.
+
+        Parameters:
+            reports: What the communicator received on each line this step, as
+                (message, position or None), thief line then hacker line.
+        """
+        for received_message, position in reports:
+            # write_alarm and write_guard ignore a report with no position
+            match received_message:
+                case Message.REPORT_ALARM:
+                    self.write_alarm(position)
+                case Message.REPORT_GUARD:
+                    self.write_guard(position)
