@@ -139,3 +139,9 @@ no_communication: false
 # [6.9]
 # Off; on only for the full-duplex ablation.
 full_duplex: false
+
+# --- Rendering -----------------------------------------------------------------
+
+# Write T, H and G on the thief, hacker and guard in rendered frames and videos.
+# Drawing only; the agents never see it. [2.13.3]
+render_letters: true
