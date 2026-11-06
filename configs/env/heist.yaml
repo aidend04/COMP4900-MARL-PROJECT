@@ -24,12 +24,15 @@ name: heist_env:Heist-v0
 # Fixed: must equal T_max on max_map_size, so update it if those keys change.
 time_limit: 432
 
-# Wrappers the codebase puts around the environment, by class name, from its
-# utils/wrappers.py. FlattenObservation turns each agent's observation tuple
-# (grid, scalars, message slots) into one flat vector, because the training
-# loop needs one array per agent. The networks get the same numbers either way.
+# Wrappers the codebase puts around the environment, in order.
+# FlattenObservation (the codebase's own, by class name) turns each agent's
+# observation tuple (grid, scalars, message slots) into one flat vector, because
+# the training loop needs one array per agent. The networks get the same numbers
+# either way. heist_env.metrics:HeistMetrics (ours, by "module:Class", change
+# 10.9) turns the last step's info["metrics"] into flat numbers the codebase's
+# CSV logger can average.
 # Fixed.
-wrappers: [FlattenObservation]
+wrappers: [FlattenObservation, "heist_env.metrics:HeistMetrics"]
 
 # --- Maps ----------------------------------------------------------------------
 

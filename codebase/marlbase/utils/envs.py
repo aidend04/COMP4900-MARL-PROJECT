@@ -2,6 +2,7 @@ from functools import partial
 import random
 
 import gymnasium as gym
+from gymnasium.envs.registration import load_env_creator
 from omegaconf import DictConfig
 
 from marlbase.utils import wrappers as mwrappers
@@ -46,11 +47,17 @@ def _make_parallel_envs(
             env = mwrappers.StandardiseReward(env)
         if wrappers is not None:
             for wrapper in wrappers:
-                wrapper = (
-                    getattr(mwrappers, wrapper)
-                    if hasattr(mwrappers, wrapper)
-                    else getattr(gym.wrappers, wrapper)
-                )
+                # Heist change 10.9: an entry like "module:Class" names a
+                # wrapper outside the codebase, loaded the way gymnasium loads
+                # an environment's entry point.
+                if ":" in wrapper:
+                    wrapper = load_env_creator(wrapper)
+                else:
+                    wrapper = (
+                        getattr(mwrappers, wrapper)
+                        if hasattr(mwrappers, wrapper)
+                        else getattr(gym.wrappers, wrapper)
+                    )
                 env = wrapper(env)
         env.reset(seed=seed)
         return env
@@ -101,11 +108,17 @@ def _make_env(
         env = mwrappers.StandardiseReward(env)
     if wrappers is not None:
         for wrapper in wrappers:
-            wrapper = (
-                getattr(mwrappers, wrapper)
-                if hasattr(mwrappers, wrapper)
-                else getattr(gym.wrappers, wrapper)
-            )
+            # Heist change 10.9: an entry like "module:Class" names a wrapper
+            # outside the codebase, loaded the way gymnasium loads an
+            # environment's entry point.
+            if ":" in wrapper:
+                wrapper = load_env_creator(wrapper)
+            else:
+                wrapper = (
+                    getattr(mwrappers, wrapper)
+                    if hasattr(mwrappers, wrapper)
+                    else getattr(gym.wrappers, wrapper)
+                )
             env = wrapper(env)
 
     env.reset(seed=seed)

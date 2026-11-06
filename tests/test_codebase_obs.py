@@ -48,7 +48,7 @@ def test_the_config_flattens_observations():
     """
     config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
 
-    assert config["wrappers"] == ["FlattenObservation"]
+    assert config["wrappers"][0] == "FlattenObservation"
 
 
 def test_each_agent_gets_one_flat_vector(codebase_env):

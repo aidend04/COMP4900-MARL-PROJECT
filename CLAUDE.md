@@ -222,6 +222,8 @@ Every step, for every agent:
 
 On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count), which is what the evaluation script reads.
 
+In training runs, the config's `heist_env.metrics:HeistMetrics` wrapper turns that last step's `info["metrics"]` into flat numbers under `heist/` keys (and drops `state` and `action_mask` from it), because the codebase's CSV logger can only average plain numbers. Every key is present in every episode; ratios such as steps to win or drop rate are worked out from the CSV (see `heist_env/metrics.py`). `gym.make("Heist-v0")` on its own is unchanged.
+
 ## Step order, episode end, rewards and time limit
 
 Every step runs the same 9 stages in order:
@@ -282,7 +284,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
 | `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
-| Codebase wrappers (`wrappers`) | `[FlattenObservation]`: each agent's observation tuple becomes one flat vector, as the training loop needs | Fixed |
+| Codebase wrappers (`wrappers`) | `[FlattenObservation, "heist_env.metrics:HeistMetrics"]`: each agent's observation tuple becomes one flat vector, as the training loop needs; the last step's metrics become flat numbers for the CSV log | Fixed |
 | Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5 |
 | Win reward (`rewards.win`) | +1 | — |
 | Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | — |
@@ -315,6 +317,7 @@ Changes we make inside the codebase:
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
 | 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
 | 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
+| 10.9 | `utils/envs.py` accepts a `module:Class` entry in the env `wrappers` list, so the config can add wrappers from `heist_env` |
 
 ## Learning approach
 
