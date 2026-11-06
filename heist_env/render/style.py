@@ -53,6 +53,12 @@ FIGURES = MappingProxyType(
 # in the guard's colour.
 SIGHT_LINE_WIDTH = 2
 
+# The thin border drawn around every cell of the frame, so the grid's shape is
+# easy to see (Ethan's review on #51). Light gray shows on white floor and on
+# black walls alike.
+GRID_LINE_COLOUR = "#D3D3D3"
+GRID_LINE_WIDTH = 1
+
 
 def zone_fill(state: AlarmState) -> tuple[int, int, int, int]:
     """

@@ -14,11 +14,13 @@ from heist_env.map_generator import generate_map
 from heist_env.render import (
     CELL_PIXELS,
     FIGURES,
+    GRID_LINE_COLOUR,
     PANEL_WIDTH,
     SIGHT_LINE_WIDTH,
     ZONE_NAMES,
     ZONE_SHADES,
     draw_grid,
+    draw_grid_lines,
     image_size,
     render_frame,
     shade_zones,
@@ -282,6 +284,71 @@ def test_cells_outside_every_zone_are_not_tinted(sample):
                 assert (square(image, (row, col)) == square(before, (row, col))).all()
 
 
+# Grid lines
+
+FRAME_HEIGHT_PIXELS = FRAME[1] * CELL_PIXELS
+
+
+def test_every_cell_edge_is_a_grid_line(sample):
+    """
+    Test that every cell of the frame, padding and walls included, has a light
+    gray line along its left and top edges, and the frame has one along its
+    right and bottom edges, over the zone tints too.
+    """
+    gray = rgb(GRID_LINE_COLOUR)
+    image = frame_of(sample)
+
+    for row in range(FRAME[1]):
+        for col in range(FRAME[0]):
+            top, left = row * CELL_PIXELS, col * CELL_PIXELS
+            middle = CELL_PIXELS // 2
+            assert (image[top, left + middle] == gray).all(), (row, col)
+            assert (image[top + middle, left] == gray).all(), (row, col)
+    assert (image[:FRAME_HEIGHT_PIXELS, FRAME_WIDTH_PIXELS - 1] == gray).all()
+    assert (image[FRAME_HEIGHT_PIXELS - 1, :FRAME_WIDTH_PIXELS] == gray).all()
+
+
+def test_grid_lines_leave_the_inside_of_each_cell(sample):
+    """
+    Test that the lines are one pixel wide: just inside each line, the cell
+    keeps its own tile colour. Zone cells are skipped, since they are tinted.
+    """
+    grid_map, alarms = sample
+    frame = pad_to_frame(grid_map.grid, FRAME)
+    tinted = {to_frame(cell, SMALL) for zone in alarms.zones for cell in zone}
+    image = frame_of(sample)
+
+    for (row, col), tile in np.ndenumerate(frame):
+        if (row, col) in tinted:
+            continue
+        inside = image[row * CELL_PIXELS + 1, col * CELL_PIXELS + 1]
+        assert (inside == rgb(GRID_COLOURS[tile])).all(), (row, col)
+
+
+def test_grid_lines_stay_out_of_the_panel(sample):
+    """
+    Test that the lines stop at the frame: the panel's first column of pixels
+    stays white.
+    """
+    image = frame_of(sample)
+
+    assert (image[:, FRAME_WIDTH_PIXELS] == 255).all()
+
+
+def test_the_sight_outline_goes_over_the_grid_lines(sample):
+    """
+    Test the drawing order: the guard's sight outline runs along grid lines,
+    and is drawn after them, so it shows in the guard's colour, not gray.
+    """
+    guard = (5, 5)
+    image = frame_of(sample, guard=guard)
+
+    # The guard sees the cell above it, whose top edge is the outline's top.
+    row, col = to_frame((guard[0] - 1, guard[1]), SMALL)
+    edge = image[row * CELL_PIXELS, col * CELL_PIXELS + CELL_PIXELS // 2]
+    assert (edge == rgb(FIGURES["guard"][1])).all()
+
+
 # Figures
 
 
@@ -301,10 +368,12 @@ def test_each_figure_is_a_disc_on_its_cell(sample, figure):
 def test_an_exited_agent_is_not_drawn(sample):
     """
     Test that agents with no position (exited) draw nothing anywhere: the
-    frame is exactly the tiles and the shaded zones.
+    frame is exactly the tiles, the shaded zones and the grid lines.
     """
     grid_map, alarms = sample
-    expected = draw_zones(grid_map.grid, alarms)
+    expected = Image.fromarray(draw_zones(grid_map.grid, alarms))
+    draw_grid_lines(ImageDraw.Draw(expected, "RGBA"), FRAME)
+    expected = np.asarray(expected)
 
     image = frame_of(sample, thief=None, hacker=None, guard=None)
 

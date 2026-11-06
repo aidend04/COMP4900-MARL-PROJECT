@@ -14,6 +14,8 @@ from heist_env.frame import pad_to_frame, to_frame
 from heist_env.render.style import (
     CELL_PIXELS,
     FIGURES,
+    GRID_LINE_COLOUR,
+    GRID_LINE_WIDTH,
     SIGHT_LINE_WIDTH,
     zone_fill,
 )
@@ -96,6 +98,50 @@ def shade_zones(
             # includes its last pixel, hence the - 1.
             box = [left, top, left + cell_pixels - 1, top + cell_pixels - 1]
             draw.rectangle(box, fill=fill)
+
+
+def draw_grid_lines(
+    draw: ImageDraw.ImageDraw,
+    max_map_size: Sequence[int],
+    cell_pixels: int = CELL_PIXELS,
+) -> None:
+    """
+    Draw a GRID_LINE_WIDTH line in GRID_LINE_COLOUR along every cell edge of
+    the frame, padding included, so each cell has a thin border and the grid's
+    shape is easy to see.
+
+    It is drawn after the zone shades, so the tint doesn't recolour the lines,
+    and before the guard's sight and the figures, which go on top.
+
+    Parameters:
+        draw: A Pillow ImageDraw on the whole image. Changed in place.
+        max_map_size: The padded frame as (width, height), from the config.
+        cell_pixels: Side of one cell, in pixels.
+    """
+    # The frame's size in pixels: one cell_pixels square per cell.
+    frame_width = max_map_size[0] * cell_pixels
+    frame_height = max_map_size[1] * cell_pixels
+
+    # One vertical line on the left edge of every column, plus one more for the
+    # right edge of the last column. That last one would be one pixel past the
+    # frame, in the panel, so min() pulls it back to the frame's last pixel.
+    for col in range(max_map_size[0] + 1):
+        x = min(col * cell_pixels, frame_width - 1)
+        draw.line(
+            [(x, 0), (x, frame_height - 1)],
+            fill=GRID_LINE_COLOUR,
+            width=GRID_LINE_WIDTH,
+        )
+
+    # The same for the rows: a horizontal line on the top edge of every row,
+    # plus one for the bottom edge of the last row.
+    for row in range(max_map_size[1] + 1):
+        y = min(row * cell_pixels, frame_height - 1)
+        draw.line(
+            [(0, y), (frame_width - 1, y)],
+            fill=GRID_LINE_COLOUR,
+            width=GRID_LINE_WIDTH,
+        )
 
 
 def draw_sight(

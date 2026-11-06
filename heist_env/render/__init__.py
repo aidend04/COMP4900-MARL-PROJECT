@@ -21,7 +21,8 @@ never needs Pillow.
 The code is split into four modules; import from here, not from them, so
 callers don't depend on the split:
     style: the sizes and colours of everything drawn, and image_size.
-    map_layer: the frame: tiles, zones, the guard's sight and the figures.
+    map_layer: the frame: tiles, zones, grid lines, the guard's sight and the
+        figures.
     panel: the timer and the legend right of the frame.
     image: render_frame, which puts the layers together.
 
@@ -33,6 +34,7 @@ from heist_env.render.image import render_frame
 from heist_env.render.map_layer import (
     draw_figures,
     draw_grid,
+    draw_grid_lines,
     draw_sight,
     shade_zones,
 )
@@ -40,6 +42,8 @@ from heist_env.render.panel import draw_panel
 from heist_env.render.style import (
     CELL_PIXELS,
     FIGURES,
+    GRID_LINE_COLOUR,
+    GRID_LINE_WIDTH,
     PANEL_WIDTH,
     SIGHT_LINE_WIDTH,
     ZONE_NAMES,
@@ -51,12 +55,15 @@ from heist_env.render.style import (
 __all__ = [
     "CELL_PIXELS",
     "FIGURES",
+    "GRID_LINE_COLOUR",
+    "GRID_LINE_WIDTH",
     "PANEL_WIDTH",
     "SIGHT_LINE_WIDTH",
     "ZONE_NAMES",
     "ZONE_SHADES",
     "draw_figures",
     "draw_grid",
+    "draw_grid_lines",
     "draw_panel",
     "draw_sight",
     "image_size",

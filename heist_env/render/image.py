@@ -16,6 +16,7 @@ from heist_env.render.map_layer import (
     draw_grid,
     draw_sight,
     shade_zones,
+    draw_grid_lines,
 )
 from heist_env.render.panel import draw_panel
 from heist_env.render.style import CELL_PIXELS, image_size
@@ -72,6 +73,11 @@ def render_frame(
 
     # The alarm zones, tinted by state over the tiles.
     shade_zones(draw, alarms, offset)
+
+    # A thin gray border around every cell, so the grid's shape is easy to
+    # see. After the zone shades, so the tint doesn't recolour the lines;
+    # before the guard's sight and the figures, which go on top of them.
+    draw_grid_lines(draw, max_map_size)
 
     # The outline of what the guard can see, drawn before the figures so the
     # discs sit on top of it. guard_sight is the catch check's own rule.
