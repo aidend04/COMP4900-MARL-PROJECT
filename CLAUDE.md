@@ -313,6 +313,7 @@ Changes we make inside the codebase:
 | 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
 | 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
+| 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
 
 ## Learning approach
 

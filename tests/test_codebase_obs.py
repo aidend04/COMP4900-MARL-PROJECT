@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import yaml
 from gymnasium import spaces
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
@@ -99,3 +99,59 @@ def test_the_training_loop_can_read_the_spaces(codebase_env):
     envs = gym.vector.SyncVectorEnv([lambda: codebase_env() for _ in range(2)])
 
     assert envs.observation_space[0].shape[0] == 2
+
+
+class FrameCounter:
+    """
+    Stands in for the codebase's VideoRecorder: counts the frames
+    record_episodes asks for, without drawing or saving them, so these tests
+    check only the observations. The last one made is kept in `last`.
+    """
+
+    last = None
+
+    def __init__(self, fps=30):
+        self.frames = 0
+        FrameCounter.last = self
+
+    def record_frame(self, env):
+        self.frames += 1
+
+    def save(self, filename):
+        pass
+
+
+def ia2c_network(env):
+    """
+    Return an untrained IA2C network for this environment, built from the
+    codebase's own ia2c.yaml the way ac/train.py builds it.
+    """
+    model = pytest.importorskip("marlbase.ac.model")
+    configs = Path(model.__file__).resolve().parents[1] / "configs" / "algorithm"
+    cfg = OmegaConf.load(configs / "ia2c.yaml").algorithm
+    return model.A2CNetwork(
+        env.observation_space,
+        env.action_space,
+        cfg,
+        cfg.model.actor,
+        cfg.model.critic,
+        "cpu",
+    )
+
+
+def test_codebase_videos_can_read_the_observations(codebase_env, monkeypatch):
+    """
+    Test the codebase's record_episodes (A2C and PPO) with a real IA2C network:
+    the thief's and hacker's flat observations are a different length from the
+    communicator's, and it must still act on them for every frame.
+    """
+    pytest.importorskip("torch")
+    train = pytest.importorskip("marlbase.ac.train")
+    monkeypatch.setattr(train, "VideoRecorder", FrameCounter)
+    env = codebase_env()
+    lengths = {len(vector) for vector in env.reset(seed=0)[0]}
+    assert len(lengths) == 2  # ground agents and communicator differ
+
+    train.record_episodes(env, ia2c_network(env), 50, "unused.mp4", "cpu")
+
+    assert FrameCounter.last.frames == 50
