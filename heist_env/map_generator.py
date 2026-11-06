@@ -5,7 +5,13 @@ from typing import Optional, Sequence
 import numpy as np
 
 from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
-from heist_env.grid_map import GridMap, bfs_distances, map_to_text, parse_map
+from heist_env.grid_map import (
+    GridMap,
+    all_walkable_reachable,
+    bfs_distances,
+    map_to_text,
+    parse_map,
+)
 from heist_env.guard import guard_spawn_cells
 from heist_env.tiles import Tile
 
@@ -126,23 +132,6 @@ def _place_entrance(
     grid[entrance] = Tile.ENTRANCE_EXIT
 
     return entrance
-
-
-def _all_floor_reachable(grid: np.ndarray, from_entrance: np.ndarray) -> bool:
-    """
-    Return whether every floor cell can be reached from the entrance.
-
-    Random interior walls can cut off pockets of floor. The guard patrols one
-    cell at a time, so it could never cover a cut-off floor cell.
-
-    Parameters:
-        grid: 2D array of Tile values.
-        from_entrance: BFS distances from the entrance, or -1 if unreachable.
-
-    Returns:
-        True if no floor cell has a distance of -1.
-    """
-    return not np.any((grid == Tile.FLOOR) & (from_entrance < 0))
 
 
 def _place_painting(
@@ -342,8 +331,8 @@ def generate_map(
             continue  # No valid entrance found, try again
 
         from_entrance = bfs_distances(grid, entrance)
-        if not _all_floor_reachable(grid, from_entrance):
-            continue  # Walls cut off some floor, try again
+        if not all_walkable_reachable(grid, from_entrance):
+            continue  # Walls cut off some walkable cells, try again
 
         painting = _place_painting(rng, grid, from_entrance, painting_min_distance)
         if painting is None:

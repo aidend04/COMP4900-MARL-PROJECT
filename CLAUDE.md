@@ -18,6 +18,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - Drawing always uses a 16x12 frame; smaller maps are padded. Padding is not walkable and exists only to fill the frame. A legend maps each colour to its cell type.
 - One entrance, on the border. It is also the only exit.
 - A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
+- Every walkable cell must be reachable from the entrance: walls may not cut off a pocket, which no agent could enter and the guard could never patrol. A map that fails is rejected (a random map is regenerated).
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
 - **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random. No two alarm zones may share a cell (the painting's alarm included); a map that breaks this is regenerated. `check_zones_disjoint` in `heist_env/alarms.py` checks it.
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
@@ -37,7 +38,7 @@ The baseline and evaluation maps are plain-text files in `heist_env/maps/`.
 - Blank lines before the first row or after the last are ignored. A blank line between rows is an error.
 - Files are read as UTF-8; a byte-order mark is allowed.
 - The painting's alarm is not drawn. The loader adds it on the `P` cell.
-- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, minimum distance) and rejects a map that breaks one.
+- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, every walkable cell reachable, minimum distance) and rejects a map that breaks one.
 
 ## Alarms, painting and line of sight
 

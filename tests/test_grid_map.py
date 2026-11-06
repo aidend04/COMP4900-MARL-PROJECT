@@ -6,12 +6,13 @@ from limits import LIMITS
 
 from heist_env.grid_map import (
     GridMap,
+    all_walkable_reachable,
     bfs_distances,
     load_baseline_map,
     load_map,
     parse_map,
 )
-from heist_env.tiles import Tile
+from heist_env.tiles import WALKABLE_TILES, Tile
 
 MIN_DISTANCE = LIMITS["painting_min_distance"]
 
@@ -219,6 +220,62 @@ def test_unreachable_painting_is_rejected():
 
     with pytest.raises(ValueError, match="cannot be reached"):
         parse_map("\n".join(lines), **LIMITS)
+
+
+# GOOD with walls around the cell at (3, 7), cutting it off from the rest of
+# the map. {} is the cell's character.
+POCKET = [
+    "##########",
+    "E........#",
+    "#......#.#",
+    "#.....#{}##",
+    "#......#.#",
+    "#........#",
+    "#........#",
+    "#........#",
+    "#.......P#",
+    "##########",
+]
+
+
+@pytest.mark.parametrize("char", [".", "A"], ids=["floor", "hall-alarm"])
+def test_a_cut_off_walkable_cell_is_rejected(char):
+    """
+    Test that a map with a walkable cell walled off from the entrance raises a
+    ValueError: a floor cell, and a hall alarm, which the old floor-only check
+    let through.
+    """
+    text = "\n".join(POCKET).format(char)
+
+    with pytest.raises(ValueError, match="walkable cell cannot be reached"):
+        parse_map(text, **LIMITS)
+
+
+def test_a_cut_off_wall_is_allowed():
+    """
+    Test that walls can enclose a cell that is itself wall: only walkable
+    cells have to be reachable.
+    """
+    grid_map = parse_map("\n".join(POCKET).format("#"), **LIMITS)
+
+    assert grid_map.grid[3, 7] == Tile.WALL
+
+
+@pytest.mark.parametrize("tile", sorted(WALKABLE_TILES), ids=lambda t: t.name)
+def test_all_walkable_reachable_flags_each_walkable_tile(tile):
+    """
+    Test that all_walkable_reachable is False when a cell of any walkable type
+    has a distance of -1, and True when that cell is wall or padding.
+    """
+    grid = np.full((2, 2), Tile.FLOOR, dtype=np.int8)
+    distances = np.array([[0, 1], [1, -1]])
+
+    grid[1, 1] = tile
+    assert not all_walkable_reachable(grid, distances)
+
+    for blocked in (Tile.WALL, Tile.PADDING):
+        grid[1, 1] = blocked
+        assert all_walkable_reachable(grid, distances)
 
 
 def test_painting_too_close_is_rejected():

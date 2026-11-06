@@ -141,6 +141,37 @@ def bfs_distances(grid: np.ndarray, start: tuple[int, int]) -> np.ndarray:
     return distances
 
 
+def all_walkable_reachable(grid: np.ndarray, from_entrance: np.ndarray) -> bool:
+    """
+    Return whether every walkable cell (floor, the entrance, the painting and
+    hall alarms) can be reached from the entrance.
+
+    Walls can cut off pockets of floor. The guard patrols one cell at a time,
+    so it could never cover a cut-off floor cell, and no agent could ever get
+    there either. parse_map rejects such a map, and the random map generator
+    uses this to throw one away.
+
+    Moved here from map_generator.py, where it was _all_floor_reachable and
+    checked floor cells only. That was enough for the generator, which calls
+    it before the painting and alarms are placed, but a map file can cut off a
+    hall alarm or other walkable cell too. It lives here so parse_map can use
+    it: map_generator.py imports this file, so the other way round would be a
+    circular import.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
+
+    Returns:
+        True if no walkable cell has a distance of -1.
+    """
+    # is_walkable checks one tile at a time, so np.vectorize runs it on every
+    # cell and gives back a True/False grid: True where a cell is walkable.
+    # The map fails if any cell is both walkable and unreachable (-1).
+    walkable = np.vectorize(is_walkable)(grid)
+    return not np.any(walkable & (from_entrance < 0))
+
+
 def furthest_floor_cell(
     grid: np.ndarray, from_entrance: np.ndarray, from_painting: np.ndarray
 ) -> Optional[tuple[int, int]]:
@@ -304,6 +335,11 @@ def parse_map(
 
     if painting_distance < 0:
         raise ValueError("the painting cannot be reached from the entrance")
+
+    # Every walkable cell must be reachable too: walls may not cut off a
+    # pocket that no agent could enter and the guard could never patrol.
+    if not all_walkable_reachable(grid, from_entrance):
+        raise ValueError("a walkable cell cannot be reached from the entrance")
 
     if painting_distance < painting_min_distance:
         raise ValueError(
