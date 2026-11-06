@@ -312,6 +312,7 @@ Changes we make inside the codebase:
 | 10.3 | Turn off the time-limit wrapper; the environment ends at `T_max` |
 | 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
+| 10.7 | `record_episodes` (A2C and QMIX) saves videos at the environment's `render_fps` instead of the recorder's default 30 |
 
 ## Learning approach
 

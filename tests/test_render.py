@@ -1,3 +1,4 @@
+import gymnasium as gym
 import numpy as np
 import pytest
 from limits import GEN_KWARGS, LIMITS
@@ -674,3 +675,63 @@ def test_render_skips_an_agent_that_has_exited(make_env):
     row, col = to_frame(env.grid_map.entrance, offset)
     middle = image[row * CELL_PIXELS + 16, col * CELL_PIXELS + 16]
     assert (middle == rgb(FIGURES["hacker"][1])).all()
+
+
+# Videos through the codebase (change 10.7)
+
+
+class NoMasks(gym.Wrapper):
+    """
+    Drop info["action_mask"] at reset. The codebase's record_episodes turns
+    the masks into one tensor, which needs them all the same length; padding
+    them is a separate change, and these tests only need the reset path.
+    """
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        info.pop("action_mask")
+        return obs, info
+
+
+class NoModel:
+    """
+    Stands in for the trained network. With one timestep, record_episodes
+    only resets and records the first frame, so it never asks for actions.
+    """
+
+    def init_actor_hiddens(self, batch_size):
+        return None
+
+    def init_hiddens(self, batch_size):
+        return None
+
+
+@pytest.mark.parametrize("algorithm", ["ac", "dqn"])
+def test_codebase_videos_play_at_render_fps(make_env, monkeypatch, tmp_path, algorithm):
+    """
+    Test that the codebase's own record_episodes (A2C/PPO in ac, QMIX in dqn)
+    saves the video at the environment's render_fps, 4, not the recorder's
+    default of 30, and that the frames it saves are this renderer's images.
+    """
+    pytest.importorskip("torch")
+    pytest.importorskip("hydra")
+    train = pytest.importorskip(f"marlbase.{algorithm}.train")
+    video = pytest.importorskip("marlbase.utils.video")
+
+    # Catch what the recorder hands to imageio instead of writing a file.
+    saved = {}
+
+    def mimsave(path, frames, fps):
+        saved.update(path=path, frames=frames, fps=fps)
+
+    monkeypatch.setattr(video.imageio, "mimsave", mimsave)
+
+    env = NoMasks(make_env(render_mode="rgb_array"))
+    extra = {"epsilon": 0.0} if algorithm == "dqn" else {}
+    path = tmp_path / "videos" / "step-0.mp4"
+    train.record_episodes(env, NoModel(), 1, path, "cpu", **extra)
+
+    assert saved["path"] == str(path)
+    assert saved["fps"] == env.unwrapped.metadata["render_fps"] == 4
+    assert len(saved["frames"]) == 1
+    assert saved["frames"][0].shape == image_size(FRAME) + (3,)
