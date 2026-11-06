@@ -3,7 +3,7 @@ import pytest
 
 from heist_env.actions import CommunicatorAction, HackerAction, MOVES, ThiefAction
 from heist_env.agents import Agent
-from heist_env.masks import action_masks
+from heist_env.masks import MASK_LENGTH, action_masks, pad_masks
 from heist_env.radio import HACKER_MESSAGES, THIEF_MESSAGES
 
 PAINTING = (5, 5)
@@ -196,3 +196,79 @@ def test_no_communication_masks_every_message_action():
 
     # Moves are unaffected.
     assert all(thief[a] and hacker[a] for a in MOVES)
+
+
+# Padding for the codebase (change 10.6)
+
+
+def test_mask_length_is_the_largest_action_set():
+    """
+    Test that masks are padded to 12, the hacker's action count, the largest
+    of the three.
+    """
+    assert MASK_LENGTH == len(HackerAction) == 12
+
+
+def test_pad_masks_makes_every_mask_the_same_length():
+    """
+    Test that the thief's and communicator's 10 entries and the hacker's 12
+    all come back 12 long, as booleans, so np.stack can join them.
+    """
+    padded = pad_masks(masks())
+
+    assert [len(mask) for mask in padded] == [12, 12, 12]
+    assert all(mask.dtype == bool for mask in padded)
+    assert np.stack(padded).shape == (3, 12)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{}, {"thief_position": PAINTING}, {"holding": True}, {"no_communication": True}],
+    ids=["default", "thief-on-painting", "holding", "no-communication"],
+)
+def test_pad_masks_keeps_every_real_entry_and_pads_with_false(changes):
+    """
+    Test that each padded mask starts with the agent's own mask unchanged and
+    ends in False, so the padding never points at a valid action.
+    """
+    original = masks(**changes)
+
+    padded = pad_masks(original)
+
+    for mask, own in zip(padded, original):
+        assert np.array_equal(mask[: len(own)], own)
+        assert not mask[len(own) :].any()
+
+
+def test_pad_masks_does_not_change_its_input():
+    """
+    Test that the masks passed in keep their own lengths and values: padding
+    builds new arrays.
+    """
+    original = masks()
+    copies = [mask.copy() for mask in original]
+
+    padded = pad_masks(original)
+
+    assert [len(mask) for mask in original] == [10, 12, 10]
+    for mask, copy, new in zip(original, copies, padded):
+        assert np.array_equal(mask, copy)
+        assert new is not mask
+
+
+def test_pad_masks_to_another_length():
+    """
+    Test that the length can be set: a mask of 3 padded to 5 gains 2 False.
+    """
+    (padded,) = pad_masks([np.array([True, False, True])], length=5)
+
+    assert padded.tolist() == [True, False, True, False, False]
+
+
+def test_pad_masks_rejects_a_mask_longer_than_the_length():
+    """
+    Test that padding never cuts real actions off: a mask longer than the
+    length is an error.
+    """
+    with pytest.raises(ValueError, match="longer"):
+        pad_masks([np.ones(13, dtype=bool)])

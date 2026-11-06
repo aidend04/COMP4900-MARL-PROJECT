@@ -112,6 +112,10 @@ def test_observation_space_contains_real_observations(env):
         env.min_map_size,
         env.max_map_size,
         env.n_max_hall_alarms,
+        env.alarm_radius_small,
+        env.alarm_radius_large,
+        env.alarm_radius_max_side,
+        env.guard_spawn_min_distance,
     )
     radius = alarm_radius(
         grid_map.width,

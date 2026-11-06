@@ -183,7 +183,7 @@ def test_step_returns_the_gymnasium_tuple(wrapped):
     assert isinstance(rewards, list) and len(rewards) == 3
     assert all(type(reward) is float for reward in rewards)
     assert terminated is False and truncated is False
-    assert [len(mask) for mask in info["action_mask"]] == [10, 12, 10]
+    assert [len(mask) for mask in info["action_mask"]] == [12, 12, 12]
     assert info["state"].shape == (
         true_state_size(env.max_map_size, env.n_max_hall_alarms),
     )

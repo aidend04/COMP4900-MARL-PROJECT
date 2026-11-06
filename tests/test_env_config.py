@@ -16,14 +16,14 @@ MAP_KEYS = (
     "min_map_size",
     "max_map_size",
     "n_max_hall_alarms",
+    "alarm_radius_small",
+    "alarm_radius_large",
+    "alarm_radius_max_side",
+    "guard_spawn_min_distance",
 )
 
 # The config keys generate_map takes, by the same names.
 GENERATOR_KEYS = MAP_KEYS + (
-    "guard_spawn_min_distance",
-    "alarm_radius_small",
-    "alarm_radius_large",
-    "alarm_radius_max_side",
     "max_wall_density",
     "map_generation_attempts",
 )
@@ -40,7 +40,8 @@ def config():
 def test_config_has_every_environment_key(config):
     """
     Test that the config holds every environment value from the spec's
-    configuration table, plus the codebase's name and time_limit keys.
+    configuration table, plus the codebase's name, time_limit and wrappers
+    keys.
 
     Parameters:
         config: The loaded config.
@@ -48,6 +49,7 @@ def test_config_has_every_environment_key(config):
     expected = {
         "name",
         "time_limit",
+        "wrappers",
         "map",
         "min_map_size",
         "max_map_size",

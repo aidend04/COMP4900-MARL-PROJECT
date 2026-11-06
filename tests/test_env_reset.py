@@ -73,7 +73,8 @@ def named_map(monkeypatch, tmp_path):
 def test_reset_returns_observations_and_info(make_env):
     """
     Test that reset returns (observations, info): the observations fit the
-    observation space, and info holds one mask per agent and the true state.
+    observation space, and info holds one mask per agent, each padded to 12,
+    and the true state.
 
     Parameters:
         make_env: The environment factory.
@@ -84,7 +85,7 @@ def test_reset_returns_observations_and_info(make_env):
 
     assert isinstance(obs, tuple)
     assert unwrapped.observation_space.contains(obs)
-    assert [len(mask) for mask in info["action_mask"]] == [10, 12, 10]
+    assert [len(mask) for mask in info["action_mask"]] == [12, 12, 12]
     assert info["state"].shape == (
         true_state_size(unwrapped.max_map_size, unwrapped.n_max_hall_alarms),
     )
@@ -359,7 +360,7 @@ def test_first_masks(make_env):
     """
     Test the first masks: both ground agents start on the exit, so EXIT is
     valid, while STEAL, HACK, RELEASE and TRIP are not. Every communicator
-    action is valid.
+    action is valid, and only its 2 padding entries are False.
 
     Parameters:
         make_env: The environment factory.
@@ -373,7 +374,8 @@ def test_first_masks(make_env):
     assert not hacker[HackerAction.HACK]
     assert not hacker[HackerAction.RELEASE]
     assert not hacker[HackerAction.TRIP]
-    assert communicator.all()
+    assert communicator[: len(CommunicatorAction)].all()
+    assert not communicator[len(CommunicatorAction) :].any()
 
 
 def test_no_communication_masks_at_reset(make_env):

@@ -18,6 +18,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - Drawing always uses a 16x12 frame; smaller maps are padded. Padding is not walkable and exists only to fill the frame. A legend maps each colour to its cell type.
 - One entrance, on the border. It is also the only exit.
 - A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
+- Every walkable cell must be reachable from the entrance: walls may not cut off a pocket, which no agent could enter and the guard could never patrol. A map that fails is rejected (a random map is regenerated).
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
 - **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random. No two alarm zones may share a cell (the painting's alarm included); a map that breaks this is regenerated. `check_zones_disjoint` in `heist_env/alarms.py` checks it.
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
@@ -37,7 +38,7 @@ The baseline and evaluation maps are plain-text files in `heist_env/maps/`.
 - Blank lines before the first row or after the last are ignored. A blank line between rows is an error.
 - Files are read as UTF-8; a byte-order mark is allowed.
 - The painting's alarm is not drawn. The loader adds it on the `P` cell.
-- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, minimum distance) and rejects a map that breaks one.
+- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, every walkable cell reachable, minimum distance, no two alarm zones overlapping, at least one guard spawn cell) and rejects a map that breaks one. It takes the config's `alarm_radius_*` keys for the zone check and `guard_spawn_min_distance` for the spawn check.
 
 ## Alarms, painting and line of sight
 
@@ -99,7 +100,7 @@ Action rules and masks:
 - TRIP: hacker only, only inside an alarm zone, only while not holding.
 - GO_ALARM exists for the hacker only, so the thief never receives it.
 - After a safe exit (after the steal), the agent leaves the grid, cannot come back, and can no longer move or use the radio. Its mask keeps only STAY, a no-op, because a mask with no valid action breaks the policy's sampling.
-- The environment returns each agent's mask in `info["action_mask"]` every step.
+- The environment returns each agent's mask in `info["action_mask"]` every step. Each mask is padded with False to 12, the hacker's action count, because the codebase stacks the three masks into one array (change 10.6). The thief's and the communicator's entries 10 and 11 are always False.
 
 ### Action IDs
 
@@ -216,10 +217,12 @@ Written out so both sessions build the same tensors.
 
 Every step, for every agent:
 
-- `info["action_mask"]`: that agent's mask over its own action set.
+- `info["action_mask"]`: that agent's mask over its own action set, padded with False to 12 (see Action rules and masks).
 - `info["state"]`: the true state above, for the critics during training only.
 
 On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count), which is what the evaluation script reads.
+
+In training runs, the config's `heist_env.metrics:HeistMetrics` wrapper turns that last step's `info["metrics"]` into flat numbers under `heist/` keys (and drops `state` and `action_mask` from it), because the codebase's CSV logger can only average plain numbers. Every key is present in every episode; ratios such as steps to win or drop rate are worked out from the CSV (see `heist_env/metrics.py`). `gym.make("Heist-v0")` on its own is unchanged.
 
 ## Step order, episode end, rewards and time limit
 
@@ -261,7 +264,7 @@ The codebase still needs its own `time_limit` key: `run.py` refuses to start wit
 
 Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
 
-The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name` and `time_limit` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
+The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
@@ -281,6 +284,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
 | `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
+| Codebase wrappers (`wrappers`) | `[FlattenObservation, "heist_env.metrics:HeistMetrics"]`: each agent's observation tuple becomes one flat vector, as the training loop needs; the last step's metrics become flat numbers for the CSV log | Fixed |
 | Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5 |
 | Win reward (`rewards.win`) | +1 | — |
 | Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | — |
@@ -312,7 +316,10 @@ Changes we make inside the codebase:
 | 10.3 | Turn off the time-limit wrapper; the environment ends at `T_max` |
 | 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
+| 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
 | 10.7 | `record_episodes` (A2C and QMIX) saves videos at the environment's `render_fps` instead of the recorder's default 30 |
+| 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
+| 10.9 | `utils/envs.py` accepts a `module:Class` entry in the env `wrappers` list, so the config can add wrappers from `heist_env` |
 
 ## Learning approach
 

@@ -138,9 +138,13 @@ def record_episodes(env, model, n_timesteps, path, device):
             done = False
         else:
             with torch.no_grad():
-                obss = torch.tensor(obss, dtype=torch.float32, device=device).unsqueeze(
-                    1
-                )
+                # Heist change 10.8: the agents' observations can differ in
+                # length, so they can't be one tensor. Make one tensor per
+                # agent, each a batch of 1, as the training loop does.
+                obss = [
+                    torch.tensor(o, dtype=torch.float32, device=device).unsqueeze(0)
+                    for o in obss
+                ]
                 actions, hiddens = model.act(obss, hiddens, action_mask)
                 obss, _, done, truncated, info = env.step([a.item() for a in actions])
                 if "action_mask" in info:
