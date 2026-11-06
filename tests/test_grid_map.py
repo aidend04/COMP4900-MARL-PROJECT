@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from limits import LIMITS
+from sample_map import NO_SPAWN_MAP
 
 from heist_env.grid_map import (
     GridMap,
@@ -492,3 +493,46 @@ def test_load_map_rejects_overlapping_zones(tmp_path):
 
     with pytest.raises(ValueError, match="overlap"):
         load_map(path, **LIMITS)
+
+
+# The guard needs a spawn cell
+
+# NO_SPAWN_MAP's painting is 8 steps from its entrance, so it needs this lower
+# painting distance to load at all.
+NO_SPAWN_LIMITS = dict(LIMITS, painting_min_distance=8)
+
+
+def test_a_map_with_no_guard_spawn_cell_is_rejected():
+    """
+    Test that parse_map rejects the review's example map when no floor cell is
+    guard_spawn_min_distance (8) steps from the entrance, and that the message
+    names the config key to change.
+    """
+    limits = dict(NO_SPAWN_LIMITS, guard_spawn_min_distance=8)
+
+    with pytest.raises(ValueError, match="guard_spawn_min_distance = 8"):
+        parse_map("\n".join(NO_SPAWN_MAP), **limits)
+
+
+@pytest.mark.parametrize("distance", [6, 7], ids=["two-cells", "one-cell"])
+def test_a_map_with_a_guard_spawn_cell_loads(distance):
+    """
+    Test that the same map loads when D_min leaves it two spawn cells (6) or
+    exactly one (7): any spawn cell is enough.
+    """
+    limits = dict(NO_SPAWN_LIMITS, guard_spawn_min_distance=distance)
+
+    assert parse_map("\n".join(NO_SPAWN_MAP), **limits).painting == (1, 8)
+
+
+def test_load_map_rejects_a_map_with_no_guard_spawn_cell(tmp_path):
+    """
+    Test Ethan's request: load_map itself rejects such a file, instead of the
+    file loading and failing later when the guard spawns at reset.
+    """
+    path = tmp_path / "map.txt"
+    path.write_text("\n".join(NO_SPAWN_MAP))
+    limits = dict(NO_SPAWN_LIMITS, guard_spawn_min_distance=8)
+
+    with pytest.raises(ValueError, match="no guard spawn cell"):
+        load_map(path, **limits)

@@ -272,6 +272,7 @@ def parse_map(
     alarm_radius_small: int,
     alarm_radius_large: int,
     alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Build a GridMap from map-file text, checking every map rule.
@@ -285,6 +286,8 @@ def parse_map(
         alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
             config's zone radius keys, which give this map's zone radius
             through alarm_radius, for the zone-overlap check.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard may spawn on. The map needs at least one.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -383,6 +386,22 @@ def parse_map(
     zones = [alarm_zone(grid, alarm, radius) for alarm in (painting, *hall_alarms)]
     check_zones_disjoint(zones)
 
+    # The guard needs at least one floor cell to spawn on, far enough from the
+    # entrance. This uses Ethan's guard_spawn_cells, imported here for the same
+    # reason as the alarms import above: guard.py imports this file.
+    from heist_env.guard import guard_spawn_cells
+
+    # guard_spawn_cells gives an array with one (row, col) per spawn cell. Use
+    # len() to see if it is empty: `not` on a numpy array with more than one
+    # number raises an error instead of answering.
+    spawn_cells = guard_spawn_cells(grid, from_entrance, guard_spawn_min_distance)
+    if len(spawn_cells) == 0:
+        raise ValueError(
+            "the map has no guard spawn cell: no floor cell is at least "
+            f"guard_spawn_min_distance = {guard_spawn_min_distance} steps from "
+            "the entrance"
+        )
+
     grid.flags.writeable = False
 
     return GridMap(grid, entrance, painting, (painting, *hall_alarms))
@@ -397,6 +416,7 @@ def load_map(
     alarm_radius_small: int,
     alarm_radius_large: int,
     alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Load a map file from disk.
@@ -410,6 +430,8 @@ def load_map(
         alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
             config's zone radius keys, which give this map's zone radius
             through alarm_radius, for the zone-overlap check.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard may spawn on. The map needs at least one.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -429,6 +451,7 @@ def load_map(
         alarm_radius_small,
         alarm_radius_large,
         alarm_radius_max_side,
+        guard_spawn_min_distance,
     )
 
 
@@ -440,6 +463,7 @@ def load_baseline_map(
     alarm_radius_small: int,
     alarm_radius_large: int,
     alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Load the fixed 10x10 baseline map that ships with the package.
@@ -455,6 +479,8 @@ def load_baseline_map(
         alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
             config's zone radius keys, which give this map's zone radius
             through alarm_radius, for the zone-overlap check.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard may spawn on. The map needs at least one.
 
     Returns:
         A GridMap object representing the parsed baseline map.
@@ -472,6 +498,7 @@ def load_baseline_map(
         alarm_radius_small,
         alarm_radius_large,
         alarm_radius_max_side,
+        guard_spawn_min_distance,
     )
 
 
@@ -484,6 +511,7 @@ def _load_baseline_map(
     alarm_radius_small: int,
     alarm_radius_large: int,
     alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
     text = baseline.read_text(encoding="utf-8-sig")
@@ -496,6 +524,7 @@ def _load_baseline_map(
         alarm_radius_small,
         alarm_radius_large,
         alarm_radius_max_side,
+        guard_spawn_min_distance,
     )
 
     # Only the baseline map has a fixed guard start: the floor cell furthest from

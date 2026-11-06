@@ -12,7 +12,6 @@ from heist_env.grid_map import (
     map_to_text,
     parse_map,
 )
-from heist_env.guard import guard_spawn_cells
 from heist_env.tiles import Tile
 
 
@@ -227,6 +226,7 @@ def _validate_map(
     alarm_radius_small: int,
     alarm_radius_large: int,
     alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Check a generated grid with the loader, which checks every map rule,
@@ -240,6 +240,7 @@ def _validate_map(
         n_max_hall_alarms: Most hall alarms on a map.
         alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
             config's zone radius keys, passed on to parse_map.
+        guard_spawn_min_distance: D_min, passed on to parse_map.
 
     Returns:
         The GridMap built by parse_map.
@@ -256,6 +257,7 @@ def _validate_map(
         alarm_radius_small=alarm_radius_small,
         alarm_radius_large=alarm_radius_large,
         alarm_radius_max_side=alarm_radius_max_side,
+        guard_spawn_min_distance=guard_spawn_min_distance,
     )
 
 
@@ -353,15 +355,6 @@ def generate_map(
             n_max_hall_alarms,
         )
 
-        spawn_cells = guard_spawn_cells(
-            grid,
-            from_entrance,
-            guard_spawn_min_distance,
-        )
-
-        if len(spawn_cells) == 0:
-            continue
-
         try:
             return _validate_map(
                 grid,
@@ -372,6 +365,7 @@ def generate_map(
                 alarm_radius_small=alarm_radius_small,
                 alarm_radius_large=alarm_radius_large,
                 alarm_radius_max_side=alarm_radius_max_side,
+                guard_spawn_min_distance=guard_spawn_min_distance,
             )
         except ValueError:
             continue  # Invalid map, try again

@@ -38,7 +38,7 @@ The baseline and evaluation maps are plain-text files in `heist_env/maps/`.
 - Blank lines before the first row or after the last are ignored. A blank line between rows is an error.
 - Files are read as UTF-8; a byte-order mark is allowed.
 - The painting's alarm is not drawn. The loader adds it on the `P` cell.
-- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, every walkable cell reachable, minimum distance, no two alarm zones overlapping) and rejects a map that breaks one. It takes the config's `alarm_radius_*` keys for the zone check.
+- The loader checks every map rule above (size, one entrance on the border, one painting, reachable, every walkable cell reachable, minimum distance, no two alarm zones overlapping, at least one guard spawn cell) and rejects a map that breaks one. It takes the config's `alarm_radius_*` keys for the zone check and `guard_spawn_min_distance` for the spawn check.
 
 ## Alarms, painting and line of sight
 

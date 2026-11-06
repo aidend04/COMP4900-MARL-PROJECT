@@ -267,6 +267,7 @@ class HeistEnv(gym.Env):
                 alarm_radius_small=self.alarm_radius_small,
                 alarm_radius_large=self.alarm_radius_large,
                 alarm_radius_max_side=self.alarm_radius_max_side,
+                guard_spawn_min_distance=self.guard_spawn_min_distance,
             )
         else:
             # Load the named map from heist_env.maps like load_baseline_map()
@@ -281,6 +282,7 @@ class HeistEnv(gym.Env):
                     alarm_radius_small=self.alarm_radius_small,
                     alarm_radius_large=self.alarm_radius_large,
                     alarm_radius_max_side=self.alarm_radius_max_side,
+                    guard_spawn_min_distance=self.guard_spawn_min_distance,
                 )
 
         return grid_map
