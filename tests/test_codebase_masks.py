@@ -7,10 +7,12 @@ The get_dist tests need torch and the codebase (marlbase) installed. They are
 skipped where those are missing, so the rest of the suite runs without them.
 """
 
+from pathlib import Path
+
 import gymnasium as gym
 import numpy as np
 import pytest
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
 
@@ -141,3 +143,55 @@ def test_get_dist_works_on_a_training_batch(get_dist):
         assert probs.shape == (steps, n_envs, own)
         assert (probs[..., 0] == 0).all()
         assert (probs[..., 1:] > 0).all()
+
+
+@pytest.mark.parametrize("map_name", [None, "baseline"], ids=["random", "baseline"])
+def test_a_codebase_policy_never_picks_a_masked_action(make_env, map_name):
+    """
+    Test card 3.4's done-when: over 1,000 steps of an untrained IA2C network
+    acting through the codebase (a random policy), no agent ever picks an
+    action its mask rules out. A holding hacker only ever picks HACK or
+    RELEASE, so a frozen hacker never moves; the run must reach that state.
+    """
+    torch = pytest.importorskip("torch")
+    model = pytest.importorskip("marlbase.ac.model")
+    wrappers = pytest.importorskip("marlbase.utils.wrappers")
+
+    # The codebase's training loop needs one flat vector per agent.
+    env = wrappers.FlattenObservation(make_env(map=map_name))
+    configs = Path(model.__file__).resolve().parents[1] / "configs" / "algorithm"
+    cfg = OmegaConf.load(configs / "ia2c.yaml").algorithm
+    torch.manual_seed(0)
+    network = model.A2CNetwork(
+        env.observation_space,
+        env.action_space,
+        cfg,
+        cfg.model.actor,
+        cfg.model.critic,
+        "cpu",
+    )
+
+    obs, info = env.reset(seed=0)
+    hiddens = network.init_actor_hiddens(1)
+    holding_steps = 0
+    for _ in range(1000):
+        # The masks and observations in the shapes ac/train.py gives model.act:
+        # (agents, 1 environment, 12) and one (1, length) tensor per agent.
+        masks = torch.tensor(np.stack(info["action_mask"]), dtype=torch.float32)
+        inputs = [torch.tensor(o, dtype=torch.float32).unsqueeze(0) for o in obs]
+        with torch.no_grad():
+            chosen, hiddens = network.act(inputs, hiddens, masks.unsqueeze(1))
+        actions = [int(action.item()) for action in chosen]
+
+        for mask, action in zip(info["action_mask"], actions):
+            assert mask[action], (actions, info["action_mask"])
+        if env.unwrapped.alarms.held is not None:
+            holding_steps += 1
+            assert actions[1] in (HackerAction.HACK, HackerAction.RELEASE)
+
+        obs, _, terminated, truncated, info = env.step(actions)
+        if terminated or truncated:
+            obs, info = env.reset()
+            hiddens = network.init_actor_hiddens(1)
+
+    assert holding_steps > 0
