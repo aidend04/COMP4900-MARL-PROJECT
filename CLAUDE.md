@@ -291,6 +291,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | — |
 | No-communication switch (`no_communication`) | off | on for its ablation |
 | Full-duplex switch (`full_duplex`) | off | on for its ablation |
+| Letters on the agents in rendered frames (`render_letters`) | on | Drawing only |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
 | Seeds per configuration | 5 | Fixed |
 | Evaluation episodes per seed per map | 500 | Fixed |
@@ -301,7 +302,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 The learning side is the **MARL book's codebase** (Albrecht, Christianos & Schäfer, 2024), forked into the project and cited in the README and the report. We take it as it comes: IA2C, MAA2C, MAPPO and QMIX, Hydra configs, CSV or Weights & Biases logging, checkpoints, the evaluation script, and imageio video.
 
 - **Environment API**: Gymnasium, below 1.0 as the codebase pins it, written in the codebase's style: tuple observation spaces, a list of rewards (one per agent), and masks in `info["action_mask"]`.
-- **Libraries**: Python 3.12.10, numpy, Black, flake8, pytest (required). Optional: pygame-ce (live window) and scipy. **Not used: PettingZoo.**
+- **Libraries**: Python 3.12.10, numpy, Black, flake8, pytest (required). Optional: Pillow (drawing frames for `render()` and videos; the `render` extra, and the codebase installs it through imageio), pygame-ce (live window) and scipy. **Not used: PettingZoo.**
 - **Compute**: Ethan's PC with an RTX 5070.
 
 Changes we make inside the codebase:
@@ -314,6 +315,7 @@ Changes we make inside the codebase:
 | 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
 | 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
+| 10.7 | `record_episodes` (A2C and QMIX) saves videos at the environment's `render_fps` instead of the recorder's default 30 |
 | 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
 
 ## Learning approach
