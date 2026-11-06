@@ -967,4 +967,5 @@ class HeistEnv(gym.Env):
             self.T_max,
             self.max_map_size,
             self.render_letters,
+            self.guard_sight_radius,
         )

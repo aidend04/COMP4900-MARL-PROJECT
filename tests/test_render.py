@@ -7,11 +7,13 @@ from heist_env.alarms import Alarms, AlarmState
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.frame import frame_offset, pad_to_frame, to_frame
 from heist_env.grid_map import parse_map
+from heist_env.guard import guard_sight
 from heist_env.map_generator import generate_map
 from heist_env.render import (
     CELL_PIXELS,
     FIGURES,
     PANEL_WIDTH,
+    SIGHT_LINE_WIDTH,
     ZONE_NAMES,
     draw_grid,
     hex_to_rgb,
@@ -27,6 +29,9 @@ FRAME = (16, 12)
 
 # The sample 10x10 map sits at (1, 3) in the frame.
 SMALL = frame_offset((10, 10), FRAME)
+
+# The guard's sight radius from the config.
+SIGHT = 1
 
 # The frame part of the image ends here; the panel starts.
 FRAME_WIDTH_PIXELS = FRAME[0] * CELL_PIXELS
@@ -80,7 +85,7 @@ def frame_of(sample, thief=None, hacker=None, guard=None, t=0, letters=False):
     """
     grid_map, alarms = sample
     return render_frame(
-        grid_map.grid, alarms, thief, hacker, guard, t, 147, FRAME, letters
+        grid_map.grid, alarms, thief, hacker, guard, t, 147, FRAME, letters, SIGHT
     )
 
 
@@ -124,7 +129,7 @@ def test_image_size_is_the_same_on_every_map(seed):
     alarms = Alarms(grid_map, radius=1 if max(grid_map.grid.shape) <= 12 else 2)
 
     image = render_frame(
-        grid_map.grid, alarms, None, None, None, 0, 1, FRAME, show_letters=True
+        grid_map.grid, alarms, None, None, None, 0, 1, FRAME, True, SIGHT
     )
 
     assert image.shape == image_size(FRAME) + (3,)
@@ -345,12 +350,108 @@ def test_figures_line_up_with_the_communicators_grid(seed):
     (row,), (col,) = np.nonzero(marked)
 
     image = render_frame(
-        grid_map.grid, alarms, None, grid_map.painting, None, 0, 1, FRAME, False
+        grid_map.grid, alarms, None, grid_map.painting, None, 0, 1, FRAME, False, SIGHT
     )
 
     assert (disc_pixel(image, (row, col)) == rgb(FIGURES["hacker"][1])).all()
     corner = image[row * CELL_PIXELS + 1, col * CELL_PIXELS + 1]
     assert (corner == rgb(GRID_COLOURS[Tile.PAINTING])).all()
+
+
+# The guard's sight
+
+
+def side_midpoints(frame_cell):
+    """
+    Return the pixel in the middle of each side of a frame cell's square, as
+    {(d_row, d_col): (y, x)}, keyed by the step to the cell on that side.
+    """
+    row, col = frame_cell
+    top, left = row * CELL_PIXELS, col * CELL_PIXELS
+    middle = CELL_PIXELS // 2
+    return {
+        (-1, 0): (top, left + middle),
+        (1, 0): (top + CELL_PIXELS, left + middle),
+        (0, -1): (top + middle, left),
+        (0, 1): (top + middle, left + CELL_PIXELS),
+    }
+
+
+def assert_outline_matches_sight(image, grid, guard, offset, radius):
+    """
+    Assert that every side of every cell the guard sees is outlined in the
+    guard's colour exactly when the cell beyond it is not seen.
+    """
+    seen = guard_sight(grid, guard, radius)
+    colour = rgb(FIGURES["guard"][1])
+    for cell in seen:
+        for (d_row, d_col), (y, x) in side_midpoints(to_frame(cell, offset)).items():
+            beyond = (cell[0] + d_row, cell[1] + d_col)
+            outlined = (image[y, x] == colour).all()
+            assert outlined == (beyond not in seen), (cell, beyond)
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [(5, 5), (8, 1), (1, 1), (4, 4)],
+    ids=["open floor", "corner", "next to the entrance", "on the hall alarm's zone"],
+)
+def test_the_outline_traces_what_the_guard_sees(sample, guard):
+    """
+    Test on the sample map that the outline runs around the outside of the
+    guard's sight and nowhere inside it, including where walls cut it short.
+    """
+    grid_map, _ = sample
+
+    image = frame_of(sample, guard=guard)
+
+    assert_outline_matches_sight(image, grid_map.grid, guard, SMALL, SIGHT)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_outline_matches_guard_sight_on_random_maps(seed):
+    """
+    Test on random maps of different sizes, with interior walls, that the
+    outline is drawn from guard_sight, the catch check's own rule.
+    """
+    grid_map = generate_map(seed, **GEN_KWARGS)
+    alarms = Alarms(grid_map, radius=1 if max(grid_map.grid.shape) <= 12 else 2)
+    offset = frame_offset(grid_map.grid.shape, FRAME)
+    floor = list(zip(*np.nonzero(grid_map.grid == Tile.FLOOR)))
+    guard = tuple(int(v) for v in floor[len(floor) // 2])
+
+    image = render_frame(
+        grid_map.grid, alarms, None, None, guard, 0, 1, FRAME, False, SIGHT
+    )
+
+    assert_outline_matches_sight(image, grid_map.grid, guard, offset, SIGHT)
+
+
+@pytest.mark.parametrize("radius", [0, 1, 2])
+def test_the_outline_follows_the_sight_radius(sample, radius):
+    """
+    Test that the outline uses the sight radius it is given (the config's
+    guard_sight_radius): 0 is the guard's own cell, 2 a 5x5 square.
+    """
+    grid_map, alarms = sample
+    guard = (5, 5)
+
+    image = render_frame(
+        grid_map.grid, alarms, None, None, guard, 0, 1, FRAME, False, radius
+    )
+
+    assert_outline_matches_sight(image, grid_map.grid, guard, SMALL, radius)
+
+
+def test_no_guard_draws_no_outline(sample):
+    """
+    Test that without a guard nothing is outlined: no pixel in the frame has
+    the guard's colour.
+    """
+    image = frame_of(sample, thief=(2, 2), hacker=(5, 5))
+
+    frame = image[:, :FRAME_WIDTH_PIXELS]
+    assert not (frame == rgb(FIGURES["guard"][1])).all(axis=2).any()
 
 
 # The panel
@@ -398,6 +499,22 @@ def test_legend_zone_squares_match_the_map(sample):
     for i, state in enumerate(ZONE_NAMES):
         row = len(TILE_NAMES) + i
         assert (legend_swatch(image, row) == tint(floor, state)).all(), state
+
+
+def test_legend_ends_with_the_guard_sight_outline(sample):
+    """
+    Test that the legend's last row is an empty square outlined in the
+    guard's colour, like the outline on the map.
+    """
+    image = frame_of(sample)
+    row = len(TILE_NAMES) + len(ZONE_NAMES) + len(FIGURES)
+    top = 32 + row * 22
+
+    border = image[top + 7, FRAME_WIDTH_PIXELS + 8]
+    inside = image[top + 7, FRAME_WIDTH_PIXELS + 15]
+    assert (border == rgb(FIGURES["guard"][1])).all()
+    assert (inside == 255).all()
+    assert SIGHT_LINE_WIDTH == 2
 
 
 def test_legend_shows_the_figures(sample):

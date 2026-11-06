@@ -28,10 +28,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 from heist_env.alarms import Alarms, AlarmState
 from heist_env.frame import frame_offset, pad_to_frame, to_frame
+from heist_env.guard import guard_sight
 from heist_env.tiles import GRID_COLOURS, TILE_NAMES, Tile
 
-# Imports go one way: alarms, frame, tiles <- render. Nothing imports render
-# except HeistEnv.render.
+# Imports go one way: alarms, frame, guard, tiles <- render. Nothing imports
+# render except HeistEnv.render.
 
 # Side of one cell, in pixels. Drawing only: no agent ever sees this.
 CELL_PIXELS = 32
@@ -67,6 +68,10 @@ FIGURES = MappingProxyType(
         "guard": ("G", "#1D3557"),
     }
 )
+
+# Width in pixels of the line around the cells the guard can see. It is drawn
+# in the guard's colour.
+SIGHT_LINE_WIDTH = 2
 
 
 def hex_to_rgb(colour: str) -> tuple[int, int, int]:
@@ -205,6 +210,56 @@ def shade_zones(
             image[rows, cols] = tint(image[rows, cols], state)
 
 
+def draw_sight(
+    draw: ImageDraw.ImageDraw,
+    cells: frozenset[tuple[int, int]],
+    offset: Sequence[int],
+    cell_pixels: int = CELL_PIXELS,
+) -> None:
+    """
+    Draw a line in the guard's colour around the outside edge of the cells the
+    guard can see, so a video shows why an agent was caught. The cells come
+    from guard_sight, the same rule the catch check uses.
+
+    Only the outside edge is drawn: a side of a seen cell gets a line when the
+    cell on the other side of it is not seen. Cells keep their own colours, so
+    the outline never clashes with the zone tints underneath.
+
+    Parameters:
+        draw: A Pillow ImageDraw on the whole image. Changed in place.
+        cells: The (row, col) map cells the guard sees, from guard_sight.
+        offset: (row offset, col offset) of the map in the frame.
+        cell_pixels: Side of one cell, in pixels.
+    """
+    # The outline is drawn in the guard's own colour.
+    colour = FIGURES["guard"][1]
+
+    for cell in cells:
+        # Find this cell's square in the image. The map is centred in the
+        # frame, so shift the cell by the offset first.
+        row, col = to_frame(cell, offset)
+        left = col * cell_pixels
+        top = row * cell_pixels
+        right = left + cell_pixels
+        bottom = top + cell_pixels
+
+        # Each side of the square, paired with the cell on the other side of
+        # it (in map coordinates): above, below, to the left, to the right.
+        sides = [
+            ((cell[0] - 1, cell[1]), [(left, top), (right, top)]),
+            ((cell[0] + 1, cell[1]), [(left, bottom), (right, bottom)]),
+            ((cell[0], cell[1] - 1), [(left, top), (left, bottom)]),
+            ((cell[0], cell[1] + 1), [(right, top), (right, bottom)]),
+        ]
+
+        # Draw a side only where the guard's view ends: the cell beyond it is
+        # not seen. Sides between two seen cells stay blank, so only the outer
+        # edge of the whole area gets a line.
+        for neighbour, (start, end) in sides:
+            if neighbour not in cells:
+                draw.line([start, end], fill=colour, width=SIGHT_LINE_WIDTH)
+
+
 def draw_figures(
     draw: ImageDraw.ImageDraw,
     positions: Mapping[str, Optional[tuple[int, int]]],
@@ -282,7 +337,8 @@ def draw_panel(
     Draw the panel right of the frame: the timer "t / T_max" at the top
     (card "Display a Timer"), then the legend (card "Map Legend"): a colour
     square and label for each tile type in TILE_NAMES and each zone state in
-    ZONE_NAMES, then a lettered disc for the thief, the hacker and the guard.
+    ZONE_NAMES, then a lettered disc for the thief, the hacker and the guard,
+    and last an outlined square for the guard's sight.
 
     Parameters:
         draw: A Pillow ImageDraw on the whole image. Changed in place.
@@ -320,6 +376,18 @@ def draw_panel(
         draw.text((left + 15, y + 7), letter, fill="white", anchor="mm", font=font)
         draw.text((left + 30, y), figure.capitalize(), fill="black", font=font)
 
+    # Last, the guard's sight: an empty square with an outline like the one
+    # drawn around the seen cells on the map.
+    y = 32 + (len(squares) + len(FIGURES)) * 22
+    guard_colour = FIGURES["guard"][1]
+    draw.rectangle(
+        [left + 8, y, left + 22, y + 14],
+        fill="white",
+        outline=guard_colour,
+        width=SIGHT_LINE_WIDTH,
+    )
+    draw.text((left + 30, y), "Guard sight", fill="black", font=font)
+
 
 def render_frame(
     grid: np.ndarray,
@@ -331,10 +399,11 @@ def render_frame(
     t_max: int,
     max_map_size: Sequence[int],
     show_letters: bool,
+    guard_sight_radius: int,
 ) -> np.ndarray:
     """
-    Draw one whole image: the tiles, the zones by state, the figures, then the
-    panel. This is what HeistEnv.render returns.
+    Draw one whole image: the tiles, the zones by state, the guard's sight,
+    the figures, then the panel. This is what HeistEnv.render returns.
 
     Parameters:
         grid: The episode's map grid, as Tile values (unpadded).
@@ -347,6 +416,8 @@ def render_frame(
         max_map_size: The padded frame as (width, height), from the config.
         show_letters: Whether to write T, H and G on the figures
             (render_letters in the config).
+        guard_sight_radius: The guard's sight radius r, from the config, for
+            the outline of the cells it sees.
 
     Returns:
         A uint8 array of shape image_size(max_map_size) + (3,).
@@ -368,6 +439,12 @@ def render_frame(
     # rest.
     image = Image.fromarray(canvas)
     draw = ImageDraw.Draw(image)
+
+    # The outline of what the guard can see, drawn before the figures so the
+    # discs sit on top of it. guard_sight is the catch check's own rule.
+    if guard_position is not None:
+        sight = guard_sight(grid, guard_position, guard_sight_radius)
+        draw_sight(draw, sight, offset)
 
     # The agents and the guard on the map, then the timer and legend in the
     # panel, which starts where the map ends.
