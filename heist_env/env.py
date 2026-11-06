@@ -930,8 +930,8 @@ class HeistEnv(gym.Env):
 
     def render(self) -> Optional[np.ndarray]:
         """
-        Draw the current state as an RGB image (see heist_env/render.py), for
-        the codebase's episode videos. Call after reset.
+        Draw the current state as an RGB image (see the heist_env/render
+        package), for the codebase's episode videos. Call after reset.
 
         Only rgb_array is supported. With no render_mode (training without
         video) this returns None and never imports Pillow.
@@ -945,8 +945,8 @@ class HeistEnv(gym.Env):
         if self.render_mode != "rgb_array":
             return None
 
-        # Why this import is here and not at the top of the file: render.py
-        # needs Pillow to draw text, and Pillow is only an optional install
+        # Why this import is here and not at the top of the file: the render
+        # package needs Pillow to draw, and Pillow is only an optional install
         # (the "render" extra). Importing it at the top would make every
         # HeistEnv need Pillow, even in training runs that never draw a frame.
         # Importing it here means Pillow is only loaded the first time a frame

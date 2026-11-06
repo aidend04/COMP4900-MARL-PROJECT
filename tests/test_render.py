@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from limits import GEN_KWARGS, LIMITS
+from PIL import Image, ImageColor, ImageDraw
 from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
 from heist_env.alarms import Alarms, AlarmState
@@ -15,12 +16,12 @@ from heist_env.render import (
     PANEL_WIDTH,
     SIGHT_LINE_WIDTH,
     ZONE_NAMES,
+    ZONE_SHADES,
     draw_grid,
-    hex_to_rgb,
     image_size,
     render_frame,
     shade_zones,
-    tint,
+    zone_fill,
 )
 from heist_env.tiles import GRID_COLOURS, TILE_NAMES, Tile
 
@@ -41,7 +42,35 @@ def rgb(colour):
     """
     Return a "#RRGGBB" colour as a uint8 array, to compare with pixels.
     """
-    return np.array(hex_to_rgb(colour), dtype=np.uint8)
+    return np.array(ImageColor.getrgb(colour), dtype=np.uint8)
+
+
+def shaded(colour, state):
+    """
+    Return what a cell of this colour should look like under a zone's shade:
+    (1 - opacity) * colour + opacity * shade, as floats. Pillow rounds to whole
+    numbers, so compare with close().
+    """
+    shade, opacity = ZONE_SHADES[state]
+    return (1 - opacity) * rgb(colour) + opacity * rgb(shade)
+
+
+def close(pixels, expected):
+    """
+    Return True if every pixel is within 1 of the expected colour, the most
+    Pillow's rounding can move it.
+    """
+    return np.abs(pixels.astype(np.float64) - expected).max() <= 1
+
+
+def draw_zones(grid, alarms):
+    """
+    Return the sample map's tiles with its zones shaded, drawn the way
+    render_frame does it: through a Pillow ImageDraw in "RGBA" mode.
+    """
+    image = Image.fromarray(draw_grid(grid, FRAME))
+    shade_zones(ImageDraw.Draw(image, "RGBA"), alarms, SMALL)
+    return np.asarray(image)
 
 
 def square(image, frame_cell):
@@ -93,21 +122,41 @@ def frame_of(sample, thief=None, hacker=None, guard=None, t=0, letters=False):
 
 
 @pytest.mark.parametrize(
-    "colour, expected",
-    [("#000000", (0, 0, 0)), ("#FFFFFF", (255, 255, 255)), ("#E43232", (228, 50, 50))],
+    "state, colour",
+    [
+        (AlarmState.ARMED, (255, 195, 0)),
+        (AlarmState.ALERT, (228, 50, 50)),
+        (AlarmState.DISABLED, (27, 127, 59)),
+    ],
 )
-def test_hex_to_rgb(colour, expected):
+def test_zone_fill_is_the_shade_at_a_quarter_opacity(state, colour):
     """
-    Test that "#RRGGBB" is read as three numbers from 0 to 255.
+    Test the zone colours: golden yellow when armed, stop red on alert, dark
+    green while held, each at opacity 0.25 (64 out of 255 for Pillow).
     """
-    assert hex_to_rgb(colour) == expected
+    assert zone_fill(state) == colour + (64,)
 
 
-def test_hex_to_rgb_ignores_case():
+def test_every_zone_state_has_its_own_colour():
     """
-    Test that lower-case hex digits give the same colour.
+    Test that the three states look different on a floor cell, so a video
+    shows each one.
     """
-    assert hex_to_rgb("#e43232") == hex_to_rgb("#E43232")
+    floor = GRID_COLOURS[Tile.FLOOR]
+    looks = [tuple(np.round(shaded(floor, state))) for state in AlarmState]
+
+    assert len(set(looks)) == len(AlarmState)
+
+
+def test_a_disabled_zone_is_not_mistaken_for_the_entrance():
+    """
+    Test that a held zone's green is far from the entrance's green (more than
+    40 in some channel), so the two can't be confused.
+    """
+    held = shaded(GRID_COLOURS[Tile.FLOOR], AlarmState.DISABLED)
+    entrance = rgb(GRID_COLOURS[Tile.ENTRANCE_EXIT])
+
+    assert np.abs(held - entrance).max() > 40
 
 
 def test_image_is_the_frame_plus_the_panel():
@@ -175,18 +224,6 @@ def test_the_small_map_is_centred_in_padding(sample):
 # Alarm zones
 
 
-def test_tint_mixes_the_shade_by_its_opacity():
-    """
-    Test the tint formula on white: armed is 25% red over it.
-    """
-    white = np.array([255, 255, 255], dtype=np.uint8)
-
-    result = tint(white, AlarmState.ARMED)
-
-    expected = (0.75 * 255 + 0.25 * np.array(hex_to_rgb("#E43232"))).astype(np.uint8)
-    assert result.tolist() == expected.tolist()
-
-
 @pytest.mark.parametrize(
     "act, state",
     [
@@ -203,13 +240,12 @@ def test_a_zone_is_tinted_for_its_state(sample, act, state):
     grid_map, alarms = sample
     if act:
         getattr(alarms, act)(1)
-    image = draw_grid(grid_map.grid, FRAME)
 
-    shade_zones(image, alarms, SMALL)
+    image = draw_zones(grid_map.grid, alarms)
 
-    expected = tint(rgb(GRID_COLOURS[Tile.FLOOR]), state)
+    expected = shaded(GRID_COLOURS[Tile.FLOOR], state)
     for cell in alarms.zones[1] - {HALL_ALARM}:
-        assert (square(image, to_frame(cell, SMALL)) == expected).all(), cell
+        assert close(square(image, to_frame(cell, SMALL)), expected), cell
 
 
 def test_the_alarms_own_cell_keeps_its_colour(sample):
@@ -218,9 +254,8 @@ def test_the_alarms_own_cell_keeps_its_colour(sample):
     the colours the legend shows.
     """
     grid_map, alarms = sample
-    image = draw_grid(grid_map.grid, FRAME)
 
-    shade_zones(image, alarms, SMALL)
+    image = draw_zones(grid_map.grid, alarms)
 
     assert (
         square(image, to_frame(PAINTING, SMALL)) == rgb(GRID_COLOURS[Tile.PAINTING])
@@ -236,9 +271,8 @@ def test_cells_outside_every_zone_are_not_tinted(sample):
     """
     grid_map, alarms = sample
     before = draw_grid(grid_map.grid, FRAME)
-    image = before.copy()
 
-    shade_zones(image, alarms, SMALL)
+    image = draw_zones(grid_map.grid, alarms)
 
     in_zone = {to_frame(cell, SMALL) for zone in alarms.zones for cell in zone}
     for row in range(12):
@@ -269,8 +303,7 @@ def test_an_exited_agent_is_not_drawn(sample):
     frame is exactly the tiles and the shaded zones.
     """
     grid_map, alarms = sample
-    expected = draw_grid(grid_map.grid, FRAME)
-    shade_zones(expected, alarms, SMALL)
+    expected = draw_zones(grid_map.grid, alarms)
 
     image = frame_of(sample, thief=None, hacker=None, guard=None)
 
@@ -488,17 +521,31 @@ def test_legend_tile_squares_match_the_map(sample):
         assert (legend_swatch(image, row) == rgb(GRID_COLOURS[tile])).all(), tile
 
 
-def test_legend_zone_squares_match_the_map(sample):
+@pytest.mark.parametrize(
+    "act, state",
+    [
+        (None, AlarmState.ARMED),
+        ("trip", AlarmState.ALERT),
+        ("hack", AlarmState.DISABLED),
+    ],
+)
+def test_legend_zone_squares_match_the_map(sample, act, state):
     """
-    Test that each zone state's legend square is the colour a floor cell in
-    that zone has on the map, not the shade at full strength.
+    Test that each zone state's legend square is exactly the colour a floor
+    cell in that zone has on the map, not the shade at full strength.
     """
-    image = frame_of(sample)
-    floor = rgb(GRID_COLOURS[Tile.FLOOR])
+    _, alarms = sample
+    if act:
+        getattr(alarms, act)(1)
+    zone_cell = (HALL_ALARM[0], HALL_ALARM[1] + 1)
+    assert zone_cell in alarms.zones[1]
 
-    for i, state in enumerate(ZONE_NAMES):
-        row = len(TILE_NAMES) + i
-        assert (legend_swatch(image, row) == tint(floor, state)).all(), state
+    image = frame_of(sample)
+
+    row = len(TILE_NAMES) + list(ZONE_NAMES).index(state)
+    on_map = square(image, to_frame(zone_cell, SMALL))[4, 4]
+    assert (legend_swatch(image, row) == on_map).all()
+    assert close(on_map, shaded(GRID_COLOURS[Tile.FLOOR], state))
 
 
 def test_legend_ends_with_the_guard_sight_outline(sample):
