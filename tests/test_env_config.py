@@ -16,14 +16,14 @@ MAP_KEYS = (
     "min_map_size",
     "max_map_size",
     "n_max_hall_alarms",
+    "alarm_radius_small",
+    "alarm_radius_large",
+    "alarm_radius_max_side",
 )
 
 # The config keys generate_map takes, by the same names.
 GENERATOR_KEYS = MAP_KEYS + (
     "guard_spawn_min_distance",
-    "alarm_radius_small",
-    "alarm_radius_large",
-    "alarm_radius_max_side",
     "max_wall_density",
     "map_generation_attempts",
 )

@@ -341,11 +341,12 @@ def with_hall_alarms(*cells: tuple[int, int]) -> str:
 def test_hall_alarms_up_to_n_max_are_allowed():
     """
     Test that a map with exactly N_max hall alarms parses, and that the alarm
-    list puts the painting's alarm first, then the hall alarms.
+    list puts the painting's alarm first, then the hall alarms. The two hall
+    alarms are three columns apart, so their zones don't overlap.
     """
-    grid_map = parse_map(with_hall_alarms((3, 3), (3, 5)), **LIMITS)
+    grid_map = parse_map(with_hall_alarms((3, 3), (3, 6)), **LIMITS)
 
-    assert grid_map.alarms == ((8, 8), (3, 3), (3, 5))
+    assert grid_map.alarms == ((8, 8), (3, 3), (3, 6))
 
 
 def test_too_many_hall_alarms_are_rejected():
@@ -416,3 +417,78 @@ def test_map_with_the_painting_alarm_first_is_accepted():
 
     assert replace(grid_map, alarms=((8, 8),)).alarms == ((8, 8),)
     assert replace(grid_map, alarms=((8, 8), (3, 3))).alarms == ((8, 8), (3, 3))
+
+
+# Alarm zones may not overlap
+
+
+def test_a_hall_alarm_zone_overlapping_the_paintings_is_rejected():
+    """
+    Test that parse_map rejects a hall alarm two rows above the painting: with
+    r = 1 on a 10x10 map, the two 3x3 zones share a row of cells.
+    """
+    with pytest.raises(ValueError, match="overlap"):
+        parse_map(with_hall_alarms((6, 8)), **LIMITS)
+
+
+def test_two_hall_alarm_zones_overlapping_are_rejected():
+    """
+    Test that two hall alarms whose zones share a cell are rejected too, not
+    only a hall alarm next to the painting.
+    """
+    with pytest.raises(ValueError, match="overlap"):
+        parse_map(with_hall_alarms((3, 3), (3, 5)), **LIMITS)
+
+
+def test_zones_that_only_touch_are_allowed():
+    """
+    Test that zones side by side, sharing no cell, are allowed: a hall alarm
+    three rows above the painting, and two hall alarms three columns apart.
+    """
+    above = parse_map(with_hall_alarms((5, 8)), **LIMITS)
+    apart = parse_map(with_hall_alarms((3, 2), (3, 5)), **LIMITS)
+
+    assert above.alarms == ((8, 8), (5, 8))
+    assert apart.alarms == ((8, 8), (3, 2), (3, 5))
+
+
+def wide_map_with_alarms(width: int) -> str:
+    """
+    Return a 10-high map of the given width, entrance top left and painting
+    bottom right, with hall alarms at (3, 3) and (3, 7): four columns apart, so
+    their zones overlap with r = 2 but not with r = 1.
+    """
+    lines = ["#" * width]
+    lines.append("E" + "." * (width - 2) + "#")
+    for row in range(2, 8):
+        line = "#" + "." * (width - 2) + "#"
+        if row == 3:
+            line = line[:3] + "A" + line[4:7] + "A" + line[8:]
+        lines.append(line)
+    lines.append("#" + "." * (width - 3) + "P#")
+    lines.append("#" * width)
+    return "\n".join(lines)
+
+
+def test_the_zone_check_uses_the_maps_radius():
+    """
+    Test that the zone check follows alarm_radius: on a 10-wide map (r = 1)
+    alarms four columns apart are fine, and on a 13-wide map (r = 2, wider than
+    alarm_radius_max_side) the same alarms' zones overlap.
+    """
+    assert len(parse_map(wide_map_with_alarms(10), **LIMITS).alarms) == 3
+
+    with pytest.raises(ValueError, match="overlap"):
+        parse_map(wide_map_with_alarms(13), **LIMITS)
+
+
+def test_load_map_rejects_overlapping_zones(tmp_path):
+    """
+    Test Ethan's request: load_map itself rejects a map file whose zones
+    overlap, instead of the file loading and failing later at reset.
+    """
+    path = tmp_path / "map.txt"
+    path.write_text(with_hall_alarms((6, 8)))
+
+    with pytest.raises(ValueError, match="overlap"):
+        load_map(path, **LIMITS)

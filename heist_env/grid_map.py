@@ -269,6 +269,9 @@ def parse_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
 ) -> GridMap:
     """
     Build a GridMap from map-file text, checking every map rule.
@@ -279,6 +282,9 @@ def parse_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Maximum number of hall alarms allowed.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, which give this map's zone radius
+            through alarm_radius, for the zone-overlap check.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -356,6 +362,27 @@ def parse_map(
             f"it must have at most {n_max_hall_alarms}"
         )
 
+    # No two alarm zones may share a cell, the painting's alarm included. This
+    # uses Ethan's zone functions from alarms.py. They are imported here, inside
+    # the function, not at the top of the file: alarms.py imports this file, so
+    # a top-of-file import would go round in a circle. By the time parse_map
+    # runs, both files are fully loaded, so importing here is safe.
+    from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
+
+    # The zone radius depends on the map's size (r = 1 up to 12 wide, else 2).
+    radius = alarm_radius(
+        width,
+        height,
+        small=alarm_radius_small,
+        large=alarm_radius_large,
+        max_side=alarm_radius_max_side,
+    )
+
+    # One zone per alarm, the painting's first, in the same order as the
+    # GridMap's alarm list. check_zones_disjoint raises the ValueError itself.
+    zones = [alarm_zone(grid, alarm, radius) for alarm in (painting, *hall_alarms)]
+    check_zones_disjoint(zones)
+
     grid.flags.writeable = False
 
     return GridMap(grid, entrance, painting, (painting, *hall_alarms))
@@ -367,6 +394,9 @@ def load_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
 ) -> GridMap:
     """
     Load a map file from disk.
@@ -377,6 +407,9 @@ def load_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Maximum number of hall alarms allowed.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, which give this map's zone radius
+            through alarm_radius, for the zone-overlap check.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -388,7 +421,14 @@ def load_map(
     # utf-8-sig reads the same on every platform
     text = Path(path).read_text(encoding="utf-8-sig")
     return parse_map(
-        text, painting_min_distance, min_map_size, max_map_size, n_max_hall_alarms
+        text,
+        painting_min_distance,
+        min_map_size,
+        max_map_size,
+        n_max_hall_alarms,
+        alarm_radius_small,
+        alarm_radius_large,
+        alarm_radius_max_side,
     )
 
 
@@ -397,6 +437,9 @@ def load_baseline_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
 ) -> GridMap:
     """
     Load the fixed 10x10 baseline map that ships with the package.
@@ -409,6 +452,9 @@ def load_baseline_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Maximum number of hall alarms allowed.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, which give this map's zone radius
+            through alarm_radius, for the zone-overlap check.
 
     Returns:
         A GridMap object representing the parsed baseline map.
@@ -423,6 +469,9 @@ def load_baseline_map(
         tuple(min_map_size),
         tuple(max_map_size),
         n_max_hall_alarms,
+        alarm_radius_small,
+        alarm_radius_large,
+        alarm_radius_max_side,
     )
 
 
@@ -432,11 +481,21 @@ def _load_baseline_map(
     min_map_size: tuple[int, int],
     max_map_size: tuple[int, int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
 ) -> GridMap:
     baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
     text = baseline.read_text(encoding="utf-8-sig")
     grid_map = parse_map(
-        text, painting_min_distance, min_map_size, max_map_size, n_max_hall_alarms
+        text,
+        painting_min_distance,
+        min_map_size,
+        max_map_size,
+        n_max_hall_alarms,
+        alarm_radius_small,
+        alarm_radius_large,
+        alarm_radius_max_side,
     )
 
     # Only the baseline map has a fixed guard start: the floor cell furthest from

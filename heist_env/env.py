@@ -264,6 +264,9 @@ class HeistEnv(gym.Env):
                 min_map_size=self.min_map_size,
                 max_map_size=self.max_map_size,
                 n_max_hall_alarms=self.n_max_hall_alarms,
+                alarm_radius_small=self.alarm_radius_small,
+                alarm_radius_large=self.alarm_radius_large,
+                alarm_radius_max_side=self.alarm_radius_max_side,
             )
         else:
             # Load the named map from heist_env.maps like load_baseline_map()
@@ -275,6 +278,9 @@ class HeistEnv(gym.Env):
                     min_map_size=self.min_map_size,
                     max_map_size=self.max_map_size,
                     n_max_hall_alarms=self.n_max_hall_alarms,
+                    alarm_radius_small=self.alarm_radius_small,
+                    alarm_radius_large=self.alarm_radius_large,
+                    alarm_radius_max_side=self.alarm_radius_max_side,
                 )
 
         return grid_map

@@ -224,10 +224,13 @@ def _validate_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
-    radius: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
 ) -> GridMap:
     """
-    Check a generated grid with the loader and the alarm-zone rule.
+    Check a generated grid with the loader, which checks every map rule,
+    including that no two alarm zones overlap.
 
     Parameters:
         grid: 2D array of Tile values.
@@ -235,7 +238,8 @@ def _validate_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Most hall alarms on a map.
-        radius: The zone radius r, from alarm_radius.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, passed on to parse_map.
 
     Returns:
         The GridMap built by parse_map.
@@ -243,21 +247,16 @@ def _validate_map(
     Raises:
         ValueError: If the map breaks a map rule or two alarm zones overlap.
     """
-    grid_map = parse_map(
+    return parse_map(
         map_to_text(grid),
         painting_min_distance=painting_min_distance,
         min_map_size=min_map_size,
         max_map_size=max_map_size,
         n_max_hall_alarms=n_max_hall_alarms,
+        alarm_radius_small=alarm_radius_small,
+        alarm_radius_large=alarm_radius_large,
+        alarm_radius_max_side=alarm_radius_max_side,
     )
-
-    # Check alarm zones are disjoint
-    zones = [alarm_zone(grid_map.grid, alarm, radius) for alarm in grid_map.alarms]
-
-    # Raise ValueError if any two zones overlap
-    check_zones_disjoint(zones)
-
-    return grid_map
 
 
 def generate_map(
@@ -370,7 +369,9 @@ def generate_map(
                 min_map_size=min_map_size,
                 max_map_size=max_map_size,
                 n_max_hall_alarms=n_max_hall_alarms,
-                radius=radius,
+                alarm_radius_small=alarm_radius_small,
+                alarm_radius_large=alarm_radius_large,
+                alarm_radius_max_side=alarm_radius_max_side,
             )
         except ValueError:
             continue  # Invalid map, try again

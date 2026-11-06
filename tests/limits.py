@@ -10,17 +10,16 @@ LIMITS: dict[str, Any] = dict(
     min_map_size=(10, 10),
     max_map_size=(16, 12),
     n_max_hall_alarms=2,
-)
-
-# The keyword arguments generate_map takes: LIMITS plus the guard's spawn distance,
-# the alarm radius and the generator's own keys, with the same values as
-# configs/env/heist.yaml.
-GEN_KWARGS: dict[str, Any] = dict(
-    LIMITS,
-    guard_spawn_min_distance=6,
     alarm_radius_small=1,
     alarm_radius_large=2,
     alarm_radius_max_side=12,
+)
+
+# The keyword arguments generate_map takes: LIMITS plus the guard's spawn distance
+# and the generator's own keys, with the same values as configs/env/heist.yaml.
+GEN_KWARGS: dict[str, Any] = dict(
+    LIMITS,
+    guard_spawn_min_distance=6,
     max_wall_density=0.2,
     map_generation_attempts=100,
 )
