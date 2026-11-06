@@ -120,7 +120,9 @@ def _collect_trajectories(
 
 
 def record_episodes(env, model, n_timesteps, path, device):
-    recorder = VideoRecorder()
+    # Heist change 10.7: play the video at the environment's own frame rate
+    # (render_fps in its metadata), or at 30 if it does not set one.
+    recorder = VideoRecorder(fps=env.unwrapped.metadata.get("render_fps", 30))
     done = True
 
     for _ in range(n_timesteps):
