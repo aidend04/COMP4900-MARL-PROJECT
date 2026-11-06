@@ -261,7 +261,7 @@ The codebase still needs its own `time_limit` key: `run.py` refuses to start wit
 
 Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
 
-The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name` and `time_limit` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
+The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
@@ -281,6 +281,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
 | `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
+| Codebase wrappers (`wrappers`) | `[FlattenObservation]`: each agent's observation tuple becomes one flat vector, as the training loop needs | Fixed |
 | Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5 |
 | Win reward (`rewards.win`) | +1 | — |
 | Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | — |

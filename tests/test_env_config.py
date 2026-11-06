@@ -40,7 +40,8 @@ def config():
 def test_config_has_every_environment_key(config):
     """
     Test that the config holds every environment value from the spec's
-    configuration table, plus the codebase's name and time_limit keys.
+    configuration table, plus the codebase's name, time_limit and wrappers
+    keys.
 
     Parameters:
         config: The loaded config.
@@ -48,6 +49,7 @@ def test_config_has_every_environment_key(config):
     expected = {
         "name",
         "time_limit",
+        "wrappers",
         "map",
         "min_map_size",
         "max_map_size",
