@@ -9,7 +9,9 @@ requires-python = ">=3.12"
 dependencies = ["gymnasium<1.0.0", "numpy"]
 
 [project.optional-dependencies]
-dev = ["pytest", "black", "flake8", "pyyaml", "omegaconf"]
+dev = ["pytest", "black", "flake8", "pyyaml", "omegaconf", "pillow"]
+# Drawing frames for render() and videos. The codebase installs it through imageio.
+render = ["pillow"]
 
 [tool.setuptools]
 packages = ["heist_env", "heist_env.maps", "heist_env.observations"]

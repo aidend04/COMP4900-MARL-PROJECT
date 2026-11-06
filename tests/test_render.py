@@ -1,0 +1,512 @@
+import numpy as np
+import pytest
+from limits import GEN_KWARGS, LIMITS
+from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
+
+from heist_env.alarms import Alarms, AlarmState
+from heist_env.comm_map import CHANNELS, CommunicatorMap
+from heist_env.frame import frame_offset, pad_to_frame, to_frame
+from heist_env.grid_map import parse_map
+from heist_env.map_generator import generate_map
+from heist_env.render import (
+    CELL_PIXELS,
+    FIGURES,
+    PANEL_WIDTH,
+    ZONE_NAMES,
+    draw_grid,
+    hex_to_rgb,
+    image_size,
+    render_frame,
+    shade_zones,
+    tint,
+)
+from heist_env.tiles import GRID_COLOURS, TILE_NAMES, Tile
+
+# The padded frame from configs/env/heist.yaml, as (width, height).
+FRAME = (16, 12)
+
+# The sample 10x10 map sits at (1, 3) in the frame.
+SMALL = frame_offset((10, 10), FRAME)
+
+# The frame part of the image ends here; the panel starts.
+FRAME_WIDTH_PIXELS = FRAME[0] * CELL_PIXELS
+
+
+def rgb(colour):
+    """
+    Return a "#RRGGBB" colour as a uint8 array, to compare with pixels.
+    """
+    return np.array(hex_to_rgb(colour), dtype=np.uint8)
+
+
+def square(image, frame_cell):
+    """
+    Return the pixels of one frame cell's square in an image.
+    """
+    row, col = frame_cell
+    return image[
+        row * CELL_PIXELS : (row + 1) * CELL_PIXELS,
+        col * CELL_PIXELS : (col + 1) * CELL_PIXELS,
+    ]
+
+
+def disc_pixel(image, frame_cell, left=0.0, right=1.0):
+    """
+    Return a pixel inside the disc drawn on part of a frame cell (left to
+    right, as fractions of the cell): a quarter of the disc's width left of
+    its middle, so it misses the letter.
+    """
+    row, col = frame_cell
+    width = (right - left) * CELL_PIXELS
+    x = int(col * CELL_PIXELS + left * CELL_PIXELS + width / 2 - width / 4)
+    y = row * CELL_PIXELS + CELL_PIXELS // 2
+    return image[y, x]
+
+
+@pytest.fixture
+def sample():
+    """
+    Fixture for the sample 10x10 map and its alarms, all ARMED. Alarm 0 is the
+    painting's, alarm 1 the hall alarm at (3, 3).
+    """
+    grid_map = parse_map("\n".join(MAP), **LIMITS)
+    return grid_map, Alarms(grid_map, radius=1)
+
+
+def frame_of(sample, thief=None, hacker=None, guard=None, t=0, letters=False):
+    """
+    Return render_frame on the sample map. Letters are off by default, so a
+    disc's colour can be read anywhere inside it.
+    """
+    grid_map, alarms = sample
+    return render_frame(
+        grid_map.grid, alarms, thief, hacker, guard, t, 147, FRAME, letters
+    )
+
+
+# Colours and size
+
+
+@pytest.mark.parametrize(
+    "colour, expected",
+    [("#000000", (0, 0, 0)), ("#FFFFFF", (255, 255, 255)), ("#E43232", (228, 50, 50))],
+)
+def test_hex_to_rgb(colour, expected):
+    """
+    Test that "#RRGGBB" is read as three numbers from 0 to 255.
+    """
+    assert hex_to_rgb(colour) == expected
+
+
+def test_hex_to_rgb_ignores_case():
+    """
+    Test that lower-case hex digits give the same colour.
+    """
+    assert hex_to_rgb("#e43232") == hex_to_rgb("#E43232")
+
+
+def test_image_is_the_frame_plus_the_panel():
+    """
+    Test that the image is the 16x12 frame of 32-pixel cells plus the panel to
+    its right: 384 x 688 with the default config.
+    """
+    assert image_size(FRAME) == (12 * CELL_PIXELS, 16 * CELL_PIXELS + PANEL_WIDTH)
+    assert image_size(FRAME) == (384, 688)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_image_size_is_the_same_on_every_map(seed):
+    """
+    Test that maps of different sizes all give images of the same size, so
+    every frame of a video matches.
+    """
+    grid_map = generate_map(seed, **GEN_KWARGS)
+    alarms = Alarms(grid_map, radius=1 if max(grid_map.grid.shape) <= 12 else 2)
+
+    image = render_frame(
+        grid_map.grid, alarms, None, None, None, 0, 1, FRAME, show_letters=True
+    )
+
+    assert image.shape == image_size(FRAME) + (3,)
+    assert image.dtype == np.uint8
+
+
+# The grid
+
+
+def test_every_cell_is_a_square_of_its_tile_colour(sample):
+    """
+    Test that each frame cell is a full square in its tile's colour, padding
+    included, so the map is drawn centred in the frame.
+    """
+    grid_map, _ = sample
+    frame = pad_to_frame(grid_map.grid, FRAME)
+
+    image = draw_grid(grid_map.grid, FRAME)
+
+    assert image.shape == (12 * CELL_PIXELS, 16 * CELL_PIXELS, 3)
+    for (row, col), tile in np.ndenumerate(frame):
+        assert (square(image, (row, col)) == rgb(GRID_COLOURS[tile])).all()
+
+
+def test_the_small_map_is_centred_in_padding(sample):
+    """
+    Test that the 10x10 map's top-left cell lands on frame cell (1, 3), with
+    padding in the cells before it.
+    """
+    grid_map, _ = sample
+    image = draw_grid(grid_map.grid, FRAME)
+    padding = rgb(GRID_COLOURS[Tile.PADDING])
+
+    assert (square(image, (0, 3)) == padding).all()
+    assert (square(image, (1, 2)) == padding).all()
+    assert (square(image, (1, 3)) == rgb(GRID_COLOURS[Tile.WALL])).all()
+    assert (
+        square(image, to_frame(ENTRANCE, SMALL))
+        == rgb(GRID_COLOURS[Tile.ENTRANCE_EXIT])
+    ).all()
+
+
+# Alarm zones
+
+
+def test_tint_mixes_the_shade_by_its_opacity():
+    """
+    Test the tint formula on white: armed is 25% red over it.
+    """
+    white = np.array([255, 255, 255], dtype=np.uint8)
+
+    result = tint(white, AlarmState.ARMED)
+
+    expected = (0.75 * 255 + 0.25 * np.array(hex_to_rgb("#E43232"))).astype(np.uint8)
+    assert result.tolist() == expected.tolist()
+
+
+@pytest.mark.parametrize(
+    "act, state",
+    [
+        (None, AlarmState.ARMED),
+        ("trip", AlarmState.ALERT),
+        ("hack", AlarmState.DISABLED),
+    ],
+)
+def test_a_zone_is_tinted_for_its_state(sample, act, state):
+    """
+    Test that every floor cell of the hall alarm's zone is floor tinted in the
+    shade for the alarm's state.
+    """
+    grid_map, alarms = sample
+    if act:
+        getattr(alarms, act)(1)
+    image = draw_grid(grid_map.grid, FRAME)
+
+    shade_zones(image, alarms, SMALL)
+
+    expected = tint(rgb(GRID_COLOURS[Tile.FLOOR]), state)
+    for cell in alarms.zones[1] - {HALL_ALARM}:
+        assert (square(image, to_frame(cell, SMALL)) == expected).all(), cell
+
+
+def test_the_alarms_own_cell_keeps_its_colour(sample):
+    """
+    Test that the painting and the hall alarm cell are not tinted, so they keep
+    the colours the legend shows.
+    """
+    grid_map, alarms = sample
+    image = draw_grid(grid_map.grid, FRAME)
+
+    shade_zones(image, alarms, SMALL)
+
+    assert (
+        square(image, to_frame(PAINTING, SMALL)) == rgb(GRID_COLOURS[Tile.PAINTING])
+    ).all()
+    assert (
+        square(image, to_frame(HALL_ALARM, SMALL)) == rgb(GRID_COLOURS[Tile.ALARM])
+    ).all()
+
+
+def test_cells_outside_every_zone_are_not_tinted(sample):
+    """
+    Test that shading only changes zone cells.
+    """
+    grid_map, alarms = sample
+    before = draw_grid(grid_map.grid, FRAME)
+    image = before.copy()
+
+    shade_zones(image, alarms, SMALL)
+
+    in_zone = {to_frame(cell, SMALL) for zone in alarms.zones for cell in zone}
+    for row in range(12):
+        for col in range(16):
+            if (row, col) not in in_zone:
+                assert (square(image, (row, col)) == square(before, (row, col))).all()
+
+
+# Figures
+
+
+@pytest.mark.parametrize("figure", ["thief", "hacker", "guard"])
+def test_each_figure_is_a_disc_on_its_cell(sample, figure):
+    """
+    Test that each figure is drawn in its colour on its own frame cell.
+    """
+    position = (5, 5)
+
+    image = frame_of(sample, **{figure: position})
+
+    colour = rgb(FIGURES[figure][1])
+    assert (disc_pixel(image, to_frame(position, SMALL)) == colour).all()
+
+
+def test_an_exited_agent_is_not_drawn(sample):
+    """
+    Test that agents with no position (exited) draw nothing anywhere: the
+    frame is exactly the tiles and the shaded zones.
+    """
+    grid_map, alarms = sample
+    expected = draw_grid(grid_map.grid, FRAME)
+    shade_zones(expected, alarms, SMALL)
+
+    image = frame_of(sample, thief=None, hacker=None, guard=None)
+
+    assert np.array_equal(image[:, :FRAME_WIDTH_PIXELS], expected)
+
+
+def test_agents_on_one_cell_split_it(sample):
+    """
+    Test that when the thief and the hacker share a cell (as at the start),
+    the thief is drawn in the left half and the hacker in the right, so both
+    show.
+    """
+    image = frame_of(sample, thief=ENTRANCE, hacker=ENTRANCE)
+
+    cell = to_frame(ENTRANCE, SMALL)
+    thief = disc_pixel(image, cell, 0.0, 0.5)
+    hacker = disc_pixel(image, cell, 0.5, 1.0)
+    assert (thief == rgb(FIGURES["thief"][1])).all()
+    assert (hacker == rgb(FIGURES["hacker"][1])).all()
+
+
+def test_agents_on_different_cells_use_the_whole_cell(sample):
+    """
+    Test that the split only happens on a shared cell: apart, each agent's
+    disc covers the middle of its cell.
+    """
+    image = frame_of(sample, thief=(4, 4), hacker=(4, 5))
+
+    for name, position in (("thief", (4, 4)), ("hacker", (4, 5))):
+        row, col = to_frame(position, SMALL)
+        middle = image[row * CELL_PIXELS + 16, col * CELL_PIXELS + 16]
+        assert (middle == rgb(FIGURES[name][1])).all(), name
+
+
+def test_the_guard_is_drawn_on_top(sample):
+    """
+    Test that when the guard shares a cell with both agents, its disc is the
+    one on top.
+    """
+    image = frame_of(sample, thief=(4, 5), hacker=(4, 5), guard=(4, 5))
+
+    row, col = to_frame((4, 5), SMALL)
+    middle = image[row * CELL_PIXELS + 16, col * CELL_PIXELS + 16]
+    assert (middle == rgb(FIGURES["guard"][1])).all()
+
+
+def test_letters_only_change_the_figure_cells(sample):
+    """
+    Test that turning letters on only changes pixels in the figures' cells, and
+    every pixel it changes gets lighter (white text on a dark disc; Pillow
+    smooths the edges, so they are near-white rather than pure white).
+    """
+    positions = dict(thief=(2, 2), hacker=(5, 5), guard=(7, 3))
+
+    plain = frame_of(sample, **positions, letters=False)
+    lettered = frame_of(sample, **positions, letters=True)
+
+    changed = (plain != lettered).any(axis=2)
+    ys, xs = np.nonzero(changed)
+    cells = {(int(y) // CELL_PIXELS, int(x) // CELL_PIXELS) for y, x in zip(ys, xs)}
+    assert cells == {to_frame(p, SMALL) for p in positions.values()}
+    brightness = lettered.astype(int).sum(axis=2) - plain.astype(int).sum(axis=2)
+    assert (brightness[changed] > 0).all()
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_figures_line_up_with_the_communicators_grid(seed):
+    """
+    Test on random maps of many sizes that a figure is drawn on the frame cell
+    the communicator's grid marks for it, so the renderer uses the same
+    centring as the observations.
+    """
+    grid_map = generate_map(seed, **GEN_KWARGS)
+    alarms = Alarms(grid_map, radius=1 if max(grid_map.grid.shape) <= 12 else 2)
+    comm = CommunicatorMap.from_grid_map(grid_map, max_map_size=FRAME)
+    marked = comm.to_channels(None, grid_map.painting)[CHANNELS.index("hacker")]
+    (row,), (col,) = np.nonzero(marked)
+
+    image = render_frame(
+        grid_map.grid, alarms, None, grid_map.painting, None, 0, 1, FRAME, False
+    )
+
+    assert (disc_pixel(image, (row, col)) == rgb(FIGURES["hacker"][1])).all()
+    corner = image[row * CELL_PIXELS + 1, col * CELL_PIXELS + 1]
+    assert (corner == rgb(GRID_COLOURS[Tile.PAINTING])).all()
+
+
+# The panel
+
+
+def test_the_timer_only_changes_the_panel(sample):
+    """
+    Test that a different time step changes the panel and leaves the frame
+    alone.
+    """
+    early = frame_of(sample, t=0)
+    late = frame_of(sample, t=146)
+
+    assert np.array_equal(early[:, :FRAME_WIDTH_PIXELS], late[:, :FRAME_WIDTH_PIXELS])
+    assert not np.array_equal(
+        early[:, FRAME_WIDTH_PIXELS:], late[:, FRAME_WIDTH_PIXELS:]
+    )
+
+
+def legend_swatch(image, row):
+    """
+    Return the middle pixel of the legend's square or disc on a given row.
+    """
+    return image[32 + row * 22 + 7, FRAME_WIDTH_PIXELS + 15]
+
+
+def test_legend_tile_squares_match_the_map(sample):
+    """
+    Test that each tile type's legend square is that tile's map colour.
+    """
+    image = frame_of(sample)
+
+    for row, tile in enumerate(TILE_NAMES):
+        assert (legend_swatch(image, row) == rgb(GRID_COLOURS[tile])).all(), tile
+
+
+def test_legend_zone_squares_match_the_map(sample):
+    """
+    Test that each zone state's legend square is the colour a floor cell in
+    that zone has on the map, not the shade at full strength.
+    """
+    image = frame_of(sample)
+    floor = rgb(GRID_COLOURS[Tile.FLOOR])
+
+    for i, state in enumerate(ZONE_NAMES):
+        row = len(TILE_NAMES) + i
+        assert (legend_swatch(image, row) == tint(floor, state)).all(), state
+
+
+def test_legend_shows_the_figures(sample):
+    """
+    Test that the legend ends with a disc for the thief, the hacker and the
+    guard, in their map colours.
+    """
+    image = frame_of(sample)
+
+    for i, (figure, (_, colour)) in enumerate(FIGURES.items()):
+        row = len(TILE_NAMES) + len(ZONE_NAMES) + i
+        pixel = image[32 + row * 22 + 7, FRAME_WIDTH_PIXELS + 10]
+        assert (pixel == rgb(colour)).all(), figure
+
+
+# HeistEnv.render
+
+
+def test_render_without_a_render_mode_returns_none(make_env):
+    """
+    Test that with no render_mode (training without video) render returns
+    None.
+    """
+    env = make_env().unwrapped
+    env.reset(seed=0)
+
+    assert env.render() is None
+
+
+def test_render_returns_the_current_frame(make_env):
+    """
+    Test that in rgb_array mode render returns the frame for the episode's
+    real state: the size from image_size, and both agents split on the
+    entrance at the start.
+    """
+    env = make_env(render_mode="rgb_array").unwrapped
+    env.reset(seed=0)
+
+    image = env.render()
+
+    assert image.shape == image_size(FRAME) + (3,)
+    assert image.dtype == np.uint8
+    offset = frame_offset(env.grid_map.grid.shape, FRAME)
+    entrance = to_frame(env.grid_map.entrance, offset)
+    assert (disc_pixel(image, entrance, 0.0, 0.5) == rgb(FIGURES["thief"][1])).all()
+
+
+def test_render_follows_the_episode(make_env):
+    """
+    Test that render shows each new step: the frame after a step differs from
+    the one before (at least the time step changes).
+    """
+    env = make_env(render_mode="rgb_array").unwrapped
+    env.reset(seed=0)
+    before = env.render()
+
+    env.step([4, 4, 0])  # thief STAY, hacker STAY, communicator SILENT
+
+    assert not np.array_equal(before, env.render())
+
+
+def test_render_letters_comes_from_the_config(make_env):
+    """
+    Test that render_letters in the config turns the letters on and off.
+    """
+    images = []
+    for letters in (True, False):
+        env = make_env(render_mode="rgb_array", render_letters=letters).unwrapped
+        env.reset(seed=0)
+        images.append(env.render())
+
+    assert not np.array_equal(*images)
+
+
+def test_render_draws_each_agent_and_the_guard_where_they_are(make_env):
+    """
+    Test that render reads each figure's own position: with the thief moved
+    to the painting, the thief, the hacker (still on the entrance) and the
+    guard are each drawn on their own cells.
+    """
+    env = make_env(render_mode="rgb_array", render_letters=False).unwrapped
+    env.reset(seed=0)
+    env.thief_position = env.grid_map.painting
+
+    image = env.render()
+
+    offset = frame_offset(env.grid_map.grid.shape, FRAME)
+    cells = {
+        "thief": env.grid_map.painting,
+        "hacker": env.grid_map.entrance,
+        "guard": env.guard.position,
+    }
+    for name, position in cells.items():
+        pixel = disc_pixel(image, to_frame(position, offset))
+        assert (pixel == rgb(FIGURES[name][1])).all(), name
+
+
+def test_render_skips_an_agent_that_has_exited(make_env):
+    """
+    Test that once the thief has exited, render no longer draws it: the
+    entrance shows only the hacker, across the whole cell.
+    """
+    env = make_env(render_mode="rgb_array", render_letters=False).unwrapped
+    env.reset(seed=0)
+    env.thief_exited = True
+
+    image = env.render()
+
+    offset = frame_offset(env.grid_map.grid.shape, FRAME)
+    row, col = to_frame(env.grid_map.entrance, offset)
+    middle = image[row * CELL_PIXELS + 16, col * CELL_PIXELS + 16]
+    assert (middle == rgb(FIGURES["hacker"][1])).all()
