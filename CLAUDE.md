@@ -99,7 +99,7 @@ Action rules and masks:
 - TRIP: hacker only, only inside an alarm zone, only while not holding.
 - GO_ALARM exists for the hacker only, so the thief never receives it.
 - After a safe exit (after the steal), the agent leaves the grid, cannot come back, and can no longer move or use the radio. Its mask keeps only STAY, a no-op, because a mask with no valid action breaks the policy's sampling.
-- The environment returns each agent's mask in `info["action_mask"]` every step.
+- The environment returns each agent's mask in `info["action_mask"]` every step. Each mask is padded with False to 12, the hacker's action count, because the codebase stacks the three masks into one array (change 10.6). The thief's and the communicator's entries 10 and 11 are always False.
 
 ### Action IDs
 
@@ -216,7 +216,7 @@ Written out so both sessions build the same tensors.
 
 Every step, for every agent:
 
-- `info["action_mask"]`: that agent's mask over its own action set.
+- `info["action_mask"]`: that agent's mask over its own action set, padded with False to 12 (see Action rules and masks).
 - `info["state"]`: the true state above, for the critics during training only.
 
 On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count), which is what the evaluation script reads.
@@ -311,6 +311,7 @@ Changes we make inside the codebase:
 | 10.3 | Turn off the time-limit wrapper; the environment ends at `T_max` |
 | 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
+| 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
 
 ## Learning approach
 

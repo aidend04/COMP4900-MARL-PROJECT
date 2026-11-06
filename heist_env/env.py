@@ -25,7 +25,7 @@ from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.guard import Guard, caught_agents, spawn_guard
 from heist_env.grid_map import load_baseline_map, load_map, GridMap
 from heist_env.map_generator import generate_map
-from heist_env.masks import action_masks
+from heist_env.masks import action_masks, pad_masks
 from heist_env.observations import (
     GROUND_CHANNELS,
     GROUND_SCALARS,
@@ -420,6 +420,9 @@ class HeistEnv(gym.Env):
             self.n_max_hall_alarms,
         )
 
+        # Pad all three masks to 12 entries so the codebase can stack them into
+        # one array (codebase change 10.6).
+        masks = pad_masks(masks)
         return {"action_mask": masks, "state": state}
 
     # Stages 1-9 in step order
