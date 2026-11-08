@@ -29,6 +29,7 @@ from heist_env.actions import CommunicatorAction as C
 from heist_env.actions import HackerAction as H
 from heist_env.actions import ThiefAction as T
 from heist_env.agents import Agent
+from heist_env.alarms import AlarmState
 from heist_env.comm_map import CHANNELS
 from heist_env.guard import guard_sight, search_path
 from heist_env.observations import (
@@ -321,6 +322,28 @@ def test_moved_position_shows_in_the_observation(env):
 
     assert thief_channel[frame_cell(env, (1, 1))] == 1
     assert thief_channel.sum() == 1
+
+
+def test_both_ground_agents_can_share_a_cell(env):
+    """
+    Test that both ground agents may stand on the same cell: a move onto the
+    other agent's cell goes through, and both observations show the other
+    agent on the centre of the window.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.thief_position = (2, 2)
+    env.hacker_position = (1, 2)
+
+    obs, *_ = env.step((T.STAY, H.DOWN, C.SILENT))
+
+    assert env.thief_position == env.hacker_position == (2, 2)
+    other = GROUND_CHANNELS.index("other_ground_agent")
+    for agent in (Agent.THIEF, Agent.HACKER):
+        window = obs[agent][0][other]
+        centre = window.shape[0] // 2
+        assert window[centre, centre] == 1
 
 
 # The radio.
@@ -631,6 +654,28 @@ def test_thief_entering_an_armed_zone(env):
 
     _, rewards, *_ = env.step(QUIET)
     assert_rewards(rewards, -STEP_COST)
+
+
+def test_hacker_entering_an_armed_zone_sets_nothing_off(env):
+    """
+    Test that the hacker is invisible to alarms: walking into an armed zone
+    and staying there costs only the step cost, the alarm stays armed and the
+    guard hears nothing.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.hacker_position = ABOVE_ZONE
+
+    _, rewards, *_ = env.step((T.STAY, H.DOWN, C.SILENT))
+    assert env.hacker_position == (5, 6)
+    assert_rewards(rewards, -STEP_COST)
+
+    _, rewards, *_ = env.step(QUIET)
+    assert_rewards(rewards, -STEP_COST)
+    assert env.alarms.states == [AlarmState.ARMED]
+    assert not env.guard.queue
+    assert not env.guard.searching
 
 
 def test_hack_lets_the_thief_cross(env):

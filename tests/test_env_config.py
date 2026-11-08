@@ -119,6 +119,27 @@ def test_step_cost_of_a_full_timeout_is_at_most_half(config):
     assert config["step_cost"] * config["time_limit"] <= 0.5
 
 
+def test_step_cost_of_a_full_timeout_is_at_most_half_on_every_map_size(config):
+    """
+    Test that step_cost * T_max stays at or below 0.5 on every map size from
+    min_map_size to max_map_size, each with no walls (the most cells, so the
+    largest T_max for that size).
+
+    Parameters:
+        config: The loaded config.
+    """
+    min_width, min_height = config["min_map_size"]
+    max_width, max_height = config["max_map_size"]
+
+    for width in range(min_width, max_width + 1):
+        for height in range(min_height, max_height + 1):
+            cells = width * height
+            t_max = config["t_max_cells_multiplier"] * cells + math.ceil(
+                cells / config["t_max_leeway_divisor"]
+            )
+            assert config["step_cost"] * t_max <= 0.5, (width, height)
+
+
 def test_baseline_loads_with_the_config_values(config):
     """
     Test that the baseline map passes every map check with the config's values,

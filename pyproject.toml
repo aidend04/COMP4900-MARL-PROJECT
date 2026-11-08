@@ -23,6 +23,9 @@ extend-exclude = "^/codebase/"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+markers = [
+    "slow: long runs, such as the 1,000-episode random-policy check (skip with -m \"not slow\")",
+]
 # gymnasium's passive checker assumes one agent with one float reward. HeistEnv
 # returns one reward per agent, as the codebase expects, so ignore only that
 # warning. The checker's other checks (observations, spaces) still run.
