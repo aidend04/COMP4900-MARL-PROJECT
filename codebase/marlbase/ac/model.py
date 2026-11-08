@@ -136,6 +136,11 @@ class A2CNetwork(nn.Module):
         if action_mask is not None:
             masked_logits = []
             for logits, mask in zip(action_logits, action_mask):
+                # Heist change 10.6: the environment pads every agent's mask to
+                # the same length, with the extra entries at the end. Keep only
+                # the first entries, one per action this agent actually has (the
+                # last size of its logits), so the shapes match.
+                mask = mask[..., : logits.shape[-1]]
                 masked_logits.append(logits * mask + (1 - mask) * -1e8)
             action_logits = masked_logits
 

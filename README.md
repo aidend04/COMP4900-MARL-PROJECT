@@ -101,14 +101,17 @@ start on the exit, so most of its episodes end at once with an early exit.
 catch or a timeout.
 
 Measured Nov 7 2026 on Ethan's PC (one CPU core; Python 3.12.10, numpy 2.5.4,
-gymnasium 0.29.1), through `gym.make`:
+gymnasium 0.29.1), through `gym.make`, with main as of PR #59 (padded masks and
+episode metrics):
 
 | Policy | Steps | Steps/s (step only) | Steps/s (with resets) | Outcomes |
 | --- | --- | --- | --- | --- |
-| uniform | 9,797 | 1,994 | 1,438 | 847 early exit, 151 caught, 2 timeout |
-| no_early_exit | 54,872 | 1,933 | 1,810 | 973 caught, 27 timeout, 1 steal |
+| uniform | 9,797 | 1,808 | 1,305 | 847 early exit, 151 caught, 2 timeout |
+| no_early_exit | 54,872 | 1,805 | 1,691 | 973 caught, 27 timeout, 1 steal |
 
-So the environment runs at about 1,900 steps per second, and 10M environment
-steps take about 1.5 hours before any network cost. The same 1,000-episode runs
+So the environment runs at about 1,800 steps per second, and 10M environment
+steps take about 1.5 hours before any network cost. The steps and outcomes are
+the same on every run with the same seed; the rates vary by up to about 25% from
+run to run with what else the PC is doing, so take the best of a few runs. The same 1,000-episode runs
 are a test (`tests/test_benchmark.py`, marked `slow`; skip them with
 `python -m pytest -m "not slow"`).

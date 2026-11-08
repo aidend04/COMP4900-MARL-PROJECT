@@ -25,7 +25,7 @@ from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.guard import Guard, caught_agents, spawn_guard
 from heist_env.grid_map import load_baseline_map, load_map, GridMap
 from heist_env.map_generator import generate_map
-from heist_env.masks import action_masks
+from heist_env.masks import action_masks, pad_masks
 from heist_env.observations import (
     GROUND_CHANNELS,
     GROUND_SCALARS,
@@ -56,6 +56,10 @@ class HeistEnv(gym.Env):
     observations, the rewards, the actions and info["action_mask"].
     """
 
+    # gymnasium reads this: render() supports rgb_array only, which is what the
+    # codebase's video recorder asks for. render_fps is the video's speed.
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 4}
+
     def __init__(
         self,
         *,
@@ -79,6 +83,7 @@ class HeistEnv(gym.Env):
         rewards: Mapping[str, float],
         no_communication: bool,
         full_duplex: bool,
+        render_letters: bool,
         render_mode: Optional[str] = None,
     ) -> None:
         """
@@ -124,6 +129,7 @@ class HeistEnv(gym.Env):
         self.no_communication = no_communication
         self.full_duplex = full_duplex
 
+        self.render_letters = render_letters
         self.render_mode = render_mode
 
         self.n_agents = len(Agent)
@@ -264,6 +270,10 @@ class HeistEnv(gym.Env):
                 min_map_size=self.min_map_size,
                 max_map_size=self.max_map_size,
                 n_max_hall_alarms=self.n_max_hall_alarms,
+                alarm_radius_small=self.alarm_radius_small,
+                alarm_radius_large=self.alarm_radius_large,
+                alarm_radius_max_side=self.alarm_radius_max_side,
+                guard_spawn_min_distance=self.guard_spawn_min_distance,
             )
         else:
             # Load the named map from heist_env.maps like load_baseline_map()
@@ -275,6 +285,10 @@ class HeistEnv(gym.Env):
                     min_map_size=self.min_map_size,
                     max_map_size=self.max_map_size,
                     n_max_hall_alarms=self.n_max_hall_alarms,
+                    alarm_radius_small=self.alarm_radius_small,
+                    alarm_radius_large=self.alarm_radius_large,
+                    alarm_radius_max_side=self.alarm_radius_max_side,
+                    guard_spawn_min_distance=self.guard_spawn_min_distance,
                 )
 
         return grid_map
@@ -420,6 +434,9 @@ class HeistEnv(gym.Env):
             self.n_max_hall_alarms,
         )
 
+        # Pad all three masks to 12 entries so the codebase can stack them into
+        # one array (codebase change 10.6).
+        masks = pad_masks(masks)
         return {"action_mask": masks, "state": state}
 
     # Stages 1-9 in step order
@@ -921,3 +938,45 @@ class HeistEnv(gym.Env):
             "trip_count": self.metrics["trip_count"],
         }
         return metrics
+
+    def render(self) -> Optional[np.ndarray]:
+        """
+        Draw the current state as an RGB image (see the heist_env/render
+        package), for the codebase's episode videos. Call after reset.
+
+        Only rgb_array is supported. With no render_mode (training without
+        video) this returns None and never imports Pillow.
+
+        Returns:
+            A uint8 array of shape (height, width, 3), or None if render_mode
+            is not "rgb_array".
+        """
+        # Only draw when asked for images. Training without video builds the
+        # environment with no render_mode, so this returns at once.
+        if self.render_mode != "rgb_array":
+            return None
+
+        # Why this import is here and not at the top of the file: the render
+        # package needs Pillow to draw, and Pillow is only an optional install
+        # (the "render" extra). Importing it at the top would make every
+        # HeistEnv need Pillow, even in training runs that never draw a frame.
+        # Importing it here means Pillow is only loaded the first time a frame
+        # is actually drawn. After that, Python reuses the loaded module, so
+        # importing on every call costs nothing.
+        from heist_env.render import render_frame
+
+        # Draw the current step. _position_on_grid gives None for an agent that
+        # has left the grid, so it isn't drawn. The guard is not a ground agent,
+        # so its position comes from the guard itself.
+        return render_frame(
+            self.grid_map.grid,
+            self.alarms,
+            self._position_on_grid(Agent.THIEF),
+            self._position_on_grid(Agent.HACKER),
+            self.guard.position,
+            self.t,
+            self.T_max,
+            self.max_map_size,
+            self.render_letters,
+            self.guard_sight_radius,
+        )

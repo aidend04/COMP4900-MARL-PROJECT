@@ -12,7 +12,7 @@ from heist_env.grid_map import load_baseline_map
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # The keys the codebase uses itself and does not pass to gym.make.
-CODEBASE_KEYS = ("name", "time_limit")
+CODEBASE_KEYS = ("name", "time_limit", "wrappers")
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def baseline():
 def env_kwargs():
     """
     Fixture for the keyword arguments gym.make passes to HeistEnv: every key in
-    configs/env/heist.yaml except name and time_limit.
+    configs/env/heist.yaml except name, time_limit and wrappers.
     """
     config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     for key in CODEBASE_KEYS:

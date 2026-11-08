@@ -5,8 +5,13 @@ from typing import Optional, Sequence
 import numpy as np
 
 from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
-from heist_env.grid_map import GridMap, bfs_distances, map_to_text, parse_map
-from heist_env.guard import guard_spawn_cells
+from heist_env.grid_map import (
+    GridMap,
+    all_walkable_reachable,
+    bfs_distances,
+    map_to_text,
+    parse_map,
+)
 from heist_env.tiles import Tile
 
 
@@ -128,23 +133,6 @@ def _place_entrance(
     return entrance
 
 
-def _all_floor_reachable(grid: np.ndarray, from_entrance: np.ndarray) -> bool:
-    """
-    Return whether every floor cell can be reached from the entrance.
-
-    Random interior walls can cut off pockets of floor. The guard patrols one
-    cell at a time, so it could never cover a cut-off floor cell.
-
-    Parameters:
-        grid: 2D array of Tile values.
-        from_entrance: BFS distances from the entrance, or -1 if unreachable.
-
-    Returns:
-        True if no floor cell has a distance of -1.
-    """
-    return not np.any((grid == Tile.FLOOR) & (from_entrance < 0))
-
-
 def _place_painting(
     rng: np.random.Generator,
     grid: np.ndarray,
@@ -235,10 +223,14 @@ def _validate_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
-    radius: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
-    Check a generated grid with the loader and the alarm-zone rule.
+    Check a generated grid with the loader, which checks every map rule,
+    including that no two alarm zones overlap.
 
     Parameters:
         grid: 2D array of Tile values.
@@ -246,7 +238,9 @@ def _validate_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Most hall alarms on a map.
-        radius: The zone radius r, from alarm_radius.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, passed on to parse_map.
+        guard_spawn_min_distance: D_min, passed on to parse_map.
 
     Returns:
         The GridMap built by parse_map.
@@ -254,21 +248,17 @@ def _validate_map(
     Raises:
         ValueError: If the map breaks a map rule or two alarm zones overlap.
     """
-    grid_map = parse_map(
+    return parse_map(
         map_to_text(grid),
         painting_min_distance=painting_min_distance,
         min_map_size=min_map_size,
         max_map_size=max_map_size,
         n_max_hall_alarms=n_max_hall_alarms,
+        alarm_radius_small=alarm_radius_small,
+        alarm_radius_large=alarm_radius_large,
+        alarm_radius_max_side=alarm_radius_max_side,
+        guard_spawn_min_distance=guard_spawn_min_distance,
     )
-
-    # Check alarm zones are disjoint
-    zones = [alarm_zone(grid_map.grid, alarm, radius) for alarm in grid_map.alarms]
-
-    # Raise ValueError if any two zones overlap
-    check_zones_disjoint(zones)
-
-    return grid_map
 
 
 def generate_map(
@@ -342,8 +332,8 @@ def generate_map(
             continue  # No valid entrance found, try again
 
         from_entrance = bfs_distances(grid, entrance)
-        if not _all_floor_reachable(grid, from_entrance):
-            continue  # Walls cut off some floor, try again
+        if not all_walkable_reachable(grid, from_entrance):
+            continue  # Walls cut off some walkable cells, try again
 
         painting = _place_painting(rng, grid, from_entrance, painting_min_distance)
         if painting is None:
@@ -365,15 +355,6 @@ def generate_map(
             n_max_hall_alarms,
         )
 
-        spawn_cells = guard_spawn_cells(
-            grid,
-            from_entrance,
-            guard_spawn_min_distance,
-        )
-
-        if len(spawn_cells) == 0:
-            continue
-
         try:
             return _validate_map(
                 grid,
@@ -381,7 +362,10 @@ def generate_map(
                 min_map_size=min_map_size,
                 max_map_size=max_map_size,
                 n_max_hall_alarms=n_max_hall_alarms,
-                radius=radius,
+                alarm_radius_small=alarm_radius_small,
+                alarm_radius_large=alarm_radius_large,
+                alarm_radius_max_side=alarm_radius_max_side,
+                guard_spawn_min_distance=guard_spawn_min_distance,
             )
         except ValueError:
             continue  # Invalid map, try again

@@ -120,7 +120,9 @@ def _collect_trajectories(
 
 
 def record_episodes(env, model, n_timesteps, path, device):
-    recorder = VideoRecorder()
+    # Heist change 10.7: play the video at the environment's own frame rate
+    # (render_fps in its metadata), or at 30 if it does not set one.
+    recorder = VideoRecorder(fps=env.unwrapped.metadata.get("render_fps", 30))
     done = True
 
     for _ in range(n_timesteps):
@@ -136,9 +138,13 @@ def record_episodes(env, model, n_timesteps, path, device):
             done = False
         else:
             with torch.no_grad():
-                obss = torch.tensor(obss, dtype=torch.float32, device=device).unsqueeze(
-                    1
-                )
+                # Heist change 10.8: the agents' observations can differ in
+                # length, so they can't be one tensor. Make one tensor per
+                # agent, each a batch of 1, as the training loop does.
+                obss = [
+                    torch.tensor(o, dtype=torch.float32, device=device).unsqueeze(0)
+                    for o in obss
+                ]
                 actions, hiddens = model.act(obss, hiddens, action_mask)
                 obss, _, done, truncated, info = env.step([a.item() for a in actions])
                 if "action_mask" in info:

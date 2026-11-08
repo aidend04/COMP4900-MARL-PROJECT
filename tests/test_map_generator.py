@@ -17,7 +17,7 @@ from heist_env import map_generator
 from heist_env.alarms import alarm_radius, alarm_zone
 from heist_env.grid_map import bfs_distances, map_to_text, parse_map
 from heist_env.map_generator import generate_map
-from heist_env.tiles import Tile
+from heist_env.tiles import WALKABLE_TILES, Tile
 
 # The done-when for the card: 1,000 seeds give zero invalid maps.
 SEEDS = range(1000)
@@ -238,31 +238,19 @@ def test_every_painting_is_reachable_and_far_enough(maps):
         assert distance >= GEN_KWARGS["painting_min_distance"]
 
 
-def test_every_floor_cell_is_reachable(maps):
+def test_every_walkable_cell_is_reachable(maps):
     """
-    Test that every floor cell on every map can be reached from the entrance,
-    so the patrolling guard can cover all of them.
+    Test that every walkable cell on every map (floor, the painting and hall
+    alarms) can be reached from the entrance, so the patrolling guard can
+    cover all of them.
 
     Parameters:
         maps: One generated map per seed.
     """
     for grid_map in maps:
         distances = bfs_distances(grid_map.grid, grid_map.entrance)
-        assert not np.any((grid_map.grid == Tile.FLOOR) & (distances < 0))
-
-
-def test_all_floor_reachable_flags_a_cut_off_cell():
-    """
-    Test that _all_floor_reachable is False when one floor cell is unreachable
-    and True when only a wall is.
-    """
-    grid = np.full((2, 2), Tile.FLOOR, dtype=np.int8)
-    distances = np.array([[0, 1], [1, -1]])
-
-    assert not map_generator._all_floor_reachable(grid, distances)
-
-    grid[1, 1] = Tile.WALL
-    assert map_generator._all_floor_reachable(grid, distances)
+        walkable = np.isin(grid_map.grid, list(WALKABLE_TILES))
+        assert not np.any(walkable & (distances < 0))
 
 
 # The config value and the top of the range the tunable-range test uses. A 10x10

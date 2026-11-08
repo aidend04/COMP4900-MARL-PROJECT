@@ -141,6 +141,37 @@ def bfs_distances(grid: np.ndarray, start: tuple[int, int]) -> np.ndarray:
     return distances
 
 
+def all_walkable_reachable(grid: np.ndarray, from_entrance: np.ndarray) -> bool:
+    """
+    Return whether every walkable cell (floor, the entrance, the painting and
+    hall alarms) can be reached from the entrance.
+
+    Walls can cut off pockets of floor. The guard patrols one cell at a time,
+    so it could never cover a cut-off floor cell, and no agent could ever get
+    there either. parse_map rejects such a map, and the random map generator
+    uses this to throw one away.
+
+    Moved here from map_generator.py, where it was _all_floor_reachable and
+    checked floor cells only. That was enough for the generator, which calls
+    it before the painting and alarms are placed, but a map file can cut off a
+    hall alarm or other walkable cell too. It lives here so parse_map can use
+    it: map_generator.py imports this file, so the other way round would be a
+    circular import.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
+
+    Returns:
+        True if no walkable cell has a distance of -1.
+    """
+    # is_walkable checks one tile at a time, so np.vectorize runs it on every
+    # cell and gives back a True/False grid: True where a cell is walkable.
+    # The map fails if any cell is both walkable and unreachable (-1).
+    walkable = np.vectorize(is_walkable)(grid)
+    return not np.any(walkable & (from_entrance < 0))
+
+
 def furthest_floor_cell(
     grid: np.ndarray, from_entrance: np.ndarray, from_painting: np.ndarray
 ) -> Optional[tuple[int, int]]:
@@ -238,6 +269,10 @@ def parse_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Build a GridMap from map-file text, checking every map rule.
@@ -248,6 +283,11 @@ def parse_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Maximum number of hall alarms allowed.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, which give this map's zone radius
+            through alarm_radius, for the zone-overlap check.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard may spawn on. The map needs at least one.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -305,6 +345,11 @@ def parse_map(
     if painting_distance < 0:
         raise ValueError("the painting cannot be reached from the entrance")
 
+    # Every walkable cell must be reachable too: walls may not cut off a
+    # pocket that no agent could enter and the guard could never patrol.
+    if not all_walkable_reachable(grid, from_entrance):
+        raise ValueError("a walkable cell cannot be reached from the entrance")
+
     if painting_distance < painting_min_distance:
         raise ValueError(
             f"the painting is {painting_distance} steps from the entrance, "
@@ -320,6 +365,43 @@ def parse_map(
             f"it must have at most {n_max_hall_alarms}"
         )
 
+    # No two alarm zones may share a cell, the painting's alarm included. This
+    # uses Ethan's zone functions from alarms.py. They are imported here, inside
+    # the function, not at the top of the file: alarms.py imports this file, so
+    # a top-of-file import would go round in a circle. By the time parse_map
+    # runs, both files are fully loaded, so importing here is safe.
+    from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
+
+    # The zone radius depends on the map's size (r = 1 up to 12 wide, else 2).
+    radius = alarm_radius(
+        width,
+        height,
+        small=alarm_radius_small,
+        large=alarm_radius_large,
+        max_side=alarm_radius_max_side,
+    )
+
+    # One zone per alarm, the painting's first, in the same order as the
+    # GridMap's alarm list. check_zones_disjoint raises the ValueError itself.
+    zones = [alarm_zone(grid, alarm, radius) for alarm in (painting, *hall_alarms)]
+    check_zones_disjoint(zones)
+
+    # The guard needs at least one floor cell to spawn on, far enough from the
+    # entrance. This uses Ethan's guard_spawn_cells, imported here for the same
+    # reason as the alarms import above: guard.py imports this file.
+    from heist_env.guard import guard_spawn_cells
+
+    # guard_spawn_cells gives an array with one (row, col) per spawn cell. Use
+    # len() to see if it is empty: `not` on a numpy array with more than one
+    # number raises an error instead of answering.
+    spawn_cells = guard_spawn_cells(grid, from_entrance, guard_spawn_min_distance)
+    if len(spawn_cells) == 0:
+        raise ValueError(
+            "the map has no guard spawn cell: no floor cell is at least "
+            f"guard_spawn_min_distance = {guard_spawn_min_distance} steps from "
+            "the entrance"
+        )
+
     grid.flags.writeable = False
 
     return GridMap(grid, entrance, painting, (painting, *hall_alarms))
@@ -331,6 +413,10 @@ def load_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Load a map file from disk.
@@ -341,6 +427,11 @@ def load_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Maximum number of hall alarms allowed.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, which give this map's zone radius
+            through alarm_radius, for the zone-overlap check.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard may spawn on. The map needs at least one.
 
     Returns:
         A GridMap object representing the parsed map.
@@ -352,7 +443,15 @@ def load_map(
     # utf-8-sig reads the same on every platform
     text = Path(path).read_text(encoding="utf-8-sig")
     return parse_map(
-        text, painting_min_distance, min_map_size, max_map_size, n_max_hall_alarms
+        text,
+        painting_min_distance,
+        min_map_size,
+        max_map_size,
+        n_max_hall_alarms,
+        alarm_radius_small,
+        alarm_radius_large,
+        alarm_radius_max_side,
+        guard_spawn_min_distance,
     )
 
 
@@ -361,6 +460,10 @@ def load_baseline_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     """
     Load the fixed 10x10 baseline map that ships with the package.
@@ -373,6 +476,11 @@ def load_baseline_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Maximum number of hall alarms allowed.
+        alarm_radius_small, alarm_radius_large, alarm_radius_max_side: The
+            config's zone radius keys, which give this map's zone radius
+            through alarm_radius, for the zone-overlap check.
+        guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
+            to a cell the guard may spawn on. The map needs at least one.
 
     Returns:
         A GridMap object representing the parsed baseline map.
@@ -387,6 +495,10 @@ def load_baseline_map(
         tuple(min_map_size),
         tuple(max_map_size),
         n_max_hall_alarms,
+        alarm_radius_small,
+        alarm_radius_large,
+        alarm_radius_max_side,
+        guard_spawn_min_distance,
     )
 
 
@@ -396,11 +508,23 @@ def _load_baseline_map(
     min_map_size: tuple[int, int],
     max_map_size: tuple[int, int],
     n_max_hall_alarms: int,
+    alarm_radius_small: int,
+    alarm_radius_large: int,
+    alarm_radius_max_side: int,
+    guard_spawn_min_distance: int,
 ) -> GridMap:
     baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
     text = baseline.read_text(encoding="utf-8-sig")
     grid_map = parse_map(
-        text, painting_min_distance, min_map_size, max_map_size, n_max_hall_alarms
+        text,
+        painting_min_distance,
+        min_map_size,
+        max_map_size,
+        n_max_hall_alarms,
+        alarm_radius_small,
+        alarm_radius_large,
+        alarm_radius_max_side,
+        guard_spawn_min_distance,
     )
 
     # Only the baseline map has a fixed guard start: the floor cell furthest from

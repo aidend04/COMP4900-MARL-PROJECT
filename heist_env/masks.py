@@ -8,6 +8,11 @@ from heist_env.radio import HACKER_MESSAGES, THIEF_MESSAGES
 # masks is last in the import chain: agents <- actions <- radio <- masks, so
 # nothing imports masks except the environment.
 
+# Length of every mask in info["action_mask"]: the largest action set, the
+# hacker's 12. The codebase stacks the three masks into one array, so they must
+# all be the same length (codebase change 10.6).
+MASK_LENGTH = max(len(ThiefAction), len(HackerAction), len(CommunicatorAction))
+
 
 def action_masks(
     *,
@@ -40,12 +45,9 @@ def action_masks(
         - no_communication switch: every message action is masked, so the
           communicator can only choose SILENT.
 
-    The masks have different lengths (10, 12, 10), as CLAUDE.md specifies, but
-    the codebase does not accept that yet: ac/train.py calls
-    np.stack(info["action_mask"]), which needs equal lengths, and ac/model.py
-    multiplies each agent's logits by its mask. The card "Action masks reach the
-    actors" must fix this, either by padding the masks to 12 in the environment
-    (the extra entries False) or by changing the codebase.
+    The masks have different lengths (10, 12, 10). The environment passes them
+    through pad_masks before they go in info["action_mask"], because the
+    codebase stacks them into one array (see pad_masks).
 
     Parameters:
         thief_position: (row, col) of the thief.
@@ -80,6 +82,43 @@ def action_masks(
             no_communication,
         ),
         _communicator_mask(no_communication),
+    ]
+
+
+def pad_masks(
+    masks: Sequence[np.ndarray], length: int = MASK_LENGTH
+) -> list[np.ndarray]:
+    """
+    Return the masks padded with False on the end to the same length, for
+    info["action_mask"] (codebase change 10.6).
+
+    Why: the codebase's ac/train.py calls np.stack(info["action_mask"]), which
+    needs every mask the same length. The extra entries are False, so they
+    never point at a valid action. ac/model.py then cuts each mask back to its
+    agent's own number of actions before applying it to that agent's logits.
+
+    Example: the thief's 10 entries come back as those 10, then 2 False.
+
+    Parameters:
+        masks: The masks from action_masks, in Agent order.
+        length: The length to pad to. Defaults to MASK_LENGTH, the hacker's 12.
+
+    Returns:
+        A list of new boolean arrays, each of the given length, in the same
+        order. The masks passed in are not changed.
+    """
+    # Padding can only add entries. A mask longer than the target would have to
+    # lose real actions, so stop with an error instead.
+    for mask in masks:
+        if len(mask) > length:
+            raise ValueError(
+                f"A mask of length {len(mask)} is longer than the length {length}."
+            )
+
+    # np.pad builds a new array: the mask's own entries first, then enough
+    # False entries on the end (and none at the start) to reach `length`.
+    return [
+        np.pad(mask, (0, length - len(mask)), constant_values=False) for mask in masks
     ]
 
 
