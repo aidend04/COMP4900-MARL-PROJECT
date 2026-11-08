@@ -90,3 +90,28 @@ whose `env.name` contains `:`.
 
 - Python 3.12, venv at `.venv/` in the repo root.
 - Working combination: `torch==2.4.1+cpu`, `numpy==2.5.4`.
+
+### Environment speed
+
+`python -m heist_env.benchmark --episodes 1000 --seed 0` plays 1,000 episodes of
+random valid actions on random training maps for each of two policies and prints
+the steps per second. "uniform" picks from every valid action. Both ground agents
+start on the exit, so most of its episodes end at once with an early exit.
+"no_early_exit" never picks EXIT before the steal, so its episodes run on to a
+catch or a timeout.
+
+Measured Nov 7 2026 on Ethan's PC (one CPU core; Python 3.12.10, numpy 2.5.4,
+gymnasium 0.29.1), through `gym.make`, with main as of PR #59 (padded masks and
+episode metrics):
+
+| Policy | Steps | Steps/s (step only) | Steps/s (with resets) | Outcomes |
+| --- | --- | --- | --- | --- |
+| uniform | 9,797 | 1,808 | 1,305 | 847 early exit, 151 caught, 2 timeout |
+| no_early_exit | 54,872 | 1,805 | 1,691 | 973 caught, 27 timeout, 1 steal |
+
+So the environment runs at about 1,800 steps per second, and 10M environment
+steps take about 1.5 hours before any network cost. The steps and outcomes are
+the same on every run with the same seed; the rates vary by up to about 25% from
+run to run with what else the PC is doing, so take the best of a few runs. The same 1,000-episode runs
+are a test (`tests/test_benchmark.py`, marked `slow`; skip them with
+`python -m pytest -m "not slow"`).
