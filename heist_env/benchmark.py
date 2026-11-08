@@ -28,8 +28,10 @@ from typing import Optional
 import gymnasium as gym
 import numpy as np
 
+
 from heist_env.actions import HackerAction, ThiefAction
 from heist_env.agents import Agent
+from heist_env.env import HeistEnv
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
@@ -119,18 +121,19 @@ def random_actions(
     Returns:
         list[int]: One action ID per agent, in agent order, as Python ints.
     """
-    # TODO (Ethan, 2.14):
-    # 1. Copy each mask; never change the masks passed in (they are the
-    #    environment's info).
-    # 2. If early_exit is False and the thief is not carrying, turn off EXIT in
-    #    the thief's mask (ThiefAction.EXIT) and in the hacker's mask
-    #    (HackerAction.EXIT). The two IDs differ (6 and 8), so use the enums,
-    #    indexed by Agent.THIEF and Agent.HACKER.
-    #    STAY is never masked for an agent on the grid, so a mask never ends up
-    #    empty.
-    # 3. For each agent, pick uniformly from np.flatnonzero(mask) with rng.
-    # 4. Return them as Python ints (rng.choice gives numpy ints).
-    raise NotImplementedError
+
+    # Copy action masks for safety
+    action_masks = [mask.copy() for mask in masks]
+
+    # Prevent early exit for random policy agents
+    if not early_exit and not carrying:
+        action_masks[Agent.THIEF.value][ThiefAction.EXIT.value] = False
+        action_masks[Agent.HACKER.value][HackerAction.EXIT.value] = False
+
+    # Pick random valid actions for each agent
+    actions = [int(rng.choice(np.flatnonzero(mask))) for mask in action_masks]
+
+    return actions
 
 
 def run_episodes(
@@ -164,7 +167,54 @@ def run_episodes(
     #    environment. Count every step.
     # 4. At the episode's end: count info["metrics"]["outcome"] and whether the
     #    thief is carrying, and count the episode.
-    raise NotImplementedError
+
+    rng = np.random.default_rng(seed)
+    result = BenchmarkResult()
+
+    # Make sure the env is a HeistEnv (fixes pylance)
+    heist = env.unwrapped
+    if not isinstance(heist, HeistEnv):
+        raise TypeError(f"expected a HeistEnv, got {type(heist).__name__}")
+
+    # Run episodes
+    for episode in range(n_episodes):
+        # Reset the environment
+        reset_start = time.perf_counter()
+        obs, info = env.reset(seed=seed if episode == 0 else None)
+        reset_end = time.perf_counter()
+        result.reset_seconds += reset_end - reset_start
+
+        terminated = False
+        truncated = False
+
+        # Step until terminated or truncated
+        while not (terminated or truncated):
+            carrying = heist.thief_carrying_painting
+            actions = random_actions(
+                info["action_mask"],
+                rng,
+                early_exit=early_exit,
+                carrying=carrying,
+            )
+
+            # time a step only, so picking actions does not count
+            step_start = time.perf_counter()
+            obs, reward, terminated, truncated, info = env.step(actions)
+            step_end = time.perf_counter()
+            
+            result.step_seconds += step_end - step_start
+            result.steps += 1
+
+        # Count the episode's outcome and whether the thief is carrying
+        outcome = info["metrics"]["outcome"]
+        result.outcomes[outcome] += 1
+
+        if heist.thief_carrying_painting:
+            result.steals += 1
+
+        result.episodes += 1
+
+    return result
 
 
 def format_report(results: dict[str, BenchmarkResult]) -> str:
