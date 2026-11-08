@@ -28,7 +28,6 @@ from typing import Optional
 import gymnasium as gym
 import numpy as np
 
-
 from heist_env.actions import HackerAction, ThiefAction
 from heist_env.agents import Agent
 from heist_env.env import HeistEnv
@@ -127,8 +126,8 @@ def random_actions(
 
     # Prevent early exit for random policy agents
     if not early_exit and not carrying:
-        action_masks[Agent.THIEF.value][ThiefAction.EXIT.value] = False
-        action_masks[Agent.HACKER.value][HackerAction.EXIT.value] = False
+        action_masks[Agent.THIEF][ThiefAction.EXIT] = False
+        action_masks[Agent.HACKER][HackerAction.EXIT] = False
 
     # Pick random valid actions for each agent
     actions = [int(rng.choice(np.flatnonzero(mask))) for mask in action_masks]
@@ -156,18 +155,6 @@ def run_episodes(
     Returns:
         BenchmarkResult: The counts and timings.
     """
-    # TODO (Ethan, 2.14):
-    # 1. Make rng = np.random.default_rng(seed) and an empty BenchmarkResult.
-    # 2. For each episode: reset (seed=seed on the first only, no seed after),
-    #    timing the call with time.perf_counter() into reset_seconds.
-    # 3. Step until terminated or truncated. Each step: pick actions with
-    #    random_actions(info["action_mask"], rng, ...), reading carrying from
-    #    env.unwrapped.thief_carrying_painting. Time only the env.step call
-    #    into step_seconds, so picking actions does not count against the
-    #    environment. Count every step.
-    # 4. At the episode's end: count info["metrics"]["outcome"] and whether the
-    #    thief is carrying, and count the episode.
-
     rng = np.random.default_rng(seed)
     result = BenchmarkResult()
 
@@ -180,7 +167,7 @@ def run_episodes(
     for episode in range(n_episodes):
         # Reset the environment
         reset_start = time.perf_counter()
-        obs, info = env.reset(seed=seed if episode == 0 else None)
+        _, info = env.reset(seed=seed if episode == 0 else None)
         reset_end = time.perf_counter()
         result.reset_seconds += reset_end - reset_start
 
@@ -199,9 +186,9 @@ def run_episodes(
 
             # time a step only, so picking actions does not count
             step_start = time.perf_counter()
-            obs, reward, terminated, truncated, info = env.step(actions)
+            _, _, terminated, truncated, info = env.step(actions)
             step_end = time.perf_counter()
-            
+
             result.step_seconds += step_end - step_start
             result.steps += 1
 
