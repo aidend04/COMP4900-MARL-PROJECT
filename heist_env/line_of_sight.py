@@ -21,35 +21,34 @@ def bresenham_line(a: Sequence[int], b: Sequence[int]) -> list[tuple[int, int]]:
         b: (row, col) of the other end.
 
     Returns:
-        Ordered list of (row, col) cells, from the lower endpoint (the smaller
-        of a and b as a (row, col) tuple) to the other, so the order is the
-        same whichever end is passed first.
+        Ordered list of (row, col) cells, from a to b. When the true line runs
+        exactly between two cells (a tie), the line takes the cell nearer b, so
+        bresenham_line(b, a) can pass a different cell. has_line_of_sight checks
+        both directions.
     """
 
-    # Put the endpoints in a fixed order. Convert to int tuples first, so lists
-    # and numpy arrays sort the same way as tuples.
-    a, b = tuple(map(int, a)), tuple(map(int, b))
-    (r0, c0), (r1, c1) = sorted([a, b])
+    # Convert to int tuples first, so lists and numpy arrays work like tuples.
+    (a_row, a_col), (b_row, b_col) = tuple(map(int, a)), tuple(map(int, b))
 
     # Run standard integer Bresenham (Claude provided the algorithm)
-    d_col = abs(c1 - c0)
-    d_row = -abs(r1 - r0)
+    d_col = abs(b_col - a_col)
+    d_row = -abs(b_row - a_row)
 
     error = d_col + d_row
 
-    curr_row, curr_col = r0, c0
-    cells = [(r0, c0)]
+    curr_row, curr_col = a_row, a_col
+    cells = [(a_row, a_col)]
 
-    while (curr_row, curr_col) != (r1, c1):
+    while (curr_row, curr_col) != (b_row, b_col):
         error2 = 2 * error
 
         if error2 >= d_row:
             error += d_row
-            curr_col += 1 if c0 < c1 else -1
+            curr_col += 1 if a_col < b_col else -1
 
         if error2 <= d_col:
             error += d_col
-            curr_row += 1 if r0 < r1 else -1
+            curr_row += 1 if a_row < b_row else -1
 
         cells.append((curr_row, curr_col))
 
@@ -71,6 +70,11 @@ def has_line_of_sight(grid: np.ndarray, a: Sequence[int], b: Sequence[int]) -> b
     """
     Check if there is a line of sight between two points a and b in the grid.
 
+    The line is drawn from each end, and both must be clear. On a tie (the true
+    line runs exactly between two cells) the two lines pass different cells, so
+    a wall on either cell blocks. Checking both makes the answer the same in
+    both directions, and makes walls block ties the same way on every side.
+
     Parameters:
         grid: 2D array of Tile values. WALL and PADDING cells, and cells outside
             the grid, block the line.
@@ -81,11 +85,25 @@ def has_line_of_sight(grid: np.ndarray, a: Sequence[int], b: Sequence[int]) -> b
         True if nothing blocks the line, otherwise False.
     """
 
-    # Get a line
-    line = bresenham_line(a, b)
+    # Walk each step of the line in both directions
+    return _line_is_clear(grid, bresenham_line(a, b)) and _line_is_clear(
+        grid, bresenham_line(b, a)
+    )
+
+
+def _line_is_clear(grid: np.ndarray, line: list[tuple[int, int]]) -> bool:
+    """
+    Check if a line of cells is clear of blocking tiles.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        line: List of (row, col) tuples representing a line.
+
+    Returns:
+        True if the line is clear, otherwise False.
+    """
     last = line[-1]
 
-    # Walk each step of the line once
     for (r0, c0), (r1, c1) in zip(line, line[1:]):
         # False if a cell between a and b is a wall, padding or off the grid
         if (r1, c1) != last and _blocks(grid, r1, c1):

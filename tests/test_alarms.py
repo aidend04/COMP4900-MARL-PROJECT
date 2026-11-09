@@ -193,9 +193,28 @@ def test_cell_behind_a_wall_is_not_in_a_zone():
 
     zone = alarm_zone(grid, (3, 5), 2)
 
-    # The line to (2, 7) also passes through the wall at (3, 6). The line to
-    # (4, 7) goes through (4, 6) instead, so that cell is still seen.
-    assert zone == square((3, 5), 2) - {(3, 6), (3, 7), (2, 7)}
+    # The lines to (2, 7) and (4, 7) run exactly between the wall at (3, 6) and
+    # a floor cell (a tie), so the wall hides both, above and below alike.
+    assert zone == square((3, 5), 2) - {(3, 6), (3, 7), (2, 7), (4, 7)}
+
+
+def test_zone_of_an_alarm_in_a_wall_row_is_symmetric():
+    """
+    Test an alarm set in a row of walls at r = 2, as on the
+    eval_1_unavoidable_large map. The tie cells two columns away and one row
+    up or down are hidden on both sides, so the zone is the same above and
+    below the wall row.
+    """
+    grid = open_grid()
+    grid[3, :] = Tile.WALL
+    grid[3, 5] = Tile.FLOOR
+
+    zone = alarm_zone(grid, (3, 5), 2)
+
+    hidden = {(2, 3), (2, 7), (4, 3), (4, 7)}
+    walls = {(3, 3), (3, 4), (3, 6), (3, 7)}
+    assert zone == square((3, 5), 2) - hidden - walls
+    assert {(6 - row, col) for row, col in zone} == zone
 
 
 def test_cell_past_a_corner_gap_is_not_in_a_zone():
