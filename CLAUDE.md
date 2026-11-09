@@ -44,11 +44,12 @@ The baseline and evaluation maps are plain-text files in `heist_env/maps/`.
 
 Every alarm watches a square zone that walls can cut. Only the thief can set an alarm off, and only the hacker can hold one disabled.
 
-- **Line of sight**: draw a straight Bresenham line from the centre cell to the target cell. It is blocked in two ways:
+- **Line of sight**: draw a straight Bresenham line from the centre cell to the target cell, and another from the target back to the centre. The target is seen only when both lines are clear. A line is blocked in two ways:
   - Any wall cell on the line between the two ends blocks it. The two end cells never block, so a wall at the target is still seen.
   - A diagonal step on the line from (r, c) to (r+1, c+1) is blocked when both (r+1, c) and (r, c+1) are walls, because the line would squeeze between two walls that touch at a corner. The same rule applies to diagonal steps in the other three directions.
   - Padding and cells outside the map count as wall for both rules.
-  - The check gives the same answer in both directions: the line is always drawn from the same end, so it passes the same cells either way.
+  - **Ties**: when the true line runs exactly between two cells (for example from (5, 8) to (4, 6), which is at row 4.5 in column 7), the two lines pass different cells, so a wall on either cell blocks. This keeps walls hiding the same cells on every side: an alarm set in a row of walls gets the same zone above and below it.
+  - The check gives the same answer in both directions, because both lines are always checked.
 - **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check, cells that are not walkable (walls and padding are never in a zone), and the entrance (a safe cell, so the agents never start inside a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
 - A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.

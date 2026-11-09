@@ -35,20 +35,40 @@ def test_line_runs_between_its_endpoints_one_cell_at_a_time(a, b):
     """
     line = bresenham_line(a, b)
 
-    assert {line[0], line[-1]} == {a, b}
+    assert line[0] == a
+    assert line[-1] == b
     assert len(line) == max(abs(a[0] - b[0]), abs(a[1] - b[1])) + 1
 
     for (r1, c1), (r2, c2) in zip(line, line[1:]):
         assert max(abs(r2 - r1), abs(c2 - c1)) == 1
 
 
-def test_line_is_the_same_in_both_directions():
+def test_line_with_no_tie_is_the_same_in_both_directions():
     """
-    Test that a line and its reverse pass through the same cells, including a
-    line where standard Bresenham picks a different cell in each direction.
+    Test that a line with no rounding tie passes the same cells drawn from
+    either end.
     """
-    for a, b in [((0, 0), (1, 2)), ((0, 0), (2, 5)), ((5, 1), (2, 6))]:
-        assert set(bresenham_line(a, b)) == set(bresenham_line(b, a))
+    for a, b in [((0, 0), (2, 5)), ((5, 1), (2, 6)), ((0, 0), (6, 6))]:
+        assert bresenham_line(b, a) == bresenham_line(a, b)[::-1]
+
+
+def test_tie_takes_the_cell_on_the_far_end_side():
+    """
+    Test the line (0, 0) to (1, 2), which runs exactly between (0, 1) and
+    (1, 1). Each direction takes the cell on the side of the end it goes to, so
+    the two directions pass different cells.
+    """
+    assert bresenham_line((0, 0), (1, 2)) == [(0, 0), (1, 1), (1, 2)]
+    assert bresenham_line((1, 2), (0, 0)) == [(1, 2), (0, 1), (0, 0)]
+
+
+def test_steep_tie_takes_the_cell_on_the_far_end_side():
+    """
+    Test the steep line (0, 0) to (2, 1), which runs exactly between (1, 0) and
+    (1, 1), so the tie is in the column instead of the row.
+    """
+    assert bresenham_line((0, 0), (2, 1)) == [(0, 0), (1, 1), (2, 1)]
+    assert bresenham_line((2, 1), (0, 0)) == [(2, 1), (1, 0), (0, 0)]
 
 
 def test_line_accepts_lists_and_numpy_arrays():
@@ -177,19 +197,72 @@ def test_ambiguous_line_gives_the_same_answer_both_ways(wall):
     )
 
 
-def test_ambiguous_line_is_blocked_by_exactly_one_of_its_two_cells():
+@pytest.mark.parametrize("wall", [(0, 1), (1, 1)])
+@pytest.mark.parametrize("a, b", [((0, 0), (1, 2)), ((1, 2), (0, 0))])
+def test_ambiguous_line_is_blocked_by_either_of_its_two_cells(wall, a, b):
     """
-    Test that the line (0, 0) to (1, 2) passes exactly one of (0, 1) and (1, 1),
-    so a wall on one blocks and a wall on the other does not.
+    Test that the line (0, 0) to (1, 2), which runs exactly between (0, 1) and
+    (1, 1), is blocked by a wall on either cell, from either end.
+
+    Parameters:
+        wall: (row, col) of one of the two cells the line could pass.
+        a: (row, col) of one end.
+        b: (row, col) of the other end.
     """
-    results = []
+    grid = open_grid()
+    grid[wall] = Tile.WALL
 
-    for wall in [(0, 1), (1, 1)]:
-        grid = open_grid()
-        grid[wall] = Tile.WALL
-        results.append(has_line_of_sight(grid, (0, 0), (1, 2)))
+    assert has_line_of_sight(grid, a, b) is False
 
-    assert sorted(results) == [False, True]
+
+def test_ambiguous_line_with_floor_on_both_cells_is_clear():
+    """
+    Test that a tie with floor on both cells is clear: the stricter tie rule
+    only blocks when a wall is on one of the two cells.
+    """
+    grid = open_grid()
+    grid[0, 0] = Tile.WALL  # a wall elsewhere, off the line
+
+    assert has_line_of_sight(grid, (2, 2), (3, 4)) is True
+    assert has_line_of_sight(grid, (3, 4), (2, 2)) is True
+
+
+@pytest.mark.parametrize("wall", [(4, 1), (4, 2)])
+def test_steep_ambiguous_line_is_blocked_by_either_of_its_two_cells(wall):
+    """
+    Test the steep line (3, 1) to (5, 2), which runs exactly between (4, 1) and
+    (4, 2). A wall on either tie cell blocks, from either end.
+
+    Parameters:
+        wall: (row, col) of one of the two cells the line could pass.
+    """
+    grid = open_grid()
+    grid[wall] = Tile.WALL
+
+    assert has_line_of_sight(grid, (3, 1), (5, 2)) is False
+    assert has_line_of_sight(grid, (5, 2), (3, 1)) is False
+
+
+def test_wall_row_hides_tie_cells_on_both_sides():
+    """
+    Test a cell in a row of walls, like an alarm set in a wall (the
+    eval_1_unavoidable_large map). The tie cells two columns away and one row
+    up or down are hidden on both sides, so what is seen is the same above
+    and below the row and left and right of the cell.
+    """
+    grid = open_grid()
+    grid[3, :] = Tile.WALL
+    grid[3, 3] = Tile.FLOOR
+
+    for row in (2, 4):
+        for col in (1, 5):
+            assert has_line_of_sight(grid, (3, 3), (row, col)) is False
+        for col in (2, 3, 4):
+            assert has_line_of_sight(grid, (3, 3), (row, col)) is True
+
+    for row in (1, 5):
+        for col in range(1, 6):
+            assert has_line_of_sight(grid, (3, 3), (row, col)) is True
 
 
 def test_every_pair_gives_the_same_answer_both_ways():

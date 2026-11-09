@@ -450,7 +450,9 @@ def test_window_at_the_entrance(sample):
 
     assert result[CH["wall"]].astype(int).tolist() == [
         [0, 0, 0, 0, 0],  # row -1, off the map behind the top wall: unseen
-        [0, 0, 1, 1, 1],  # row 0, the top wall; (0, -1) is cut at a corner
+        # row 0, the top wall; (0, -1) is cut at a corner, and the line to (0, 2)
+        # ties between the wall (0, 1) and the floor (1, 1), so the wall hides it
+        [0, 0, 1, 1, 0],
         [0, 1, 0, 0, 0],  # row 1: (1, -1) off the map but next to the agent
         [0, 0, 1, 0, 0],  # row 2: (2, 0) is wall, (2, -1) cut at a corner
         [0, 0, 0, 0, 0],  # row 3: (3, 0) is behind (2, 0)
