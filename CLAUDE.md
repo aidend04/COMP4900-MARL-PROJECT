@@ -22,12 +22,18 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
 - **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random. No two alarm zones may share a cell (the painting's alarm included); a map that breaks this is regenerated. `check_zones_disjoint` in `heist_env/alarms.py` checks it.
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
-- **Evaluation maps**: 5 hand-crafted files, one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable). Never used in training. Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone.
+- **Evaluation maps**: 6 hand-crafted files in `heist_env/maps/`, never used in training: one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable), plus a second 1-not-avoidable map wider than 12 cells, so its alarm has the large zone (r = 2). Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone. Each is selected by its file name (see Map selection):
+  - `eval_no_alarms`: 0 hall alarms (12x12, r = 1).
+  - `eval_one_alarm_avoidable`: 1 avoidable (14x12, r = 2).
+  - `eval_one_alarm_unavoidable`: 1 not avoidable (10x12, r = 1).
+  - `eval_one_alarm_unavoidable_large`: 1 not avoidable, large zone (16x12, r = 2).
+  - `eval_two_alarms_avoidable`: 2 avoidable (16x12, r = 2).
+  - `eval_two_alarms_unavoidable`: 2 not avoidable (12x12, r = 1).
 - The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
 - **Padding placement**: a smaller map sits in the centre of the frame. When the leftover rows or columns are odd, the extra one goes to the bottom or the right (a 10x10 map gets 1 row above and below, 3 columns each side). `heist_env/frame.py` holds the offset and the padding.
 - Padding reads as wall in the communicator's `wall` channel, as it does in the ground window and for line of sight.
 - **Coordinates**: the code stores every position as `(row, col)`, with (0, 0) at the top left. Where the spec says (x, y), x is the column and y is the row. Positions are kept in map coordinates; only the padded frame (drawing and the communicator's grid) shifts them by the centring offset.
-- **Map selection**: the `map` key in `configs/env/heist.yaml` picks each episode's map. `null` (the default) gives a new random map from the seed every episode, for training. Otherwise it is the name of a file in `heist_env/maps/` without `.txt`, used every episode: `baseline` uses the fixed guard start above, and every other map spawns the guard at random (see Scripted guard). Maps are chosen by name, not by path, because Hydra changes into the run's output folder before the environment is built. Still to settle: the names of the 5 evaluation map files, and which runs use the baseline map.
+- **Map selection**: the `map` key in `configs/env/heist.yaml` picks each episode's map. `null` (the default) gives a new random map from the seed every episode, for training. Otherwise it is the name of a file in `heist_env/maps/` without `.txt`, used every episode: `baseline` uses the fixed guard start above, and every other map spawns the guard at random (see Scripted guard). Maps are chosen by name, not by path, because Hydra changes into the run's output folder before the environment is built. The evaluation maps' names are listed under Evaluation maps above. Still to settle: which runs use the baseline map.
 
 ### Map file format
 
@@ -350,7 +356,7 @@ Key references (details in the design doc's literature review):
 
 ## Experiments and metrics
 
-25 training runs: 10 to compare IA2C with MAA2C, and 15 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 5 hand-crafted maps.
+25 training runs: 10 to compare IA2C with MAA2C, and 15 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 6 hand-crafted evaluation maps.
 
 | Run set | Configurations | Seeds | Runs |
 | --- | --- | --- | --- |
@@ -359,7 +365,7 @@ Key references (details in the design doc's literature review):
 
 If the backup gate triggers, the backup takes MAA2C's place in both rows.
 
-Evaluation: each seed's final checkpoint plays 500 episodes on each of the 5 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
+Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
 
 Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count.
 
@@ -390,12 +396,12 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
-- [ ] Map selection: the names of the 5 evaluation map files, and which runs use the baseline map
+- [ ] Map selection: which runs use the baseline map (the evaluation map names are settled; see Evaluation maps)
 - [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?
 - [ ] Messages to an agent that has exited: can the communicator still send to it, or are those actions masked?
 - [x] Where the environment code and tests live in the repo (decided):
   - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
-  - `heist_env/maps/`: the map files (`baseline.txt`, and the evaluation maps when they exist), shipped with the package.
+  - `heist_env/maps/`: the map files (`baseline.txt` and the 6 evaluation maps listed under Evaluation maps), shipped with the package.
   - `tests/`: pytest tests for `heist_env`.
   - `configs/env/`: our Hydra env configs, added on top of the codebase's with `--config-dir configs`.
   - `pyproject.toml`: makes `heist_env` installable (`pip install -e .`) and excludes `codebase/` from Black.
