@@ -198,6 +198,45 @@ def test_agents_sharing_a_network_must_agree_on_the_gru():
         )
 
 
+@pytest.mark.parametrize(
+    "inputs, outputs, sharing_indices, use_rnn",
+    [
+        ([5, 7], [3, 2], [0, 1], [False, True]),
+        ([5, 5, 7], [3, 3, 2], [0, 0, 1], [False, False, True]),
+        ([5, 5, 7], [3, 3, 2], [0, 0, 1], [True, True, False]),
+    ],
+    ids=["one-each", "shared-plain-group", "shared-gru-group"],
+)
+def test_shared_groups_with_and_without_a_gru_run_forward(
+    inputs, outputs, sharing_indices, use_rnn
+):
+    """
+    Test that forward runs when one sharing group has a GRU and another does
+    not: each group gets only its own hidden states, so the group without a
+    GRU keeps None. Two steps in a row check that the GRU state carries over
+    and changes, and that each output keeps its agent's size.
+    """
+    network = models.MultiAgentSharedNetwork(
+        inputs, HIDDEN, outputs, sharing_indices=sharing_indices, use_rnn=use_rnn
+    )
+    hiddens = network.init_hiddens(4, "cpu")
+    torch.manual_seed(0)
+
+    for _ in range(2):
+        start = [None if h is None else h.clone() for h in hiddens]
+        x = [torch.rand(1, 4, size) for size in inputs]
+        outs, hiddens = network(x, hiddens)
+
+        for out, size in zip(outs, outputs):
+            assert out.shape == (1, 4, size)
+        for hidden, before, has_gru in zip(hiddens, start, use_rnn):
+            if has_gru:
+                assert hidden.shape == (1, 4, HIDDEN[0])
+                assert not torch.equal(hidden, before)
+            else:
+                assert hidden is None
+
+
 # --- A2CNetwork on the Heist environment --------------------------------------
 
 

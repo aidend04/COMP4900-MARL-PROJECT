@@ -297,10 +297,15 @@ class MultiAgentSharedNetwork(nn.Module):
         network_hiddens = []
         for agent_indices in self.agents_by_network:
             net_inputs = [inputs[i] for i in agent_indices]
-            if hiddens is None or all(h is None for h in hiddens):
+            # Heist change 10.2: each group picks its own use_rnn, so check
+            # this group's hiddens only. A group without a GRU keeps None
+            # even when another group has hidden states.
+            if hiddens is None:
                 net_hiddens = None
             else:
                 net_hiddens = [hiddens[i] for i in agent_indices]
+                if all(h is None for h in net_hiddens):
+                    net_hiddens = None
             network_inputs.append(torch.cat(net_inputs, dim=1))
             network_hiddens.append(
                 torch.cat(net_hiddens, dim=1) if net_hiddens is not None else None
