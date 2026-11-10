@@ -145,11 +145,27 @@ class MultiAgentIndependentNetwork(nn.Module):
         ), "Expect same number of input and output sizes"
         self.independent = nn.ModuleList()
 
-        for in_size, out_size in zip(input_sizes, output_sizes):
+        #
+        # Heist change 10.2: Per-agent GRU switch
+        #
+
+        # accept true/false/list for use_rnn
+        if isinstance(use_rnn, bool):
+            # list that repeats once per agent
+            use_rnn = len(input_sizes) * [use_rnn]
+        else:
+            use_rnn = list(use_rnn)
+
+        assert len(use_rnn) == len(
+            input_sizes
+        ), f"Expect same number of use_rnn flags as agents. \
+            Expected {len(input_sizes)} but got {len(use_rnn)}"
+
+        for in_size, out_size, use_rnn_flag in zip(input_sizes, output_sizes, use_rnn):
             dims = [in_size] + hidden_dims + [out_size]
             self.independent.append(
                 make_network(
-                    dims, use_rnn=use_rnn, use_orthogonal_init=use_orthogonal_init
+                    dims, use_rnn=use_rnn_flag, use_orthogonal_init=use_orthogonal_init
                 )
             )
 
@@ -199,6 +215,22 @@ class MultiAgentSharedNetwork(nn.Module):
             input_sizes
         ), "Expect same number of sharing indices as agents"
 
+        #
+        # Heist change 10.2: Per-agent GRU switch
+        #
+
+        # accept true/false/list for use_rnn
+        if isinstance(use_rnn, bool):
+            # list that repeats once per agent
+            use_rnn = len(input_sizes) * [use_rnn]
+        else:
+            use_rnn = list(use_rnn)
+
+        assert len(use_rnn) == len(
+            input_sizes
+        ), f"Expect same number of use_rnn flags as agents. \
+            Expected {len(input_sizes)} but got {len(use_rnn)}"
+
         self.num_networks = 0
         self.networks = nn.ModuleList()
         self.agents_by_network = []
@@ -226,9 +258,12 @@ class MultiAgentSharedNetwork(nn.Module):
             ), f"Expect same output sizes across all agents sharing network {i}"
 
             dims = [in_size] + hidden_dims + [out_size]
+
+            use_rnn_flag = use_rnn[network_agents[0]]
+
             self.networks.append(
                 make_network(
-                    dims, use_rnn=use_rnn, use_orthogonal_init=use_orthogonal_init
+                    dims, use_rnn=use_rnn_flag, use_orthogonal_init=use_orthogonal_init
                 )
             )
             self.agents_by_network.append(network_agents)
