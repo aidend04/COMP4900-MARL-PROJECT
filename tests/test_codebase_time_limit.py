@@ -1,6 +1,7 @@
 """
 Tests for turning off the codebase's time-limit wrapper (change 10.3): run.py
-builds the training and evaluation environments with time_limit=None, so
+builds the training and evaluation environments, and eval.py builds the
+environment it evaluates checkpoints on, with time_limit=None, so
 make_env never adds gym.wrappers.TimeLimit and HeistEnv alone ends each episode
 at its own T_max. env.time_limit stays in the config, because run.py asserts it
 is set and the algorithm uses it as the rollout buffer length.
@@ -23,6 +24,11 @@ hydra = pytest.importorskip("hydra")
 run = pytest.importorskip("marlbase.run")
 envs = pytest.importorskip("marlbase.utils.envs")
 mwrappers = pytest.importorskip("marlbase.utils.wrappers")
+
+# run.py and eval.py both register the "random" resolver when imported, and
+# OmegaConf refuses a second registration, so clear it before importing eval.py.
+OmegaConf.clear_resolver("random")
+marl_eval = pytest.importorskip("marlbase.eval")
 
 REPO = Path(__file__).resolve().parents[1]
 CODEBASE_CONFIGS = Path(run.__file__).resolve().parent / "configs"
@@ -242,3 +248,31 @@ def test_the_vector_env_runs_past_a_short_config_time_limit(run_main):
             assert not np.any(terminated)
     finally:
         vector.close()
+
+
+# --- eval.py ---------------------------------------------------------------------
+
+
+def test_eval_builds_its_env_with_time_limit_none(monkeypatch, tmp_path):
+    """
+    Test that eval.py, which rebuilds the environment from a run's saved
+    config.yaml to evaluate a checkpoint, builds it with time_limit=None, so
+    evaluation episodes are not wrapped in TimeLimit either.
+    """
+    run_cfg = compose()
+    OmegaConf.save(run_cfg, tmp_path / "config.yaml")
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "checkpoints" / "model_s0.pt").touch()
+
+    env_calls = []
+
+    def fake_call(config, *args, **kwargs):
+        if "_target_" in config and config._target_ == run_cfg.env._target_:
+            env_calls.append(kwargs)
+
+    monkeypatch.setattr(hydra.utils, "call", fake_call)
+    marl_eval.main(OmegaConf.create({"path": str(tmp_path), "seed": 0, "load_step": 0}))
+
+    assert len(env_calls) == 1
+    assert "time_limit" in env_calls[0]
+    assert env_calls[0]["time_limit"] is None
