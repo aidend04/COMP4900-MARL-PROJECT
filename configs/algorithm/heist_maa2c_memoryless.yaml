@@ -1,5 +1,5 @@
-# Memoryless ground agents ablation: the thief and hacker actors have no GRU.
 # @package _global_
+# Memoryless ground agents ablation: the thief and hacker actors have no GRU.
 defaults:
   - heist_maa2c
   - _self_

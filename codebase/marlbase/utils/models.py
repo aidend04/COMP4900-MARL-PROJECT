@@ -260,6 +260,9 @@ class MultiAgentSharedNetwork(nn.Module):
             dims = [in_size] + hidden_dims + [out_size]
 
             use_rnn_flag = use_rnn[network_agents[0]]
+            assert all(
+                use_rnn[j] == use_rnn_flag for j in network_agents
+            ), f"Expect same use_rnn across all agents sharing network {i}"
 
             self.networks.append(
                 make_network(
