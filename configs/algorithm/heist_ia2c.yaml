@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+  - ia2c
+  - _self_
+
+algorithm:
+  model:
+    actor:
+      use_rnn: True
+      parameter_sharing: False
+    critic:
+      use_rnn: True
+      parameter_sharing: False
+
+    device : "cpu"
