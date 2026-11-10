@@ -35,7 +35,7 @@ from heist_env.env import HeistEnv
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # The keys the codebase uses itself and does not pass to gym.make.
-CODEBASE_KEYS = ("name", "time_limit", "wrappers")
+CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "wrappers")
 
 # Each policy's name, and whether it may pick EXIT before the steal.
 POLICIES = {"uniform": True, "no_early_exit": False}
@@ -84,8 +84,8 @@ class BenchmarkResult:
 def load_env_kwargs(path: Path = CONFIG_PATH) -> dict:
     """
     Read the environment config and return the keyword arguments gym.make
-    passes to HeistEnv: every key except name, time_limit and wrappers, as the
-    codebase does.
+    passes to HeistEnv: every key except name, time_limit, time_limit_wrapper
+    and wrappers, as the codebase does.
 
     Parameters:
         path: The env config file.

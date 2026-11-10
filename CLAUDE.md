@@ -265,13 +265,13 @@ T_max = 2N + ceil(N / 4)
 
 The environment ends the episode at `T_max` itself, and the codebase's time-limit wrapper is turned off. The total step cost of a full timeout, c x `T_max`, must stay at or below 0.5 on every map size. The largest map (16x12, no walls, N = 192) gives `T_max` = 432 and c x `T_max` = 0.432.
 
-The codebase still needs its own `time_limit` key: `run.py` refuses to start without it, and `ac/train.py` uses it as the length of the A2C rollout buffer. `configs/env/heist.yaml` sets it to 432, the largest possible `T_max`, so every episode ends at its own `T_max` before the codebase's wrapper would fire. Change 10.3 removes the wrapper; the key stays for the buffer.
+The codebase still needs its own `time_limit` key: `run.py` refuses to start without it, and `ac/train.py` uses it as the length of the A2C rollout buffer. `configs/env/heist.yaml` sets it to 432, the largest possible `T_max`, so every episode ends at its own `T_max` before the codebase's wrapper would fire. Change 10.3 removes the wrapper: the env key `time_limit_wrapper` (default `True` in the codebase's `default.yaml`, `false` in `configs/env/heist.yaml`) tells `make_env` whether to add it, so other environments keep it. The `time_limit` key stays for the buffer.
 
 ## Configuration values
 
 Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
 
-The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
+The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit`, `time_limit_wrapper` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
@@ -291,6 +291,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
 | `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
+| Codebase time-limit wrapper (`time_limit_wrapper`) | off, so the environment ends each episode at its own `T_max` | Fixed |
 | Codebase wrappers (`wrappers`) | `[FlattenObservation, "heist_env.metrics:HeistMetrics"]`: each agent's observation tuple becomes one flat vector, as the training loop needs; the last step's metrics become flat numbers for the CSV log | Fixed |
 | Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5 |
 | Win reward (`rewards.win`) | +1 | — |
@@ -320,7 +321,7 @@ Changes we make inside the codebase:
 | --- | --- |
 | 10.1 | `get_value`: the critic takes its own agent's history plus the true state, not all agents' observations joined |
 | 10.2 | A GRU switch per agent instead of one switch for all actors |
-| 10.3 | Turn off the time-limit wrapper; the environment ends at `T_max` |
+| 10.3 | Turn off the time-limit wrapper through the env key `time_limit_wrapper` (off for Heist, on by default for other environments); the environment ends at `T_max` |
 | 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
 | 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |

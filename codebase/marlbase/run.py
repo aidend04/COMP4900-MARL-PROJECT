@@ -15,11 +15,7 @@ OmegaConf.register_new_resolver(
 def main(cfg: DictConfig):
     logger = hydra.utils.instantiate(cfg.logger, cfg=cfg, _recursive_=False)
 
-    #
-    # Heist change 10.3: Build both envs without gym.wrappers.TimeLimit, so the
-    # environment ends each episode at its T_max.
-    #
-    env = hydra.utils.call(cfg.env, seed=cfg.seed, time_limit=None)
+    env = hydra.utils.call(cfg.env, seed=cfg.seed)
 
     # Use singular env for evaluation/ recording
     if "parallel_envs" in cfg.env:
@@ -28,7 +24,6 @@ def main(cfg: DictConfig):
         cfg.env,
         enable_video=True if cfg.algorithm.video_interval else False,
         seed=cfg.seed,
-        time_limit=None,
     )
 
     torch.set_num_threads(1)

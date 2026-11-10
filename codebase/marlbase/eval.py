@@ -25,13 +25,10 @@ def main(cfg: DictConfig):
 
     if "parallel_envs" in run_config.env:
         del run_config.env.parallel_envs
-    # Heist change 10.3: build the env without gym.wrappers.TimeLimit, as
-    # run.py does, so the environment ends each episode at its own T_max.
     env = hydra.utils.call(
         run_config.env,
         enable_video=True,
         seed=cfg.seed,
-        time_limit=None,
     )
 
     torch.set_num_threads(1)

@@ -40,8 +40,8 @@ def config():
 def test_config_has_every_environment_key(config):
     """
     Test that the config holds every environment value from the spec's
-    configuration table, plus the codebase's name, time_limit and wrappers
-    keys.
+    configuration table, plus the codebase's name, time_limit,
+    time_limit_wrapper and wrappers keys.
 
     Parameters:
         config: The loaded config.
@@ -49,6 +49,7 @@ def test_config_has_every_environment_key(config):
     expected = {
         "name",
         "time_limit",
+        "time_limit_wrapper",
         "wrappers",
         "map",
         "min_map_size",
@@ -108,6 +109,18 @@ def test_time_limit_is_the_largest_t_max(config):
     )
 
     assert config["time_limit"] == t_max
+
+
+def test_the_time_limit_wrapper_is_off(config):
+    """
+    Test that time_limit_wrapper is false, so the codebase does not wrap the
+    environment in TimeLimit and the environment ends each episode at its own
+    T_max (change 10.3).
+
+    Parameters:
+        config: The loaded config.
+    """
+    assert config["time_limit_wrapper"] is False
 
 
 def test_step_cost_of_a_full_timeout_is_at_most_half(config):

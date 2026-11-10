@@ -1,10 +1,11 @@
 """
-Tests for turning off the codebase's time-limit wrapper (change 10.3): run.py
-builds the training and evaluation environments, and eval.py builds the
-environment it evaluates checkpoints on, with time_limit=None, so
-make_env never adds gym.wrappers.TimeLimit and HeistEnv alone ends each episode
-at its own T_max. env.time_limit stays in the config, because run.py asserts it
-is set and the algorithm uses it as the rollout buffer length.
+Tests for turning off the codebase's time-limit wrapper (change 10.3): the env
+config key time_limit_wrapper (True in the codebase's default.yaml, false in
+configs/env/heist.yaml) tells make_env whether to add gym.wrappers.TimeLimit.
+With it off, HeistEnv alone ends each episode at its own T_max; other envs,
+such as the README's LBF smoke run, keep the wrapper. env.time_limit stays in
+the config, because run.py asserts it is set and the algorithm uses it as the
+rollout buffer length.
 
 The tests need torch, hydra and the codebase (marlbase) installed. They are
 skipped where those are missing, so the rest of the suite runs without them.
@@ -42,16 +43,23 @@ SHORT_LIMIT = 5
 # Thief STAY, hacker STAY, communicator SILENT (see Action IDs in CLAUDE.md).
 STAY = (4, 4, 0)
 
+# The README's smoke-run environment, a non-Heist env that keeps the wrapper.
+# Nothing is built from it, so lbforaging need not be installed.
+LBF_NAME = "lbforaging:Foraging-8x8-2p-3f-v3"
+LBF_LIMIT = 25
+
 # A seed where the guard never catches the still agents on the baseline map, so
 # the episode runs to T_max (138). Seed 0 ends with a catch at step 50.
 TIMEOUT_SEED = 1
 
 
-def compose(*overrides):
+def compose(*overrides, heist=True):
     """
     Return the config that run.py builds for `--config-dir configs +env=heist
-    +algorithm=maa2c seed=0`, plus any extra overrides.
+    +algorithm=maa2c seed=0`, plus any extra overrides. With heist=False,
+    +env=heist is left out, so the env block is the codebase's default.
     """
+    env = ["+env=heist"] if heist else []
     with hydra.initialize_config_dir(
         config_dir=str(CODEBASE_CONFIGS), version_base="1.3"
     ):
@@ -59,7 +67,7 @@ def compose(*overrides):
             "default",
             overrides=[
                 f"hydra.searchpath=[file://{OUR_CONFIGS.as_posix()}]",
-                "+env=heist",
+                *env,
                 "+algorithm=maa2c",
                 "seed=0",
                 *overrides,
@@ -135,17 +143,36 @@ def wrapper_chain(env):
 # --- What run.main passes ------------------------------------------------------
 
 
-def test_run_builds_both_envs_with_time_limit_none(run_main):
+def test_run_builds_both_heist_envs_with_the_wrapper_off(run_main):
     """
-    Test that run.main builds the training and the evaluation environment with
-    time_limit=None, so make_env skips the TimeLimit wrapper for both.
+    Test that run.main builds the training and the evaluation environment from
+    the Heist config, with time_limit_wrapper false and time_limit 432, and
+    overrides neither by keyword, so make_env skips the TimeLimit wrapper for
+    both.
     """
     env_calls, _ = run_main(compose())
 
     assert len(env_calls) == 2
     for call in env_calls:
-        assert "time_limit" in call
-        assert call["time_limit"] is None
+        assert "time_limit" not in call
+        assert "time_limit_wrapper" not in call
+        assert call["config"]["time_limit_wrapper"] is False
+        assert call["config"]["time_limit"] == 432
+
+
+def test_other_envs_keep_the_time_limit_wrapper(run_main):
+    """
+    Test that a non-Heist run, the README's LBF smoke run, gets the codebase's
+    default time_limit_wrapper (True) and its own time_limit in both env
+    calls, so make_env still adds TimeLimit for it.
+    """
+    cfg = compose(f"env.name={LBF_NAME}", f"env.time_limit={LBF_LIMIT}", heist=False)
+    env_calls, _ = run_main(cfg)
+
+    assert len(env_calls) == 2
+    for call in env_calls:
+        assert call["config"]["time_limit_wrapper"] is True
+        assert call["config"]["time_limit"] == LBF_LIMIT
 
 
 def test_the_algorithm_still_gets_the_config_time_limit(run_main):
@@ -195,6 +222,32 @@ def test_the_built_env_has_no_time_limit_wrapper(run_main):
     assert gym.wrappers.TimeLimit not in chain
     assert mwrappers.FlattenObservation in chain
     assert HeistMetrics in chain
+    env.close()
+
+
+def test_the_switch_not_the_name_decides(run_main):
+    """
+    Test that the Heist env built with time_limit_wrapper on gets TimeLimit,
+    so the switch decides, not the env's name.
+    """
+    env = build_like_run(run_main, "env.map=baseline", "env.time_limit_wrapper=true")
+
+    assert gym.wrappers.TimeLimit in wrapper_chain(env)
+    env.close()
+
+
+def test_a_config_without_the_switch_keeps_the_wrapper():
+    """
+    Test that make_env still adds TimeLimit for a config with no
+    time_limit_wrapper key, such as a run's config.yaml saved before the key
+    existed, as the codebase did before change 10.3.
+    """
+    config = OmegaConf.to_container(compose("env.map=baseline").env)
+    for key in ("_target_", "parallel_envs", "time_limit_wrapper"):
+        config.pop(key)
+    env = envs.make_env(seed=0, **config)
+
+    assert gym.wrappers.TimeLimit in wrapper_chain(env)
     env.close()
 
 
@@ -253,11 +306,12 @@ def test_the_vector_env_runs_past_a_short_config_time_limit(run_main):
 # --- eval.py ---------------------------------------------------------------------
 
 
-def test_eval_builds_its_env_with_time_limit_none(monkeypatch, tmp_path):
+def test_eval_builds_its_env_from_the_saved_switch(monkeypatch, tmp_path):
     """
     Test that eval.py, which rebuilds the environment from a run's saved
-    config.yaml to evaluate a checkpoint, builds it with time_limit=None, so
-    evaluation episodes are not wrapped in TimeLimit either.
+    config.yaml to evaluate a checkpoint, builds it from the saved config with
+    time_limit_wrapper false and no time_limit override, so evaluation
+    episodes are not wrapped in TimeLimit either.
     """
     run_cfg = compose()
     OmegaConf.save(run_cfg, tmp_path / "config.yaml")
@@ -268,11 +322,12 @@ def test_eval_builds_its_env_with_time_limit_none(monkeypatch, tmp_path):
 
     def fake_call(config, *args, **kwargs):
         if "_target_" in config and config._target_ == run_cfg.env._target_:
-            env_calls.append(kwargs)
+            env_calls.append({"config": OmegaConf.to_container(config), **kwargs})
 
     monkeypatch.setattr(hydra.utils, "call", fake_call)
     marl_eval.main(OmegaConf.create({"path": str(tmp_path), "seed": 0, "load_step": 0}))
 
     assert len(env_calls) == 1
-    assert "time_limit" in env_calls[0]
-    assert env_calls[0]["time_limit"] is None
+    assert "time_limit" not in env_calls[0]
+    assert env_calls[0]["config"]["time_limit_wrapper"] is False
+    assert env_calls[0]["config"]["time_limit"] == 432
