@@ -12,9 +12,12 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 import pytest
+import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
+
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # Each agent's own action count, in Agent order.
 OWN_ACTIONS = [len(ThiefAction), len(HackerAction), len(CommunicatorAction)]
@@ -195,3 +198,61 @@ def test_a_codebase_policy_never_picks_a_masked_action(make_env, map_name):
             hiddens = network.init_actor_hiddens(1)
 
     assert holding_steps > 0
+
+
+def test_the_training_rollout_never_picks_a_masked_action(env_kwargs):
+    """
+    Test card 3.4's done-when on the path training takes: ac/train.py's
+    _collect_trajectories, on 4 parallel environments built by the codebase's
+    _make_parallel_envs, for at least 1,000 environment steps. Every action it
+    stores is valid in the mask it stores for that step, including after an
+    environment resets and gets a new episode's masks.
+    """
+    torch = pytest.importorskip("torch")
+    model = pytest.importorskip("marlbase.ac.model")
+    train = pytest.importorskip("marlbase.ac.train")
+    envs_module = pytest.importorskip("marlbase.utils.envs")
+
+    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    n_envs = 4
+    envs = envs_module._make_parallel_envs(
+        config["name"],
+        n_envs,
+        config["wrappers"],
+        time_limit=None,
+        clear_info=False,
+        observe_id=False,
+        standardise_rewards=False,
+        seed=0,
+        enable_video=False,
+        **DictConfig(env_kwargs),
+    )
+    configs = Path(model.__file__).resolve().parents[1] / "configs" / "algorithm"
+    cfg = OmegaConf.load(configs / "ia2c.yaml").algorithm
+    torch.manual_seed(0)
+    network = model.A2CNetwork(
+        envs.single_observation_space,
+        envs.single_action_space,
+        cfg,
+        cfg.model.actor,
+        cfg.model.critic,
+        "cpu",
+    )
+
+    steps = 0
+    try:
+        while steps < 1000:
+            _, batch, _ = train._collect_trajectories(
+                envs, network, config["time_limit"], n_envs, 3, "cpu", True
+            )
+            # (steps, environments, agents): 1 where the stored action is
+            # valid in the mask stored for that step.
+            length = batch.actions.shape[0]
+            chosen = torch.gather(
+                batch.action_masks[:length], -1, batch.actions.unsqueeze(-1)
+            ).squeeze(-1)
+            filled = batch.filled.bool()
+            assert (chosen[filled] == 1).all()
+            steps += int(filled.sum())
+    finally:
+        envs.close()
