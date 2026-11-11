@@ -1,0 +1,11 @@
+# @package _global_
+# Memoryless ground agents ablation: the thief and hacker actors have no GRU.
+defaults:
+  - heist_maa2c
+  - _self_
+
+algorithm:
+  name: "heist_maa2c_memoryless"
+  model:
+    actor:
+      use_rnn: [False, False, True]  # thief, hacker, communicator
