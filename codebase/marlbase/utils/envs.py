@@ -19,6 +19,7 @@ def _make_parallel_envs(
     standardise_rewards,
     seed,
     enable_video,
+    time_limit_wrapper=True,
     **kwargs,
 ):
     def _env_thunk(seed):
@@ -38,7 +39,10 @@ def _make_parallel_envs(
             )
         if clear_info:
             env = mwrappers.ClearInfo(env)
-        if time_limit:
+        # Heist change 10.3: env.time_limit_wrapper turns the TimeLimit wrapper
+        # off for an env that ends its own episodes, while time_limit stays set
+        # for the algorithm.
+        if time_limit and time_limit_wrapper:
             env = gym.wrappers.TimeLimit(env, time_limit)
         env = mwrappers.RecordEpisodeStatistics(env)
         if observe_id:
@@ -81,6 +85,7 @@ def _make_env(
     wrappers,
     seed,
     enable_video,
+    time_limit_wrapper=True,
     **kwargs,
 ):
     if "smaclite" in name:
@@ -99,7 +104,10 @@ def _make_env(
         )
     if clear_info:
         env = mwrappers.ClearInfo(env)
-    if time_limit:
+    # Heist change 10.3: env.time_limit_wrapper turns the TimeLimit wrapper off
+    # for an env that ends its own episodes, while time_limit stays set for the
+    # algorithm.
+    if time_limit and time_limit_wrapper:
         env = gym.wrappers.TimeLimit(env, time_limit)
     env = mwrappers.RecordEpisodeStatistics(env)
     if observe_id:
