@@ -12,9 +12,12 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 import pytest
+import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
+
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # Each agent's own action count, in Agent order.
 OWN_ACTIONS = [len(ThiefAction), len(HackerAction), len(CommunicatorAction)]
@@ -195,3 +198,126 @@ def test_a_codebase_policy_never_picks_a_masked_action(make_env, map_name):
             hiddens = network.init_actor_hiddens(1)
 
     assert holding_steps > 0
+
+
+class MaskRecorder:
+    """
+    Wrap a vector environment and record, apart from the rollout's own
+    buffers, the masks it returns and the actions it is sent.
+
+    Every action passed to step() is checked against the mask the environment
+    last returned for that environment and agent (from reset, or from the
+    previous step, which after an auto-reset is the new episode's mask). Any
+    action the mask forbids is kept in violations as (step, env, agent,
+    action). rollout_masks holds the masks since the last reset, one entry per
+    step, so the rollout's stored masks can be compared with them.
+    """
+
+    def __init__(self, envs):
+        self.envs = envs
+        self.current = None
+        self.rollout_masks = []
+        self.violations = []
+        self.steps = 0
+
+    def __getattr__(self, name):
+        return getattr(self.envs, name)
+
+    def _record(self, info):
+        assert "action_mask" in info
+        self.current = np.stack(info["action_mask"]).astype(bool)
+        self.rollout_masks.append(self.current)
+
+    def reset(self, **kwargs):
+        obs, info = self.envs.reset(**kwargs)
+        self.rollout_masks = []
+        self._record(info)
+        return obs, info
+
+    def step(self, actions):
+        # ac/train.py sends one list per agent, each with one action per env.
+        sent = np.asarray(actions).T
+        step = len(self.rollout_masks) - 1
+        for env, agent_actions in enumerate(sent):
+            for agent, action in enumerate(agent_actions):
+                if not self.current[env, agent, action]:
+                    self.violations.append((step, env, agent, int(action)))
+        self.steps += len(sent)
+        result = self.envs.step(actions)
+        self._record(result[-1])
+        return result
+
+
+def test_the_training_rollout_never_picks_a_masked_action(env_kwargs):
+    """
+    Test card 3.4's done-when on the path training takes: ac/train.py's
+    _collect_trajectories, on 4 parallel environments built by the codebase's
+    _make_parallel_envs, for at least 1,000 environment steps.
+
+    The masks are recorded from the vector environment itself (MaskRecorder),
+    not read back from the rollout's buffer, so the test fails if the rollout
+    stops refreshing the actor's mask after a step. Every action sent to the
+    environment is valid in the mask the environment last returned, including
+    after an environment resets and gets a new episode's masks, and every mask
+    the rollout stores equals the one the environment returned for that step.
+    """
+    torch = pytest.importorskip("torch")
+    model = pytest.importorskip("marlbase.ac.model")
+    train = pytest.importorskip("marlbase.ac.train")
+    envs_module = pytest.importorskip("marlbase.utils.envs")
+
+    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    n_envs = 4
+    vector_envs = envs_module._make_parallel_envs(
+        config["name"],
+        n_envs,
+        config["wrappers"],
+        time_limit=None,
+        clear_info=False,
+        observe_id=False,
+        standardise_rewards=False,
+        seed=0,
+        enable_video=False,
+        **DictConfig(env_kwargs),
+    )
+    envs = MaskRecorder(vector_envs)
+    configs = Path(model.__file__).resolve().parents[1] / "configs" / "algorithm"
+    cfg = OmegaConf.load(configs / "ia2c.yaml").algorithm
+    torch.manual_seed(0)
+    network = model.A2CNetwork(
+        envs.single_observation_space,
+        envs.single_action_space,
+        cfg,
+        cfg.model.actor,
+        cfg.model.critic,
+        "cpu",
+    )
+
+    steps = 0
+    try:
+        while steps < 1000:
+            length, batch, _ = train._collect_trajectories(
+                envs, network, config["time_limit"], n_envs, 3, "cpu", True
+            )
+            # Every action sent to the environment, on every environment and
+            # every step, was valid in the mask the environment returned.
+            assert envs.violations == []
+            assert len(envs.rollout_masks) == length + 1
+
+            # The rollout stored the environment's masks, not stale ones.
+            # filled is (steps, environments): 1 where a step was recorded.
+            filled = batch.filled[:length].bool()
+            returned = torch.tensor(
+                np.stack(envs.rollout_masks[:length]), dtype=torch.float32
+            )
+            stored = batch.action_masks[:length]
+            assert torch.equal(stored[filled], returned[filled])
+
+            # And each stored action is valid in its stored mask.
+            actions = batch.actions[:length].unsqueeze(-1)
+            chosen = torch.gather(stored, -1, actions).squeeze(-1)
+            assert (chosen[filled] == 1).all()
+            steps += int(filled.sum())
+    finally:
+        envs.close()
+    assert envs.steps >= 1000
