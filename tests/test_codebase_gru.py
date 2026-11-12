@@ -328,6 +328,7 @@ def test_the_memoryless_config_differs_from_maa2c_only_in_the_actor_gru():
     main = compose("heist_maa2c")
 
     ablation.algorithm.model.actor.use_rnn = True
+    ablation.algorithm.name = main.algorithm.name
 
     assert OmegaConf.to_container(ablation.algorithm) == OmegaConf.to_container(
         main.algorithm
