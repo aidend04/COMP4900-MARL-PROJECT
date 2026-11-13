@@ -10,7 +10,6 @@ import torch
 
 from marlbase.utils.video import VideoRecorder
 
-
 Batch = namedtuple(
     "Batch", ["obss", "actions", "rewards", "dones", "filled", "action_masks"]
 )
@@ -90,7 +89,9 @@ def _collect_trajectories(
         batch_obs[t + 1, running, :] = torch.cat(next_obss, dim=1)[running]
         batch_act[t, running] = rearrange(actions, "N B 1 -> B N")[running]
         batch_done[t + 1, running] = done[running]
-        batch_rew[t, running] = torch.tensor(rewards, dtype=torch.float32, device=device)[running]
+        batch_rew[t, running] = torch.tensor(
+            rewards, dtype=torch.float32, device=device
+        )[running]
         batch_filled[t, running] = 1
         if "action_mask" in info:
             mask = np.stack(info["action_mask"], dtype=np.float32)
@@ -130,9 +131,11 @@ def record_episodes(env, model, n_timesteps, path, device):
             obss, info = env.reset()
             hiddens = model.init_actor_hiddens(1)
             if "action_mask" in info:
-                action_mask = torch.tensor(
-                    info["action_mask"], dtype=torch.float32, device=device
-                )
+                # Heist change 10.10: the action mask is a list of arrays,
+                # one per agent, so we need to stack them into a single array
+                # and then convert to a tensor. (Fixes issue #63)
+                mask = np.stack(info["action_mask"], dtype=np.float32)
+                action_mask = torch.tensor(mask, dtype=torch.float32, device=device)
             else:
                 action_mask = None
             done = False
@@ -148,9 +151,11 @@ def record_episodes(env, model, n_timesteps, path, device):
                 actions, hiddens = model.act(obss, hiddens, action_mask)
                 obss, _, done, truncated, info = env.step([a.item() for a in actions])
                 if "action_mask" in info:
-                    action_mask = torch.tensor(
-                        info["action_mask"], dtype=torch.float32, device=device
-                    )
+                    # Heist change 10.10: the action mask is a list of arrays,
+                    # one per agent, so we need to stack them into a single array
+                    # and then convert to a tensor. (Fixes issue #63)
+                    mask = np.stack(info["action_mask"], dtype=np.float32)
+                    action_mask = torch.tensor(mask, dtype=torch.float32, device=device)
             done = done or truncated
         recorder.record_frame(env)
 
