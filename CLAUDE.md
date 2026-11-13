@@ -78,7 +78,7 @@ Alarm states:
 The guard walks at random until an alarm goes off, then runs to each alarm in turn at 1.5x agent speed. Seeing a ground agent ends the episode.
 
 - One guard. It is part of the environment, not a learning agent.
-- **Guard switch** (`guard`, default on): off spawns no guard, so nobody can be caught and alerts go unheard. The observation and true-state shapes stay the same: the `guard` and `guard_last_reported` channels and the alert queue stay all zero, and REPORT_GUARD carries no position.
+- **Guard switch** (`guard`, default on): off spawns no guard, so nobody can be caught and alerts go unheard. It is the fallback for finding a bug when a smoke run stops learning (see Experiments and metrics). The observation and true-state shapes stay the same: the `guard` and `guard_last_reported` channels and the alert queue stay all zero, and REPORT_GUARD carries no position.
 - **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8); `spawn_guard` in `heist_env/guard.py` picks it. A random training map with no such cell is regenerated (the painting cell is not floor, so the painting-distance rule alone does not guarantee one). On the baseline map, see above.
 - **Patrol**: one cell per step to a random walkable neighbour (the entrance, the painting and alarm cells included); `patrol_step` in `heist_env/guard.py` takes the step. Over a long run it covers every floor cell.
 - Hears every alert on the map, at any distance. Cannot hear the radio.
@@ -368,13 +368,13 @@ Key references (details in the design doc's literature review):
 
 If the backup gate triggers, the backup takes MAA2C's place in both rows.
 
-**Smoke runs** come before the 25 runs, in this order, to check that the team can learn at all:
+**Smoke runs** are short IA2C runs that come before the 25 runs, in this order, to check that the team can learn at all:
 
 1. The baseline map, with the guard (passed Nov 11).
 2. Random maps with no hall alarms (`n_max_hall_alarms: 0`).
 3. The full config.
 
-The 25 runs all use the full config and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
+If a smoke run stops learning, run the baseline map with `guard: false` to find the bug. The 25 runs all use the full config and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
 
 Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
 
