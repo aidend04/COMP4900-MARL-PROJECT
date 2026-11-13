@@ -1,5 +1,6 @@
 """Line of sight functionality for the heist environment."""
 
+import functools
 from collections.abc import Sequence
 
 import numpy as np
@@ -9,6 +10,12 @@ from heist_env.tiles import Tile
 # Cells that block a line of sight. Padding is not part of the map, so it blocks
 # like a wall.
 BLOCKING_TILES = frozenset({Tile.WALL, Tile.PADDING})
+
+# How many visibility squares the cache keeps. One map has at most 192
+# walkable cells, and each is asked for with radius 2 (the ground window) and
+# radius 1 (the guard), so this holds every square of about 20 maps: enough
+# for a process that steps several environments to keep hitting the cache.
+VISIBILITY_CACHE_SIZE = 8192
 
 
 def bresenham_line(a: Sequence[int], b: Sequence[int]) -> list[tuple[int, int]]:
@@ -89,6 +96,82 @@ def has_line_of_sight(grid: np.ndarray, a: Sequence[int], b: Sequence[int]) -> b
     return _line_is_clear(grid, bresenham_line(a, b)) and _line_is_clear(
         grid, bresenham_line(b, a)
     )
+
+
+def visibility_square(
+    grid: np.ndarray, position: Sequence[int], radius: int
+) -> np.ndarray:
+    """
+    Return which cells of the (2r+1) x (2r+1) square around position pass the
+    line-of-sight check from position.
+
+    Square cell [i, j] is cell (row + i - r, col + j - r), so position is at
+    [r, r]. It is True exactly when has_line_of_sight(grid, position, cell) is.
+    Cells off the grid are included and follow the same rule.
+
+    The answer depends only on the walls, which never change during an
+    episode, so it is worked out once per (map, position, radius) and cached
+    with functools.lru_cache. The cache is keyed by the grid's contents and
+    shape, not by the array object, so a changed or new grid never reads a
+    stale answer.
+
+    Parameters:
+        grid: 2D array of Tile values.
+        position: (row, col) of the centre cell.
+        radius: r, the square's half side.
+
+    Returns:
+        A read-only bool array of shape (2r+1, 2r+1).
+    """
+    # lru_cache can only key on hashable arguments, and a numpy array is not
+    # hashable, so pass the grid as its shape, dtype and raw bytes instead.
+    return _cached_visibility_square(
+        grid.shape,
+        grid.dtype.str,
+        grid.tobytes(),
+        int(position[0]),
+        int(position[1]),
+        int(radius),
+    )
+
+
+@functools.lru_cache(maxsize=VISIBILITY_CACHE_SIZE)
+def _cached_visibility_square(
+    shape: tuple[int, ...],
+    dtype: str,
+    data: bytes,
+    row: int,
+    col: int,
+    radius: int,
+) -> np.ndarray:
+    """
+    Work out visibility_square for one grid, given as its shape, dtype and raw
+    bytes. lru_cache remembers the answer for each set of arguments and drops
+    the least recently used once it holds VISIBILITY_CACHE_SIZE of them.
+
+    Parameters:
+        shape: The grid's shape.
+        dtype: The grid's dtype, as numpy's type string.
+        data: The grid's contents, from grid.tobytes().
+        row: The centre cell's row.
+        col: The centre cell's column.
+        radius: r, the square's half side.
+
+    Returns:
+        A read-only bool array of shape (2r+1, 2r+1).
+    """
+    grid = np.frombuffer(data, dtype=dtype).reshape(shape)
+
+    side = 2 * radius + 1
+    square = np.zeros((side, side), dtype=bool)
+    for i in range(side):
+        for j in range(side):
+            cell = (row + i - radius, col + j - radius)
+            square[i, j] = has_line_of_sight(grid, (row, col), cell)
+
+    # Read-only, because every caller gets the same cached array.
+    square.flags.writeable = False
+    return square
 
 
 def _line_is_clear(grid: np.ndarray, line: list[tuple[int, int]]) -> bool:

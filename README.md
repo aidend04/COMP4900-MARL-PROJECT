@@ -115,3 +115,29 @@ the same on every run with the same seed; the rates vary by up to about 25% from
 run to run with what else the PC is doing, so take the best of a few runs. The same 1,000-episode runs
 are a test (`tests/test_benchmark.py`, marked `slow`; skip them with
 `python -m pytest -m "not slow"`).
+
+Line of sight is now cached per map (`visibility_square` in
+`heist_env/line_of_sight.py`), since walls never change during an episode.
+Measured Nov 13 2026 on the same PC, same seed, with main as of PR #71: one
+worker gives the same steps and outcomes before and after, and the no_early_exit
+rate (step only) rose from 2,347 to 3,199 steps per second.
+
+`--workers N` splits each policy's episodes over N processes. On the 12-core
+Ryzen 9 9900X, 1,000 no_early_exit episodes took 19.0 s with one worker, 2.2 s
+with 12 and 1.6 s with 24 (about 24,000 and 31,000 steps per second overall).
+With more than one worker each one gets its own seed spawned from `--seed`, so a
+run repeats exactly only with the same `--seed` and `--workers`. For about 10M
+no_early_exit steps (about 55 steps per episode):
+
+```bash
+python -m heist_env.benchmark --episodes 182000 --seed 0 --workers 24
+```
+
+Measured Nov 13 2026 on the same PC with that command:
+
+| Policy | Steps | Steps/s per worker (step only) | Steps/s per worker (with resets) | Wall time | Steps/s overall | Outcomes |
+| --- | --- | --- | --- | --- | --- | --- |
+| uniform | 1,787,119 | 1,835 | 1,219 | 66.0 s | 27,094 | 153,861 early exit, 27,920 caught, 219 timeout, 5 steals |
+| no_early_exit | 9,685,557 | 1,741 | 1,592 | 270.8 s | 35,766 | 176,728 caught, 5,272 timeout, 53 steals |
+
+So about 11.5M random-policy steps took about 5.6 minutes on 24 workers.

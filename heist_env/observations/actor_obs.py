@@ -9,7 +9,7 @@ import numpy as np
 
 from heist_env.alarms import Alarms, AlarmState
 from heist_env.comm_map import CommunicatorMap
-from heist_env.line_of_sight import has_line_of_sight
+from heist_env.line_of_sight import visibility_square
 from heist_env.observations.helper import LineMessage, message_slot, scale_position
 from heist_env.tiles import Tile, is_walkable
 
@@ -153,6 +153,10 @@ def ground_window(
     height, width = grid.shape
     half = window_size // 2
 
+    # Which window cells pass the line-of-sight check from the agent, cached
+    # per map and position. As nested lists, which read faster cell by cell.
+    visible = visibility_square(grid, position, half).tolist()
+
     # Walk the square around the agent. (d_row, d_col) is the step from the
     # agent, so the map cell is position + step and the window cell is
     # step + half, which puts the agent at the centre.
@@ -165,7 +169,7 @@ def ground_window(
             # A cell hidden by a wall stays all zero (unseen). This runs before
             # the off-grid check because line of sight treats off-grid cells as
             # wall too, so an off-grid cell behind a wall stays unseen.
-            if not has_line_of_sight(grid, position, cell):
+            if not visible[window_row][window_col]:
                 continue
 
             # A seen cell off the map reads as wall. Nothing else can be there,

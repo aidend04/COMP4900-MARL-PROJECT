@@ -3,7 +3,13 @@ import itertools
 import numpy as np
 import pytest
 
-from heist_env.line_of_sight import bresenham_line, has_line_of_sight
+from heist_env.line_of_sight import (
+    VISIBILITY_CACHE_SIZE,
+    _cached_visibility_square,
+    bresenham_line,
+    has_line_of_sight,
+    visibility_square,
+)
 from heist_env.tiles import Tile
 
 
@@ -360,3 +366,95 @@ def test_baseline_wall_block_hides_the_far_side(baseline):
     """
     assert has_line_of_sight(baseline.grid, (3, 2), (3, 5)) is False
     assert has_line_of_sight(baseline.grid, (1, 1), (1, 8)) is True
+
+
+# Visibility square tests
+
+
+def random_wall_grid(seed: int, shape=(7, 7)) -> np.ndarray:
+    """
+    Return a grid of floor with about a third of the cells walls, and a padding
+    cell, so the squares meet walls, corners and padding.
+
+    Parameters:
+        seed: Seeds where the walls go.
+        shape: (height, width) of the grid.
+    """
+    rng = np.random.default_rng(seed)
+    grid = np.full(shape, Tile.FLOOR, dtype=np.int8)
+    grid[rng.random(shape) < 0.35] = Tile.WALL
+    grid[0, 0] = Tile.PADDING
+    return grid
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("radius", [1, 2])
+def test_visibility_square_matches_line_of_sight(seed, radius):
+    """
+    Test that every square cell, off-grid ones included, is True exactly when
+    has_line_of_sight is, from every cell of the grid.
+
+    Parameters:
+        seed: Seeds the walls.
+        radius: The square's half side.
+    """
+    grid = random_wall_grid(seed)
+
+    for row, col in itertools.product(range(7), range(7)):
+        square = visibility_square(grid, (row, col), radius)
+        assert square.shape == (2 * radius + 1, 2 * radius + 1)
+        for i, j in itertools.product(range(2 * radius + 1), range(2 * radius + 1)):
+            cell = (row + i - radius, col + j - radius)
+            assert square[i, j] == has_line_of_sight(grid, (row, col), cell)
+
+
+def test_visibility_square_is_cached_and_read_only():
+    """
+    Test that a second call on an equal grid returns the same array without
+    working it out again, and that the array cannot be written to.
+    """
+    grid = random_wall_grid(10)
+
+    first = visibility_square(grid, (3, 3), 2)
+    second = visibility_square(grid.copy(), np.array([3, 3]), 2)
+
+    assert second is first
+    with pytest.raises(ValueError):
+        first[0, 0] = not first[0, 0]
+
+
+def test_visibility_square_sees_a_changed_grid():
+    """
+    Test that the cache is keyed by the grid's contents: adding a wall to the
+    same array gives the new answer, not the old one.
+    """
+    grid = open_grid()
+    assert visibility_square(grid, (3, 1), 2)[2, 4]
+
+    grid[3, 2] = Tile.WALL
+
+    assert not visibility_square(grid, (3, 1), 2)[2, 4]
+
+
+def test_visibility_square_keeps_grids_of_different_shapes_apart():
+    """
+    Test that two grids with the same bytes but different shapes (6x8 and
+    8x6) do not share answers.
+    """
+    flat = np.full(48, Tile.FLOOR, dtype=np.int8)
+    flat[9] = Tile.WALL
+    wide, tall = flat.reshape(6, 8), flat.reshape(8, 6)
+
+    for grid in (wide, tall):
+        square = visibility_square(grid, (2, 2), 2)
+        for i, j in itertools.product(range(5), range(5)):
+            cell = (i, j)
+            assert square[i, j] == has_line_of_sight(grid, (2, 2), cell)
+
+
+def test_visibility_cache_is_bounded():
+    """
+    Test that the cache holds at most VISIBILITY_CACHE_SIZE squares, so a long
+    run on new random maps does not grow without limit.
+    """
+    assert _cached_visibility_square.cache_info().maxsize == VISIBILITY_CACHE_SIZE

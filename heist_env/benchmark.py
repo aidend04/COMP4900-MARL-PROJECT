@@ -14,6 +14,11 @@ Two random policies are run and reported apart:
 Run it from the repo root:
 
     python -m heist_env.benchmark --episodes 1000 --seed 0
+
+Add --workers N to split each policy's episodes across N processes, one per
+CPU core. With one worker (the default) a seed always gives the same steps and
+outcomes. With N workers each worker gets its own seed drawn from --seed, so a
+run repeats exactly only with the same --seed and --workers.
 """
 
 import argparse
@@ -21,6 +26,7 @@ import time
 import warnings
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -56,6 +62,10 @@ class BenchmarkResult:
             "early_exit").
         steals: How many episodes had the thief carrying the painting at the
             end.
+        wall_seconds: Wall-clock seconds the whole run took, from start to
+            finish. With several workers, step_seconds and reset_seconds add
+            up every worker's time, so only this one shows the real speed-up.
+            0 when not measured.
     """
 
     episodes: int = 0
@@ -64,6 +74,7 @@ class BenchmarkResult:
     reset_seconds: float = 0.0
     outcomes: Counter = field(default_factory=Counter)
     steals: int = 0
+    wall_seconds: float = 0.0
 
     @property
     def steps_per_second(self) -> float:
@@ -79,6 +90,34 @@ class BenchmarkResult:
         together: the rate a training loop would see.
         """
         return self.steps / (self.step_seconds + self.reset_seconds)
+
+    @property
+    def wall_steps_per_second(self) -> float:
+        """
+        env.step calls per second of wall-clock time, over every worker
+        together: the rate the whole machine reaches.
+        """
+        return self.steps / self.wall_seconds
+
+    def merge(self, other: "BenchmarkResult") -> "BenchmarkResult":
+        """
+        Add another worker's counts and times to this result's.
+
+        Parameters:
+            other: The other worker's result.
+
+        Returns:
+            BenchmarkResult: A new result with both sets of counts and times
+            added. wall_seconds is left at 0, for the caller to time.
+        """
+        return BenchmarkResult(
+            episodes=self.episodes + other.episodes,
+            steps=self.steps + other.steps,
+            step_seconds=self.step_seconds + other.step_seconds,
+            reset_seconds=self.reset_seconds + other.reset_seconds,
+            outcomes=self.outcomes + other.outcomes,
+            steals=self.steals + other.steals,
+        )
 
 
 def load_env_kwargs(path: Path = CONFIG_PATH) -> dict:
@@ -204,6 +243,119 @@ def run_episodes(
     return result
 
 
+def worker_seeds(seed: int, workers: int) -> list[int]:
+    """
+    Give each worker its own seed.
+
+    One worker keeps seed itself, so a one-worker run matches a run from
+    before workers existed. Several workers get seeds spawned from seed by
+    numpy's SeedSequence, so they never share a seed with each other or with
+    the workers of a run on a nearby seed (seed + 1 would).
+
+    Parameters:
+        seed: The run's seed, from --seed.
+        workers: How many workers.
+
+    Returns:
+        list[int]: One seed per worker.
+    """
+    if workers == 1:
+        return [seed]
+    children = np.random.SeedSequence(seed).spawn(workers)
+    return [int(child.generate_state(1)[0]) for child in children]
+
+
+def split_episodes(n_episodes: int, workers: int) -> list[int]:
+    """
+    Split n_episodes as evenly as possible over the workers; the first ones
+    take one extra when it does not divide.
+
+    Parameters:
+        n_episodes: How many episodes in total.
+        workers: How many workers.
+
+    Returns:
+        list[int]: Each worker's episode count, adding up to n_episodes.
+    """
+    share, extra = divmod(n_episodes, workers)
+    return [share + (1 if worker < extra else 0) for worker in range(workers)]
+
+
+def run_worker(
+    kwargs: dict, n_episodes: int, seed: int, early_exit: bool
+) -> BenchmarkResult:
+    """
+    One worker's share of a run: build its own environment, play its episodes
+    and close it. A top-level function, so another process can run it.
+
+    Parameters:
+        kwargs: The keyword arguments for gym.make, from load_env_kwargs.
+        n_episodes: How many episodes this worker plays.
+        seed: This worker's seed.
+        early_exit: Passed on to run_episodes.
+
+    Returns:
+        BenchmarkResult: This worker's counts and timings.
+    """
+    _ignore_reward_warning()
+    env = gym.make("heist_env:Heist-v0", **kwargs)
+    try:
+        return run_episodes(env, n_episodes, seed=seed, early_exit=early_exit)
+    finally:
+        env.close()
+
+
+def run_policy(
+    kwargs: dict,
+    n_episodes: int,
+    *,
+    seed: int,
+    early_exit: bool,
+    workers: int,
+    executor: Optional[ProcessPoolExecutor] = None,
+) -> BenchmarkResult:
+    """
+    Play one policy's n_episodes, split over workers, and time the whole run.
+
+    Parameters:
+        kwargs: The keyword arguments for gym.make.
+        n_episodes: How many episodes in total.
+        seed: The run's seed; see worker_seeds.
+        early_exit: Passed on to run_episodes.
+        workers: How many workers. Without an executor they run one after
+            another in this process (the tests use this).
+        executor: The process pool that runs the workers side by side.
+
+    Returns:
+        BenchmarkResult: Every worker's results added up, with wall_seconds
+        set to the run's wall-clock time.
+    """
+    start = time.perf_counter()
+
+    # Workers with no episodes (more workers than episodes) are left out.
+    shares = [
+        (count, worker_seed)
+        for count, worker_seed in zip(
+            split_episodes(n_episodes, workers), worker_seeds(seed, workers)
+        )
+        if count > 0
+    ]
+
+    if executor is None:
+        parts = [run_worker(kwargs, n, s, early_exit) for n, s in shares]
+    else:
+        futures = [
+            executor.submit(run_worker, kwargs, n, s, early_exit) for n, s in shares
+        ]
+        parts = [future.result() for future in futures]
+
+    result = BenchmarkResult()
+    for part in parts:
+        result = result.merge(part)
+    result.wall_seconds = time.perf_counter() - start
+    return result
+
+
 def format_report(results: dict[str, BenchmarkResult]) -> str:
     """
     Lay out one line per policy: episodes, steps, steps per second (step only
@@ -225,6 +377,12 @@ def format_report(results: dict[str, BenchmarkResult]) -> str:
             f"{result.steps_per_second:,.0f} steps/s "
             f"({result.total_steps_per_second:,.0f} with resets); "
             f"{outcomes}; steals {result.steals}"
+            + (
+                f"; {result.wall_seconds:,.1f} s wall, "
+                f"{result.wall_steps_per_second:,.0f} steps/s overall"
+                if result.wall_seconds > 0
+                else ""
+            )
         )
     return "\n".join(lines)
 
@@ -240,23 +398,48 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--episodes", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args(argv)
-
-    # gymnasium's passive checker expects one float reward; HeistEnv returns
-    # one per agent, as the codebase expects (the same filter as pyproject.toml).
-    warnings.filterwarnings(
-        "ignore", message=r".*The reward returned by `step\(\)` must be a float"
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="processes to split each policy's episodes over (default 1)",
     )
+    args = parser.parse_args(argv)
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+
+    _ignore_reward_warning()
 
     kwargs = load_env_kwargs()
     results = {}
-    for name, early_exit in POLICIES.items():
-        env = gym.make("heist_env:Heist-v0", **kwargs)
-        results[name] = run_episodes(
-            env, args.episodes, seed=args.seed, early_exit=early_exit
-        )
-        env.close()
+
+    # One pool for both policies, so the processes start only once.
+    executor = ProcessPoolExecutor(args.workers) if args.workers > 1 else None
+    try:
+        for name, early_exit in POLICIES.items():
+            results[name] = run_policy(
+                kwargs,
+                args.episodes,
+                seed=args.seed,
+                early_exit=early_exit,
+                workers=args.workers,
+                executor=executor,
+            )
+    finally:
+        if executor is not None:
+            executor.shutdown()
     print(format_report(results))
+
+
+def _ignore_reward_warning() -> None:
+    """
+    gymnasium's passive checker expects one float reward; HeistEnv returns one
+    per agent, as the codebase expects (the same filter as pyproject.toml).
+    Each worker process calls it too, since filters do not cross processes.
+    """
+    warnings.filterwarnings(
+        "ignore", message=r".*The reward returned by `step\(\)` must be a float"
+    )
 
 
 if __name__ == "__main__":

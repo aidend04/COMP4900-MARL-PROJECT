@@ -11,7 +11,7 @@ import numpy as np
 
 from heist_env.agents import Agent
 from heist_env.grid_map import GridMap, MOVES, bfs_distances
-from heist_env.line_of_sight import has_line_of_sight
+from heist_env.line_of_sight import visibility_square
 from heist_env.tiles import Tile, is_walkable
 
 
@@ -414,6 +414,11 @@ def guard_sight(
 
     row, col = int(position[0]), int(position[1])
 
+    # Which cells of the square pass the line-of-sight check, cached per map
+    # and position. Square cell [i][j] is (row + i - r, col + j - r).
+    r = guard_sight_radius
+    visible = visibility_square(grid, (row, col), r).tolist()
+
     seen_cells = set()
     for d_row in range(-guard_sight_radius, guard_sight_radius + 1):
         for d_col in range(-guard_sight_radius, guard_sight_radius + 1):
@@ -428,7 +433,7 @@ def guard_sight(
                 continue
 
             # Skip cells without line of sight (the entrance included)
-            if not has_line_of_sight(grid, (row, col), cell):
+            if not visible[d_row + r][d_col + r]:
                 continue
 
             seen_cells.add(cell)

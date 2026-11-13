@@ -8,6 +8,7 @@ The 1,000-episode runs take about 40 s together. They are marked slow, so
 """
 
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pytest
@@ -21,8 +22,12 @@ from heist_env.benchmark import (
     BenchmarkResult,
     format_report,
     load_env_kwargs,
+    main,
     random_actions,
     run_episodes,
+    run_policy,
+    split_episodes,
+    worker_seeds,
 )
 
 # The card's episode count.
@@ -380,3 +385,130 @@ def test_1000_random_episodes_run_with_no_crash(make_env, policy):
 
     assert sum(outcomes.values()) == EPISODES
     assert set(outcomes) <= OUTCOMES
+
+
+# Workers.
+
+
+def test_split_episodes_adds_up_and_is_even():
+    """
+    Test that the split adds up to the total, differs by at most one between
+    workers, and gives the extras to the first workers.
+    """
+    assert split_episodes(10, 3) == [4, 3, 3]
+    assert split_episodes(182000, 12) == [15167] * 8 + [15166] * 4
+    assert split_episodes(2, 4) == [1, 1, 0, 0]
+    for n, workers in [(1, 1), (7, 7), (1000, 24)]:
+        shares = split_episodes(n, workers)
+        assert sum(shares) == n and max(shares) - min(shares) <= 1
+
+
+def test_one_worker_keeps_the_seed():
+    """
+    Test that one worker runs on --seed itself, so a one-worker run gives the
+    same steps and outcomes as before workers existed.
+    """
+    assert worker_seeds(7, 1) == [7]
+
+
+def test_worker_seeds_are_distinct_and_repeatable():
+    """
+    Test that several workers get different seeds, that the same seed gives the
+    same list, and that a nearby seed shares none of them.
+    """
+    seeds = worker_seeds(0, 12)
+
+    assert len(set(seeds)) == 12
+    assert worker_seeds(0, 12) == seeds
+    assert not set(seeds) & set(worker_seeds(1, 12))
+
+
+def test_merge_adds_counts_and_times():
+    """
+    Test that merge adds every count and time, and leaves wall_seconds at 0.
+    """
+    a = BenchmarkResult(2, 30, 0.5, 0.25, Counter(caught=2), 1, wall_seconds=9)
+    b = BenchmarkResult(3, 40, 1.0, 0.5, Counter(caught=1, timeout=2), 0)
+
+    merged = a.merge(b)
+
+    assert (merged.episodes, merged.steps, merged.steals) == (5, 70, 1)
+    assert (merged.step_seconds, merged.reset_seconds) == (1.5, 0.75)
+    assert merged.outcomes == Counter(caught=3, timeout=2)
+    assert merged.wall_seconds == 0
+
+
+def test_one_worker_run_matches_run_episodes(make_env, env_kwargs):
+    """
+    Test that run_policy with one worker plays exactly what run_episodes plays
+    on the same seed, and times the run.
+
+    Parameters:
+        make_env: The environment factory.
+        env_kwargs: The keyword arguments for gym.make.
+    """
+    direct = run_episodes(make_env(), 15, seed=4, early_exit=False)
+    policy = run_policy(env_kwargs, 15, seed=4, early_exit=False, workers=1)
+
+    assert (policy.episodes, policy.steps, policy.outcomes, policy.steals) == (
+        direct.episodes,
+        direct.steps,
+        direct.outcomes,
+        direct.steals,
+    )
+    assert policy.wall_seconds > 0
+
+
+def test_workers_share_out_every_episode(env_kwargs):
+    """
+    Test that a three-worker run (in this process, without a pool) plays every
+    episode once, and repeats exactly with the same seed and workers.
+
+    Parameters:
+        env_kwargs: The keyword arguments for gym.make.
+    """
+    a = run_policy(env_kwargs, 10, seed=0, early_exit=False, workers=3)
+    b = run_policy(env_kwargs, 10, seed=0, early_exit=False, workers=3)
+
+    assert a.episodes == 10 and sum(a.outcomes.values()) == 10
+    assert (a.steps, a.outcomes, a.steals) == (b.steps, b.outcomes, b.steals)
+
+
+def test_process_pool_gives_the_same_run(env_kwargs):
+    """
+    Test that running the workers in real processes gives the same steps and
+    outcomes as running them one after another here.
+
+    Parameters:
+        env_kwargs: The keyword arguments for gym.make.
+    """
+    here = run_policy(env_kwargs, 8, seed=1, early_exit=False, workers=2)
+    with ProcessPoolExecutor(2) as executor:
+        pooled = run_policy(
+            env_kwargs, 8, seed=1, early_exit=False, workers=2, executor=executor
+        )
+
+    assert (pooled.steps, pooled.outcomes, pooled.steals) == (
+        here.steps,
+        here.outcomes,
+        here.steals,
+    )
+
+
+def test_report_shows_the_wall_rate_when_timed():
+    """
+    Test that the report adds the wall time and overall rate when wall_seconds
+    is set, and leaves them out when it is not.
+    """
+    timed = BenchmarkResult(1, 1000, 1, 1, Counter(caught=1), wall_seconds=0.5)
+
+    assert "0.5 s wall, 2,000 steps/s overall" in format_report({"x": timed})
+    assert "wall" not in format_report({"x": BenchmarkResult(1, 10, 1, 1)})
+
+
+def test_workers_below_one_are_refused():
+    """
+    Test that --workers 0 stops with a usage error before running anything.
+    """
+    with pytest.raises(SystemExit):
+        main(["--episodes", "1", "--workers", "0"])
