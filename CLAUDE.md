@@ -33,7 +33,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - **Padding placement**: a smaller map sits in the centre of the frame. When the leftover rows or columns are odd, the extra one goes to the bottom or the right (a 10x10 map gets 1 row above and below, 3 columns each side). `heist_env/frame.py` holds the offset and the padding.
 - Padding reads as wall in the communicator's `wall` channel, as it does in the ground window and for line of sight.
 - **Coordinates**: the code stores every position as `(row, col)`, with (0, 0) at the top left. Where the spec says (x, y), x is the column and y is the row. Positions are kept in map coordinates; only the padded frame (drawing and the communicator's grid) shifts them by the centring offset.
-- **Map selection**: the `map` key in `configs/env/heist.yaml` picks each episode's map. `null` (the default) gives a new random map from the seed every episode, for training. Otherwise it is the name of a file in `heist_env/maps/` without `.txt`, used every episode: `baseline` uses the fixed guard start above, and every other map spawns the guard at random (see Scripted guard). Maps are chosen by name, not by path, because Hydra changes into the run's output folder before the environment is built. The evaluation maps' names are listed under Evaluation maps above. Still to settle: which runs use the baseline map.
+- **Map selection**: the `map` key in `configs/env/heist.yaml` picks each episode's map. `null` (the default) gives a new random map from the seed every episode, for training. Otherwise it is the name of a file in `heist_env/maps/` without `.txt`, used every episode: `baseline` uses the fixed guard start above, and every other map spawns the guard at random (see Scripted guard). Maps are chosen by name, not by path, because Hydra changes into the run's output folder before the environment is built. The evaluation maps' names are listed under Evaluation maps above. Only the smoke runs use the baseline map: the first one, and the `guard: false` fallback (see Experiments and metrics).
 
 ### Map file format
 
@@ -78,6 +78,7 @@ Alarm states:
 The guard walks at random until an alarm goes off, then runs to each alarm in turn at 1.5x agent speed. Seeing a ground agent ends the episode.
 
 - One guard. It is part of the environment, not a learning agent.
+- **Guard switch** (`guard`, default on): off spawns no guard, so nobody can be caught and alerts go unheard. It is the fallback for finding a bug when a smoke run stops learning (see Experiments and metrics). The observation and true-state shapes stay the same: the `guard` and `guard_last_reported` channels and the alert queue stay all zero, and REPORT_GUARD carries no position.
 - **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8); `spawn_guard` in `heist_env/guard.py` picks it. A random training map with no such cell is regenerated (the painting cell is not floor, so the painting-distance rule alone does not guarantee one). On the baseline map, see above.
 - **Patrol**: one cell per step to a random walkable neighbour (the entrance, the painting and alarm cells included); `patrol_step` in `heist_env/guard.py` takes the step. Over a long run it covers every floor cell.
 - Hears every alert on the map, at any distance. Cannot hear the radio.
@@ -301,6 +302,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | — |
 | No-communication switch (`no_communication`) | off | on for its ablation |
 | Full-duplex switch (`full_duplex`) | off | on for its ablation |
+| Guard switch (`guard`) | on | off spawns no guard; shapes stay the same |
 | Letters on the agents in rendered frames (`render_letters`) | on | Drawing only |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
 | Seeds per configuration | 5 | Fixed |
@@ -366,6 +368,14 @@ Key references (details in the design doc's literature review):
 
 If the backup gate triggers, the backup takes MAA2C's place in both rows.
 
+**Smoke runs** are short IA2C runs that come before the 25 runs, in this order, to check that the team can learn at all:
+
+1. The baseline map, with the guard (passed Nov 11).
+2. Random maps with no hall alarms (`n_max_hall_alarms: 0`).
+3. The full config.
+
+If a smoke run stops learning, run the baseline map with `guard: false` to find the bug. The 25 runs all use the full config and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
+
 Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
 
 Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count.
@@ -397,7 +407,7 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
-- [ ] Map selection: which runs use the baseline map (the evaluation map names are settled; see Evaluation maps)
+- [x] Map selection: only the smoke runs use the baseline map (the first one, and the `guard: false` fallback); the 25 runs train on random maps (see Experiments and metrics)
 - [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?
 - [ ] Messages to an agent that has exited: can the communicator still send to it, or are those actions masked?
 - [x] Where the environment code and tests live in the repo (decided):
