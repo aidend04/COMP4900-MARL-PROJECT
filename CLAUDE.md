@@ -228,7 +228,7 @@ Every step, for every agent:
 - `info["action_mask"]`: that agent's mask over its own action set, padded with False to 12 (see Action rules and masks).
 - `info["state"]`: the true state above, for the critics during training only.
 
-On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count), which is what the evaluation script reads.
+On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count; the episode's reward-shaping total; whether the painting was stolen), which is what the evaluation script reads.
 
 In training runs, the config's `heist_env.metrics:HeistMetrics` wrapper turns that last step's `info["metrics"]` into flat numbers under `heist/` keys (and drops `state` and `action_mask` from it), because the codebase's CSV logger can only average plain numbers. Every key is present in every episode; ratios such as steps to win or drop rate are worked out from the CSV (see `heist_env/metrics.py`). `gym.make("Heist-v0")` on its own is unchanged.
 
@@ -256,9 +256,28 @@ Episode end:
 | Early exit | Any ground agent uses EXIT before the painting is stolen | -2 | Yes, at once |
 | Safe exit | An agent uses EXIT after the steal | 0 | No: the agent leaves the grid and is safe; the episode goes on until both are out |
 
-Per-step rewards, added on top: -c every step (c = 0.001), and -0.25 each time the thief sets off an alarm. **All three agents get the same reward each step.**
+Per-step rewards, added on top: -c every step (c = 0.001), -0.25 each time the thief sets off an alarm, +0.5 on the step the thief's STEAL takes the painting (once per episode), and the shaping bonus below. **All three agents get the same reward each step.**
 
-Two ablations change these rewards (see Experiments and metrics): **no alarm penalty** sets the -0.25 to 0, and **single exit reward** keeps only the +1 for a win and sets every other reward and the step cost to 0.
+```
+r_t = -c + (-0.25 x alarms the thief set off) + end reward   (the outcomes above)
+      + 0.5 if the thief stole this step                      (rewards.steal)
+      + shaping_gamma x Phi(s') - Phi(s)                      (reward shaping)
+```
+
+### Reward shaping
+
+Without it, random play never reaches the painting, so every episode ends near -1 and there is nothing to learn from. Shaping pays a small bonus for each step of progress along the team's route.
+
+- **Route**: the BFS steps (walls count) a ground agent still has to walk. Before the steal it runs to the painting and on to the exit, d(x, P) + d(P, E); after the steal, straight to the exit, d(x, E); 0 once the agent has used EXIT after the steal (an early exit does not count). The team's route is the thief's plus the hacker's. The hacker's route has the same shape as the thief's, which pulls it to the painting's alarm zone, and at the steal it can only fall, since d(x, E) <= d(x, P) + d(P, E).
+- **Potential**: Phi(s) = -`shaping_scale` x (team's route left) / (team's route at the start). Both agents start on the entrance, so the starting route is 4 x d(E, P) (44 on the baseline map). Dividing by it makes the whole route worth `shaping_scale` on every map: Phi runs from -`shaping_scale` at the start to 0 with both agents out.
+- **Bonus**: each step adds F = `shaping_gamma` x Phi(s') - Phi(s), worked out after stage 8, so it sees the step's moves, steal and exits.
+- **Phi is not reset to 0 on the last step.** A loss keeps the penalty for the route it left unfinished, and a win ends with both agents out, at Phi = 0. Over an episode the bonus sums to `shaping_gamma`^T x Phi(s_T) - Phi(s_0), never more than `shaping_scale`. With the reset (the standard form, which keeps the best strategy unchanged), the bonus sums to the same amount in every episode and cancels out of the advantage once the critic learns it (Wiewiora, 2003); the first shaped run learned nothing. Without it, a loss closer to the goal scores better than one far from it. A win still beats every loss: the best loss (both agents on the exit cell, never using EXIT) earns the same shaping as a win, so the gap is the end reward.
+- **`shaping_gamma` below 1**: standing still then earns (1 - `shaping_gamma`) x |Phi|. At 0.999 and `shaping_scale` 1 that equals the step cost at the start, so idling costs nothing. The baseline runs override it to 1.0 (see Open design questions).
+- **Off switches**: `shaping_scale` 0 turns shaping off and `rewards.steal` 0 turns the steal reward off. The step tests use both to check the spec's reward on its own.
+- **Reporting**: the episode's shaping total is in the metrics (`shaping`, CSV `heist/shaping`), so the unshaped return is the return minus it. Report the win rate and the unshaped return, not the shaped return.
+- `_potential`, `_team_route` and `_route` in `heist_env/env.py` do this; `tests/test_reward_shaping.py` tests it.
+
+Two ablations change these rewards (see Experiments and metrics): **no alarm penalty** sets the -0.25 to 0, and **single exit reward** keeps only the +1 for a win and sets every other reward, the step cost, the steal reward and the shaping (`shaping_scale`) to 0.
 
 Time limit, where N is the number of non-wall cells:
 
@@ -274,7 +293,7 @@ The codebase still needs its own `time_limit` key: `run.py` refuses to start wit
 
 Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
 
-The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit`, `time_limit_wrapper` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last four rows are not environment values: the GRU switch belongs in the algorithm config (change 10.2), and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
+The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit`, `time_limit_wrapper` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last five rows are not environment values: the GRU switch (change 10.2) and the discount belong in the algorithm config, and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
@@ -302,11 +321,15 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Early exit (`rewards.early_exit`) | -2 | 0 for the single-exit-reward ablation |
 | Safe exit (`rewards.safe_exit`) | 0 | — |
 | Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | 0 for the no-alarm-penalty and single-exit-reward ablations |
+| Thief steals the painting (`rewards.steal`) | +0.5, once per episode | 0 turns it off; 0 for the single-exit-reward ablation |
+| Reward-shaping scale (`shaping_scale`) | 1.0: the whole route's worth, on every map | 0 turns shaping off; 0 for the single-exit-reward ablation |
+| Reward-shaping discount (`shaping_gamma`) | 0.999, equal to the algorithm's discount | 1.0 in the baseline runs (see Open design questions) |
 | No-communication switch (`no_communication`) | off | on for its ablation |
 | Full-duplex switch (`full_duplex`) | off | on for its ablation |
 | Guard switch (`guard`) | on | off spawns no guard; shapes stay the same |
 | Letters on the agents in rendered frames (`render_letters`) | on | Drawing only |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
+| Discount gamma (`algorithm.gamma` in `configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`) | 0.999 (the codebase's default is 0.99) | Must equal `shaping_gamma` while that stays below 1 |
 | Seeds per configuration | 5 | Fixed |
 | Evaluation episodes per seed per map | 500 | Fixed |
 | t-value for a 95% CI with 5 seeds | 2.776 | Fixed |
@@ -380,7 +403,7 @@ If a smoke run stops learning, run the baseline map with `guard: false` to find 
 
 Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
 
-Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count.
+Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steal rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count, and the unshaped return (return minus the shaping total).
 
 Charts for the report and the defence: learning curves (win rate against environment steps, both algorithms, 95% CI band); win rate per evaluation map; ablation comparison; secondary metrics table; one figure per research question.
 
@@ -407,7 +430,8 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 ## Open design questions (not decided yet; do not assume an answer in code)
 
 - [ ] Logging: CSV or Weights & Biases
-- [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
+- [ ] Hyperparameters and the shared tuning budget (the same for both algorithms). The baseline-map runs for 4.3 used entropy coefficient 0.01 and gradient clipping 0.5 as command-line overrides (the configs keep 0.001 and off).
+- [ ] Reward-shaping discount: keep `shaping_gamma` at 0.999 (the config, equal to gamma) or make it 1.0, as the baseline runs did, so standing still earns nothing. 1.0 also means changing the config test that requires it to equal gamma.
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
 - [x] Map selection: only the smoke runs use the baseline map (the first one, and the `guard: false` fallback); the 35 runs train on random maps (see Experiments and metrics)
 - [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?

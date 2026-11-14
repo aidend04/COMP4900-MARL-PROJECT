@@ -19,9 +19,11 @@ Every key is present in every episode, because the CSV logger writes its
 column names once, from the first row. So rates and averages are kept as
 counts that average well, and the ratios are worked out from the CSV:
     win rate            mean of heist/win (likewise caught, timeout, early_exit)
+    steal rate          mean of heist/steal
     steps to win        mean of heist/win_steps / mean of heist/win
     drop rate (agent)   mean of heist/<agent>_dropped / mean of heist/<agent>_sent
     mean hold length    mean of heist/hold_steps / mean of heist/holds
+    unshaped return     mean of agent0/episode_returns - mean of heist/shaping
 """
 
 from collections.abc import Mapping
@@ -58,6 +60,10 @@ def flatten_metrics(metrics: Mapping[str, Any]) -> dict[str, float]:
         <agent>_sent, <agent>_dropped: that agent's messages sent and dropped.
         holds: how many times the hacker held an alarm.
         hold_steps: the total steps of all those holds.
+        shaping: the reward-shaping bonus summed over the episode (0.0 when
+            shaping is off). Subtract it from the return to get the
+            unshaped return.
+        steal: 1.0 if the thief took the painting this episode, else 0.0.
 
     Parameters:
         metrics: info["metrics"] from the episode's last step.
@@ -93,6 +99,14 @@ def flatten_metrics(metrics: Mapping[str, Any]) -> dict[str, float]:
     # An episode with no holds gives 0.0 for both.
     flat[PREFIX + "holds"] = float(len(metrics["hold_lengths"]))
     flat[PREFIX + "hold_steps"] = float(sum(metrics["hold_lengths"]))
+
+    # The reward-shaping bonus the episode's rewards include, so a shaped run's
+    # return can be compared with an unshaped one.
+    flat[PREFIX + "shaping"] = float(metrics["shaping"])
+
+    # Whether the painting was stolen: its mean is the steal rate, the first
+    # sign of progress before any win.
+    flat[PREFIX + "steal"] = float(metrics["stolen"])
 
     return flat
 
