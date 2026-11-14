@@ -258,6 +258,8 @@ Episode end:
 
 Per-step rewards, added on top: -c every step (c = 0.001), and -0.25 each time the thief sets off an alarm. **All three agents get the same reward each step.**
 
+Two ablations change these rewards (see Experiments and metrics): **no alarm penalty** sets the -0.25 to 0, and **single exit reward** keeps only the +1 for a win and sets every other reward and the step cost to 0.
+
 Time limit, where N is the number of non-wall cells:
 
 ```
@@ -294,12 +296,12 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
 | Codebase time-limit wrapper (`time_limit_wrapper`) | off, so the environment ends each episode at its own `T_max` | Fixed |
 | Codebase wrappers (`wrappers`) | `[FlattenObservation, "heist_env.metrics:HeistMetrics"]`: each agent's observation tuple becomes one flat vector, as the training loop needs; the last step's metrics become flat numbers for the CSV log | Fixed |
-| Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5 |
+| Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5; 0 for the single-exit-reward ablation |
 | Win reward (`rewards.win`) | +1 | — |
-| Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | — |
-| Early exit (`rewards.early_exit`) | -2 | — |
+| Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | 0 for the single-exit-reward ablation |
+| Early exit (`rewards.early_exit`) | -2 | 0 for the single-exit-reward ablation |
 | Safe exit (`rewards.safe_exit`) | 0 | — |
-| Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | — |
+| Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | 0 for the no-alarm-penalty and single-exit-reward ablations |
 | No-communication switch (`no_communication`) | off | on for its ablation |
 | Full-duplex switch (`full_duplex`) | off | on for its ablation |
 | Guard switch (`guard`) | on | off spawns no guard; shapes stay the same |
@@ -359,22 +361,22 @@ Key references (details in the design doc's literature review):
 
 ## Experiments and metrics
 
-25 training runs: 10 to compare IA2C with MAA2C, and 15 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 6 hand-crafted evaluation maps.
+35 training runs: 10 to compare IA2C with MAA2C, and 25 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 6 hand-crafted evaluation maps.
 
 | Run set | Configurations | Seeds | Runs |
 | --- | --- | --- | --- |
 | Main | IA2C, MAA2C | 5 each | 10 |
-| Ablations (MAA2C only) | No communication; memoryless ground agents; full-duplex radio | 5 each | 15 |
+| Ablations (MAA2C only) | No communication; memoryless ground agents; full-duplex radio; no alarm penalty; single exit reward | 5 each | 25 |
 
 If the backup gate triggers, the backup takes MAA2C's place in both rows.
 
-**Smoke runs** are short IA2C runs that come before the 25 runs, in this order, to check that the team can learn at all:
+**Smoke runs** are short IA2C runs that come before the 35 runs, in this order, to check that the team can learn at all:
 
 1. The baseline map, with the guard (passed Nov 11).
 2. Random maps with no hall alarms (`n_max_hall_alarms: 0`).
 3. The full config.
 
-If a smoke run stops learning, run the baseline map with `guard: false` to find the bug. The 25 runs all use the full config and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
+If a smoke run stops learning, run the baseline map with `guard: false` to find the bug. The 35 runs all use the full config, apart from each ablation's own change, and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
 
 Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
 
@@ -407,7 +409,7 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms)
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
-- [x] Map selection: only the smoke runs use the baseline map (the first one, and the `guard: false` fallback); the 25 runs train on random maps (see Experiments and metrics)
+- [x] Map selection: only the smoke runs use the baseline map (the first one, and the `guard: false` fallback); the 35 runs train on random maps (see Experiments and metrics)
 - [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?
 - [ ] Messages to an agent that has exited: can the communicator still send to it, or are those actions masked?
 - [x] Where the environment code and tests live in the repo (decided):
