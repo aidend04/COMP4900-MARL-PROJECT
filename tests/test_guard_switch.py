@@ -5,7 +5,9 @@ With guard: false no guard spawns, so nobody is caught and alerts go unheard,
 but every observation and true-state shape stays the same: the guard channel,
 guard_last_reported and the alert queue stay all zero. Alarms still alert and
 still cost -0.25. REPORT_GUARD and GUARD_WARNING stay legal and carry no
-position. Map generation is unchanged, so the first map matches guard: true.
+position. The map rules are unchanged, so the first map matches guard: true.
+Later random maps differ, because the guard's spawn and patrol draw from the
+same np_random as the map seed.
 
 The baseline map (heist_env/maps/baseline.txt):
 
@@ -182,8 +184,9 @@ def test_first_observations_and_state_have_the_same_shapes(make_env, seed):
 @pytest.mark.parametrize("seed", range(10))
 def test_first_map_matches_guard_on(make_env, seed):
     """
-    Test that map generation is unchanged: the same seed gives the same first
-    random map, with the same alarms, with the guard on and off.
+    Test that the map rules are unchanged: the same seed gives the same first
+    random map, with the same alarms, with the guard on and off. Only the first
+    map is checked; later maps differ (see the module docstring).
 
     Parameters:
         make_env: The environment factory.

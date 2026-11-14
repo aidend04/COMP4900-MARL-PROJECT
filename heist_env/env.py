@@ -337,7 +337,9 @@ class HeistEnv(gym.Env):
         self.thief_position = self.grid_map.entrance
         self.hacker_position = self.grid_map.entrance
 
-        # With the guard switch off there is no guard
+        # With the guard switch off there is no guard. Skipping spawn_guard
+        # (and later the patrol) draws less from self.np_random, so with
+        # map: null only the first episode's map matches guard: true.
         if not self.guard_on:
             self.guard = None
             return
