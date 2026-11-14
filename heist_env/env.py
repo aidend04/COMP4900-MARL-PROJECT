@@ -331,31 +331,16 @@ class HeistEnv(gym.Env):
         The guard starts on its spawn cell. The baseline map gives a fixed cell.
         Other maps give a random cell from self.np_random.
         The guard starts with an empty queue.
+        With the guard switch off, self.guard is None and no guard spawns.
         """
         # Place the thief and the hacker on the entrance cell
         self.thief_position = self.grid_map.entrance
         self.hacker_position = self.grid_map.entrance
 
-        # TODO (Ethan, Add guard on/off switch): with self.guard_on False,
-        # place no guard.
-        #   1. Keep placing the thief and the hacker as above.
-        #   2. Call spawn_guard and build the Guard only when self.guard_on.
-        #      Otherwise set self.guard to None (its type becomes
-        #      Optional[Guard]; update this docstring too).
-        #   3. Fix every read of self.guard that would now hit None:
-        #      _make_info (position and queue), _handle_report (REPORT_GUARD),
-        #      _move_guard, both ground observations and render. A small helper
-        #      that returns the guard's position or None keeps the check in one
-        #      place; the queue for true_state is an empty list.
-        #   Everything downstream (ground_observation, true_state,
-        #   report_position, render_frame) already takes None for the guard and
-        #   leaves its cells all zero, so the shapes don't change.
-        #   Gotcha: the map is drawn before this method, so skipping
-        #   spawn_guard can't change the first episode's map. It does change
-        #   later draws from self.np_random, which is fine.
-        #   Delete the raise below once done.
+        # With the guard switch off there is no guard
         if not self.guard_on:
-            raise NotImplementedError("guard: false is not implemented yet")
+            self.guard = None
+            return
 
         # Place the guard on its spawn cell
         guard_start = spawn_guard(
@@ -450,8 +435,8 @@ class HeistEnv(gym.Env):
         state = true_state(
             self.grid_map.grid,
             self.alarms,
-            self.guard.position,
-            list(self.guard.queue),
+            self._guard_position(),
+            list(self.guard.queue) if self.guard is not None else [],
             self._position_on_grid(Agent.THIEF),
             self._position_on_grid(Agent.HACKER),
             self.thief_carrying_painting,
@@ -643,7 +628,7 @@ class HeistEnv(gym.Env):
                 self.grid_map.grid,
                 self._position_on_grid(sender),
                 self.alarms.positions,
-                self.guard.position,
+                self._guard_position(),
                 self.ground_observation_window,
             )
 
@@ -803,12 +788,13 @@ class HeistEnv(gym.Env):
 
         Returns:
             True if the guard saw a ground agent that is still on the grid.
+            Always False with the guard switch off.
         """
 
-        # TODO (Ethan, Add guard on/off switch): with no guard (self.guard is
-        # None), return False before hear and step: nobody can be caught.
-        # The alarms still alert and the thief still pays -0.25 (stage 5 does
-        # that, not the guard); the alerts just go unheard. Update Returns.
+        # No guard: nobody is caught. The alarms still alert and the thief
+        # still pays -0.25 (stage 5 does that), but the alerts go unheard.
+        if self.guard is None:
+            return False
 
         # Guard hears the alarms and moves
         self.guard.hear(self.alarms.alerts)
@@ -825,6 +811,13 @@ class HeistEnv(gym.Env):
         )
 
         return bool(caught)
+
+    def _guard_position(self) -> Optional[tuple[int, int]]:
+        """
+        Return the guard's position, or None with the guard switch off. Every
+        place that reads the guard's position goes through here.
+        """
+        return self.guard.position if self.guard is not None else None
 
     def _position_on_grid(self, agent: Agent) -> Optional[tuple[int, int]]:
         """
@@ -862,7 +855,7 @@ class HeistEnv(gym.Env):
             self.alarms,
             self._position_on_grid(Agent.THIEF),
             self._position_on_grid(Agent.HACKER),
-            self.guard.position,
+            self._guard_position(),
             self.thief_carrying_painting,
             False,  # The thief is never holding an alarm
             self.thief_line,
@@ -884,7 +877,7 @@ class HeistEnv(gym.Env):
             self.alarms,
             self._position_on_grid(Agent.HACKER),
             self._position_on_grid(Agent.THIEF),
-            self.guard.position,
+            self._guard_position(),
             False,  # The hacker never carries painting
             self.alarms.held is not None,  # holding
             self.hacker_line,
@@ -1004,7 +997,7 @@ class HeistEnv(gym.Env):
             self.alarms,
             self._position_on_grid(Agent.THIEF),
             self._position_on_grid(Agent.HACKER),
-            self.guard.position,
+            self._guard_position(),
             self.t,
             self.T_max,
             self.max_map_size,
