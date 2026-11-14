@@ -23,7 +23,7 @@ from heist_env.agents import Agent, GROUND_AGENTS
 from heist_env.alarms import Alarms, alarm_radius
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.guard import Guard, caught_agents, spawn_guard
-from heist_env.grid_map import load_baseline_map, load_map, GridMap
+from heist_env.grid_map import bfs_distances, load_baseline_map, load_map, GridMap
 from heist_env.map_generator import generate_map
 from heist_env.masks import action_masks, pad_masks
 from heist_env.observations import (
@@ -81,6 +81,8 @@ class HeistEnv(gym.Env):
         t_max_leeway_divisor: int,
         step_cost: float,
         rewards: Mapping[str, float],
+        shaping_scale: float,
+        shaping_gamma: float,
         no_communication: bool,
         full_duplex: bool,
         guard: bool,
@@ -126,6 +128,13 @@ class HeistEnv(gym.Env):
 
         # Read as rewards["win"], which works on a dict and on Hydra's DictConfig.
         self.rewards = rewards
+
+        # Potential-based reward shaping (see _potential). shaping_scale is what
+        # the team's whole route is worth on any map: Phi = -shaping_scale *
+        # (route left) / (route at the start). 0 turns shaping off.
+        # shaping_gamma must equal the algorithm's discount.
+        self.shaping_scale = shaping_scale
+        self.shaping_gamma = shaping_gamma
 
         self.no_communication = no_communication
         self.full_duplex = full_duplex
@@ -373,6 +382,7 @@ class HeistEnv(gym.Env):
         - Calculate T_max from N, the number of cells that are not walls on this map.
         - Each line holds NONE with no position.
         - Each metric counter is 0.
+        - Reward shaping's distance maps and the starting potential.
         """
 
         self.thief_carrying_painting = False
@@ -411,7 +421,18 @@ class HeistEnv(gym.Env):
             "trip_count": trip_count,
             "hold_lengths": hold_lengths,
             "current_hold": current_hold,
+            "shaping": 0.0,
         }
+
+        # Reward shaping: BFS steps from every cell to the painting and to the
+        # exit, computed once per map; the team's route at the start, which
+        # the potential is divided by; and the potential of the starting state.
+        grid = self.grid_map.grid
+        self.distance_to_painting = bfs_distances(grid, self.grid_map.painting)
+        self.distance_to_exit = bfs_distances(grid, self.grid_map.entrance)
+        self.painting_to_exit = int(self.distance_to_exit[self.grid_map.painting])
+        self.start_route = self._team_route()
+        self.potential = self._potential()
 
     def _make_info(self):
         """
@@ -492,7 +513,9 @@ class HeistEnv(gym.Env):
         self._move_agents(actions)
 
         # Stage 4: STEAL, HACK, RELEASE, TRIP and EXIT
+        was_carrying = self.thief_carrying_painting
         early_exit = self._act(actions)
+        stole = self.thief_carrying_painting and not was_carrying
 
         alarm_triggered = 0
         caught = False
@@ -526,6 +549,15 @@ class HeistEnv(gym.Env):
         else:
             end_reward = 0.0
 
+        # Reward shaping: F = gamma * Phi(s') - Phi(s). Phi is not reset to 0 when
+        # the episode ends, so a loss keeps the penalty for the route it left
+        # unfinished, and ending closer to the goal scores better. A win ends with
+        # both agents out, so its Phi is 0 anyway.
+        next_potential = self._potential()
+        shaping_bonus = self.shaping_gamma * next_potential - self.potential
+        self.potential = next_potential
+        self.metrics["shaping"] += shaping_bonus
+
         # Stage 9: Build the observations, rewards, terminated, truncated, and info
         self.t += 1
 
@@ -534,6 +566,8 @@ class HeistEnv(gym.Env):
             step_cost=self.step_cost,
             alarm_triggered=alarm_triggered,
             end_reward=end_reward,
+            shaping_bonus=shaping_bonus,
+            stole=stole,
         )
         truncated = False
         info = self._make_info()
@@ -906,7 +940,12 @@ class HeistEnv(gym.Env):
         )
 
     def _get_step_reward(
-        self, step_cost: float, alarm_triggered: int, end_reward: float
+        self,
+        step_cost: float,
+        alarm_triggered: int,
+        end_reward: float,
+        shaping_bonus: float,
+        stole: bool,
     ) -> list[float]:
         """
         Calculate the step reward for all agents
@@ -916,6 +955,11 @@ class HeistEnv(gym.Env):
             alarm_triggered: The number of alarms triggered this step.
             end_reward: The reward for ending the episode (win, caught, early
                 exit, timeout).
+            shaping_bonus: The reward-shaping term for this step,
+                shaping_gamma * Phi(next state) - Phi(current state). 0 when
+                shaping_scale is 0.
+            stole: True on the step the thief's STEAL takes the painting, which
+                pays rewards["steal"] once per episode.
 
         Returns:
             The step reward for all agents.
@@ -924,7 +968,65 @@ class HeistEnv(gym.Env):
         reward -= step_cost
         reward += alarm_triggered * self.rewards["alarm_triggered"]
         reward += end_reward
+        reward += shaping_bonus
+        if stole:
+            reward += self.rewards["steal"]
         return [float(reward)] * self.n_agents
+
+    def _potential(self) -> float:
+        """
+        Calculate the shaping potential of the current state:
+        Phi(s) = -shaping_scale * ((team's route left) / (team's route at the
+        start)), so Phi runs from -shaping_scale at the start to 0 with both
+        agents out, on every map.
+
+        Dividing by the starting route makes the whole route worth
+        shaping_scale on every map, so a big map's longer route does not pay
+        more than a small map's. The starting route is never 0: the painting is
+        at least painting_min_distance from the entrance.
+
+        Returns:
+            The potential, from -shaping_scale up to 0.
+        """
+        return -self.shaping_scale * self._team_route() / self.start_route
+
+    def _team_route(self) -> int:
+        """
+        The BFS steps the thief and the hacker still have to walk, together.
+
+        Both ground agents' routes run to the painting and on to the exit
+        until the steal, then straight to the exit. This pulls the hacker to
+        the painting's alarm zone, where it can hold the alarm. For the thief,
+        who is on the painting when it steals, the route stays continuous at
+        the steal. For the hacker it can only fall at the steal, never rise,
+        since d(x, exit) <= d(x, painting) + d(painting, exit). An agent that
+        has exited counts 0.
+
+        Returns:
+            The thief's route left plus the hacker's.
+        """
+        thief_route = self._route(self.thief_position, self.thief_exited)
+        hacker_route = self._route(self.hacker_position, self.hacker_exited)
+        return thief_route + hacker_route
+
+    def _route(self, position: tuple[int, int], exited: bool) -> int:
+        """
+        The BFS steps a ground agent still has to walk: to the painting and on
+        to the exit before the steal, straight to the exit after it, and 0
+        once it has exited.
+
+        Parameters:
+            position: The agent's (row, col).
+            exited: Whether the agent has used EXIT after the steal.
+
+        Returns:
+            The route left, in BFS steps.
+        """
+        if exited:
+            return 0
+        if self.thief_carrying_painting:
+            return int(self.distance_to_exit[position])
+        return int(self.distance_to_painting[position]) + self.painting_to_exit
 
     def _metrics(self, outcome: str) -> dict:
         """
@@ -946,6 +1048,9 @@ class HeistEnv(gym.Env):
                 hold_lengths: The length of each hold, in steps, in order. A
                     hold still open at the end counts too.
                 trip_count: Hacker TRIPs that acted.
+                shaping: The reward-shaping bonus summed over the episode's
+                    steps (not discounted), already included in the rewards.
+                stolen: True if the thief took the painting this episode.
         """
         # A hold still open when the episode ends counts too
         hold_lengths = self.metrics["hold_lengths"][:]
@@ -962,6 +1067,8 @@ class HeistEnv(gym.Env):
             "messages_dropped": self.metrics["messages_dropped"][:],
             "hold_lengths": hold_lengths,
             "trip_count": self.metrics["trip_count"],
+            "shaping": self.metrics["shaping"],
+            "stolen": self.thief_carrying_painting,
         }
         return metrics
 

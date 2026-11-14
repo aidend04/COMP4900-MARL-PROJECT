@@ -138,6 +138,25 @@ rewards:
   early_exit: -2          # a ground agent uses EXIT before the steal; ends at once
   safe_exit: 0            # an agent uses EXIT after the steal; episode goes on
   alarm_triggered: -0.25  # each alert the thief sets off (added on top)
+  # The thief's STEAL takes the painting (once per episode, added on top).
+  # Tunable; 0 turns it off.
+  steal: 0.5
+
+# Reward shaping toward the goal. Each step adds
+#   shaping_gamma * Phi(next state) - Phi(current state)
+# to every agent's reward, with
+#   Phi = -shaping_scale * (route left) / (route at the start),
+# where the route is the BFS steps the thief and hacker still have to walk (see
+# HeistEnv._potential). Dividing by the starting route makes the whole route
+# worth shaping_scale on every map, so Phi runs from -shaping_scale to 0. Phi is
+# not reset to 0 at the end, so a loss keeps the penalty for its unfinished
+# route: over an episode the bonus sums to
+# gamma^T * Phi(last state) - Phi(first state), at most shaping_scale, and a
+# loss closer to the goal scores better. A win ends at Phi = 0. Tunable; 0 turns
+# it off.
+shaping_scale: 1.0
+# Must equal algorithm.gamma in configs/algorithm/heist_*.yaml.
+shaping_gamma: 0.999
 
 # --- Ablation switches ---------------------------------------------------------
 

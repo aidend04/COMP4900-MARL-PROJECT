@@ -117,12 +117,19 @@ def assert_rewards(rewards, value):
 
 
 @pytest.fixture
-def env(make_env):
+def env(make_env, env_kwargs):
     """
     Fixture for the unwrapped environment on the baseline map with the guard
     off, reset with seed 0.
+
+    Reward shaping and the steal reward are off (shaping_scale 0, rewards.steal
+    0), so the reward checks see only the spec's step cost and alarm penalty.
+    Both have their own tests in test_reward_shaping.py.
     """
-    env = make_env(map="baseline", guard=False).unwrapped
+    rewards = {**env_kwargs["rewards"], "steal": 0}
+    env = make_env(
+        map="baseline", guard=False, shaping_scale=0, rewards=rewards
+    ).unwrapped
     env.reset(seed=0)
     return env
 

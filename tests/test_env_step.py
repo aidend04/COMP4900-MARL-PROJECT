@@ -67,6 +67,8 @@ METRIC_KEYS = {
     "messages_dropped",
     "hold_lengths",
     "trip_count",
+    "shaping",
+    "stolen",
 }
 
 
@@ -145,12 +147,17 @@ def freeze_guard(env):
 
 
 @pytest.fixture
-def wrapped(make_env):
+def wrapped(make_env, env_kwargs):
     """
     Fixture for the gym.make wrapper of an environment on the baseline map,
     reset with seed 0, with the guard parked at FAR.
+
+    Reward shaping and the steal reward are off (shaping_scale 0, rewards.steal
+    0): these tests place the agents by hand after reset and check the rewards
+    without them. Both have their own tests in test_reward_shaping.py.
     """
-    env = make_env(map="baseline")
+    rewards = {**env_kwargs["rewards"], "steal": 0}
+    env = make_env(map="baseline", shaping_scale=0, rewards=rewards)
     env.reset(seed=0)
     env.unwrapped.guard.position = FAR
     return env

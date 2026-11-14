@@ -69,11 +69,21 @@ def test_config_has_every_environment_key(config):
         "t_max_leeway_divisor",
         "step_cost",
         "rewards",
+        "shaping_scale",
+        "shaping_gamma",
         "no_communication",
         "full_duplex",
         "guard",
     }
-    rewards = {"win", "caught", "timeout", "early_exit", "safe_exit", "alarm_triggered"}
+    rewards = {
+        "win",
+        "caught",
+        "timeout",
+        "early_exit",
+        "safe_exit",
+        "alarm_triggered",
+        "steal",
+    }
 
     assert expected <= config.keys()
     assert rewards <= config["rewards"].keys()

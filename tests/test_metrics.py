@@ -35,6 +35,8 @@ KEYS = {
     "communicator_dropped",
     "holds",
     "hold_steps",
+    "shaping",
+    "steal",
 }
 
 # The thief walks straight out of the entrance: an early exit on step 1.
@@ -56,6 +58,8 @@ def episode_metrics(**changes):
         "messages_dropped": [0, 0, 0],
         "hold_lengths": [],
         "trip_count": 0,
+        "shaping": 0.0,
+        "stolen": False,
     }
     metrics.update(changes)
     return metrics
