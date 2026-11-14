@@ -168,14 +168,16 @@ def test_agents_do_not_share_boxes(env):
 def test_every_config_key_is_stored(env, env_kwargs):
     """
     Test that every config key is stored on the environment under its own
-    name, with the config's value.
+    name, with the config's value. The one exception is the guard switch,
+    stored as guard_on, because env.guard is the Guard itself.
 
     Parameters:
         env: The environment from gym.make.
         env_kwargs: The config keys passed to it.
     """
+    renamed = {"guard": "guard_on"}
     for key, value in env_kwargs.items():
-        stored = getattr(env, key)
+        stored = getattr(env, renamed.get(key, key))
         if isinstance(value, list):
             assert stored == tuple(value), key
         elif isinstance(value, dict):

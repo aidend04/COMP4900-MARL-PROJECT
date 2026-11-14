@@ -83,6 +83,7 @@ class HeistEnv(gym.Env):
         rewards: Mapping[str, float],
         no_communication: bool,
         full_duplex: bool,
+        guard: bool,
         render_letters: bool,
         render_mode: Optional[str] = None,
     ) -> None:
@@ -128,6 +129,10 @@ class HeistEnv(gym.Env):
 
         self.no_communication = no_communication
         self.full_duplex = full_duplex
+
+        # The guard switch. Stored as guard_on, because self.guard is the Guard
+        # itself (None when the switch is off).
+        self.guard_on = guard
 
         self.render_letters = render_letters
         self.render_mode = render_mode
@@ -330,6 +335,27 @@ class HeistEnv(gym.Env):
         # Place the thief and the hacker on the entrance cell
         self.thief_position = self.grid_map.entrance
         self.hacker_position = self.grid_map.entrance
+
+        # TODO (Ethan, Add guard on/off switch): with self.guard_on False,
+        # place no guard.
+        #   1. Keep placing the thief and the hacker as above.
+        #   2. Call spawn_guard and build the Guard only when self.guard_on.
+        #      Otherwise set self.guard to None (its type becomes
+        #      Optional[Guard]; update this docstring too).
+        #   3. Fix every read of self.guard that would now hit None:
+        #      _make_info (position and queue), _handle_report (REPORT_GUARD),
+        #      _move_guard, both ground observations and render. A small helper
+        #      that returns the guard's position or None keeps the check in one
+        #      place; the queue for true_state is an empty list.
+        #   Everything downstream (ground_observation, true_state,
+        #   report_position, render_frame) already takes None for the guard and
+        #   leaves its cells all zero, so the shapes don't change.
+        #   Gotcha: the map is drawn before this method, so skipping
+        #   spawn_guard can't change the first episode's map. It does change
+        #   later draws from self.np_random, which is fine.
+        #   Delete the raise below once done.
+        if not self.guard_on:
+            raise NotImplementedError("guard: false is not implemented yet")
 
         # Place the guard on its spawn cell
         guard_start = spawn_guard(
@@ -778,6 +804,11 @@ class HeistEnv(gym.Env):
         Returns:
             True if the guard saw a ground agent that is still on the grid.
         """
+
+        # TODO (Ethan, Add guard on/off switch): with no guard (self.guard is
+        # None), return False before hear and step: nobody can be caught.
+        # The alarms still alert and the thief still pays -0.25 (stage 5 does
+        # that, not the guard); the alerts just go unheard. Update Returns.
 
         # Guard hears the alarms and moves
         self.guard.hear(self.alarms.alerts)
