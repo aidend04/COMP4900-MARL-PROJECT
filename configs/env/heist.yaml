@@ -150,6 +150,17 @@ no_communication: false
 # Off; on only for the full-duplex ablation.
 full_duplex: false
 
+# Spawn the scripted guard. Off: no guard, nobody is caught, alerts go unheard
+# (they still cost -0.25). The guard channel, guard_last_reported and the alert
+# queue stay all zero, so every shape is the same. REPORT_GUARD and
+# GUARD_WARNING stay legal and carry no position. The map rules are unchanged,
+# so random maps come from the same distribution. They don't come in the same
+# order: the guard's spawn and patrol draw from the same np_random as the map
+# seed, so with map: null only the first episode's map matches guard: true.
+# On; off only to find a bug when a smoke run stops learning (on the baseline
+# map, see "Experiments and metrics" in CLAUDE.md).
+guard: true
+
 # --- Rendering -----------------------------------------------------------------
 
 # Write T, H and G on the thief, hacker and guard in rendered frames and videos.

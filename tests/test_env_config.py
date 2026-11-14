@@ -71,6 +71,7 @@ def test_config_has_every_environment_key(config):
         "rewards",
         "no_communication",
         "full_duplex",
+        "guard",
     }
     rewards = {"win", "caught", "timeout", "early_exit", "safe_exit", "alarm_triggered"}
 

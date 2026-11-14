@@ -70,7 +70,7 @@ def true_state_size(max_map_size: Sequence[int], n_max_hall_alarms: int) -> int:
 def true_state(
     grid: np.ndarray,
     alarms: Alarms,
-    guard_position: tuple[int, int],
+    guard_position: Optional[tuple[int, int]],
     guard_queue: Sequence[tuple[int, int]],
     thief_position: Optional[tuple[int, int]],
     hacker_position: Optional[tuple[int, int]],
@@ -103,7 +103,8 @@ def true_state(
     Parameters:
         grid: The episode's map grid, as Tile values (unpadded).
         alarms: The episode's Alarms.
-        guard_position: (row, col) of the guard.
+        guard_position: (row, col) of the guard, or None with the guard
+            switch off (its grid stays all zero).
         guard_queue: (row, col) of each alarm the guard still has to reach,
             oldest first.
         thief_position: (row, col) of the thief, or None once it has exited.
