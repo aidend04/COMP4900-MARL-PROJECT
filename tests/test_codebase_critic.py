@@ -588,15 +588,24 @@ def test_the_rollout_batch_trains_maa2c(vector_envs):
         assert np.isfinite(metrics[key]), key
 
 
-def test_a_model_without_a_state_space_stores_no_states(vector_envs):
+@pytest.mark.parametrize(
+    "algorithm, state_space",
+    [("heist_ia2c", None), ("heist_ia2c", STATE_SPACE), ("heist_maa2c", None)],
+)
+def test_a_model_whose_critics_ignore_the_state_stores_no_states(
+    vector_envs, algorithm, state_space
+):
     """
-    Test that a model built without a state space (the codebase's case) gets
-    no states in its batch, even from Heist.
+    Test that only a model whose critics read the state keeps a state buffer.
+    IA2C built with the state space (as train.main builds it), and any model
+    built without one, get no states in the batch, even from Heist, so they
+    don't pay for a (time_limit + 1, envs, 1932) buffer.
     """
-    network = build(spaces_of(vector_envs), "heist_ia2c", state_space=None)
+    network = build(spaces_of(vector_envs), algorithm, state_space=state_space)
 
     _, batch = rollout(vector_envs, network)
 
+    assert not network.critic_reads_state
     assert batch.states is None
 
 

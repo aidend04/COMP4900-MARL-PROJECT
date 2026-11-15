@@ -102,8 +102,9 @@ def _collect_trajectories(
 
     # Heist change 10.1: keep the true state at every step when the model's
     # critics read it, laid out like batch_obs: row t is the state at the
-    # start of step t.
-    if model.state_dim is not None:
+    # start of step t. IA2C gets a state space too but never reads it, so it
+    # keeps no buffer.
+    if model.critic_reads_state:
         if "state" not in info:
             raise ValueError(
                 "The model's critics read the true state, but the environment "
