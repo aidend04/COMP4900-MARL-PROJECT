@@ -3,16 +3,57 @@ from pathlib import Path
 
 from einops import rearrange
 import numpy as np
-from gymnasium.spaces import flatdim
+from gymnasium.spaces import Box, flatdim
 import hydra
 from omegaconf import DictConfig
 import torch
 
 from marlbase.utils.video import VideoRecorder
 
+# Heist change 10.1: states holds the true state at every step, or None when
+# the model's critics don't read it. It defaults to None, so a Batch built
+# without it still works.
 Batch = namedtuple(
-    "Batch", ["obss", "actions", "rewards", "dones", "filled", "action_masks"]
+    "Batch",
+    ["obss", "actions", "rewards", "dones", "filled", "action_masks", "states"],
+    defaults=(None,),
 )
+
+
+def state_space_from_info(info):
+    """
+    Heist change 10.1: return the space of the environment's true state, read
+    from a reset's info, so the model can size its critics. Return None when
+    the environment puts no "state" in info.
+
+    The size comes from info rather than from an attribute on the environment:
+    asking a vector environment's worker for an attribute its environment
+    doesn't have raises inside the worker, and gymnasium then shuts that worker
+    down. Reading info works the same for every environment.
+
+    Parameters:
+        info: The info dict from env.reset() (one environment, so
+            info["state"] is an array of shape (state_dim,)) or from
+            envs.reset() (a vector environment: info["state"] is an object
+            array with one state array per environment, as for the action
+            masks).
+
+    Returns:
+        A float32 Box of shape (state_dim,) with bounds 0 and 1, or None.
+    """
+    # TODO (Ethan, Change the MAA2C critic input):
+    #   1. Return None when "state" is not in info.
+    #   2. Take state_dim from the last dimension of np.stack(info["state"]).
+    #      np.stack turns the vector environment's object array into
+    #      (envs, state_dim) and leaves one environment's (state_dim,) as it
+    #      is, so both give the same size.
+    #   3. Return Box(0.0, 1.0, (state_dim,), np.float32). Every true-state
+    #      value is between 0 and 1 (CLAUDE.md, True state).
+    #   Gotcha: reading info["state"].shape[-1] directly gives the number of
+    #   environments for a vector environment, not the state's size. Its info
+    #   also has a "_state" key (which environments returned a state); that is
+    #   not the state, so ignore it.
+    raise NotImplementedError("state_space_from_info is not implemented yet")
 
 
 def _log_progress(infos, step, updates, logger):
@@ -62,6 +103,24 @@ def _collect_trajectories(
         batch_action_masks = None
         action_mask = None
 
+    # Heist change 10.1: keep the true state at every step when the model's
+    # critics read it, laid out like batch_obs: row t is the state at the
+    # start of step t.
+    if model.state_dim is not None:
+        # TODO (Ethan, Change the MAA2C critic input): make the state buffer.
+        #   1. If "state" is not in info, raise a ValueError: the model was
+        #      built with a state space but the environment gives no state.
+        #   2. batch_state = zeros of shape (max_ep_length + 1, parallel_envs,
+        #      model.state_dim), float32, on device (like batch_obs).
+        #   3. Row 0 is the reset's state. info["state"] is an object array
+        #      with one state per environment, so stack it first, as the
+        #      masks above are (np.stack(..., dtype=np.float32)), then make it
+        #      a tensor on device.
+        #   Delete the raise below once done.
+        raise NotImplementedError("the rollout's state buffer is not implemented yet")
+    else:
+        batch_state = None
+
     # set initial obs
     batch_obs[0] = torch.cat(obss, dim=-1)
 
@@ -99,6 +158,15 @@ def _collect_trajectories(
             batch_action_masks[t + 1, running] = action_mask[running]
             action_mask = action_mask.swapaxes(0, 1)
 
+        # TODO (Ethan, Change the MAA2C critic input): when batch_state is not
+        # None, store this step's info["state"] (stacked as at reset) in row
+        # t + 1 for the running environments only, as batch_obs does above.
+        # Raise the same ValueError if a step's info has no state. When an
+        # episode ends here, the vector environment has already reset that
+        # environment, so its state is the next episode's first, like its
+        # observation. That is fine: the environment stops running below, and
+        # its done flag stops the return from bootstrapping off that row.
+
         if done.any():
             for i, d in enumerate(done):
                 if d:
@@ -114,7 +182,13 @@ def _collect_trajectories(
         obss = next_obss
 
     batch = Batch(
-        batch_obs, batch_act, batch_rew, batch_done, batch_filled, batch_action_masks
+        batch_obs,
+        batch_act,
+        batch_rew,
+        batch_done,
+        batch_filled,
+        batch_action_masks,
+        batch_state,
     )
 
     return t, batch, infos
@@ -166,8 +240,18 @@ def record_episodes(env, model, n_timesteps, path, device):
 def main(envs, eval_env, logger, time_limit, **cfg):
     cfg = DictConfig(cfg)
 
+    # Heist change 10.1: size the critics from the true state in a reset's
+    # info (None for an environment without one). The rollout resets again
+    # before it starts, so this only shifts the random maps by one episode.
+    _, info = envs.reset()
+    state_space = state_space_from_info(info)
+
     model = hydra.utils.instantiate(
-        cfg.model, envs.single_observation_space, envs.single_action_space, cfg
+        cfg.model,
+        envs.single_observation_space,
+        envs.single_action_space,
+        cfg,
+        state_space=state_space,
     )
     logger.watch(model)
 

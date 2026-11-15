@@ -2,14 +2,19 @@ import hydra
 from omegaconf import DictConfig
 import torch
 
-from marlbase.ac.train import record_episodes
+from marlbase.ac.train import record_episodes, state_space_from_info
 
 
 def main(env, ckpt_path, **cfg):
     cfg = DictConfig(cfg)
 
+    # Heist change 10.1: build the critics with the same true-state size as in
+    # training, or the checkpoint's critic weights won't fit.
+    _, info = env.reset()
+    state_space = state_space_from_info(info)
+
     model = hydra.utils.instantiate(
-        cfg.model, env.observation_space, env.action_space, cfg
+        cfg.model, env.observation_space, env.action_space, cfg, state_space=state_space
     )
     print(f"Loading model from {ckpt_path}")
     state_dict = torch.load(ckpt_path, weights_only=True)

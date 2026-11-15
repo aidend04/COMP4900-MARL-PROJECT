@@ -28,6 +28,7 @@ class A2CNetwork(nn.Module):
         actor,
         critic,
         device,
+        state_space=None,
     ):
         super(A2CNetwork, self).__init__()
         self.gamma = cfg.gamma
@@ -60,9 +61,28 @@ class A2CNetwork(nn.Module):
             )
 
         self.centralised_critic = critic.centralised
-        critic_obs_shape = (
-            self.n_agents * [sum(obs_dims)] if critic.centralised else obs_dims
-        )
+
+        # Heist change 10.1: a centralised critic reads its own agent's
+        # observation plus the environment's true state (info["state"]), not
+        # every agent's observation joined. state_space is the true state's
+        # Box (see ac/train.py, state_space_from_info), or None for an
+        # environment without one, which keeps the codebase's joined input. A
+        # critic that is not centralised (IA2C) never reads the state.
+        self.state_dim = flatdim(state_space) if state_space is not None else None
+        self.critic_reads_state = critic.centralised and self.state_dim is not None
+        if self.critic_reads_state:
+            # TODO (Ethan, Change the MAA2C critic input): set critic_obs_shape
+            # to one input size per agent, in agent order: that agent's own
+            # observation size (obs_dims[i]) plus self.state_dim. With the
+            # default config that is [2150, 2150, 3303]. self.critic and
+            # self.target_critic below are both built from it, so nothing else
+            # in __init__ changes.
+            # Delete the raise below once done.
+            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+        else:
+            critic_obs_shape = (
+                self.n_agents * [sum(obs_dims)] if critic.centralised else obs_dims
+            )
 
         if not critic.parameter_sharing:
             self.critic = MultiAgentIndependentNetwork(
@@ -157,8 +177,25 @@ class A2CNetwork(nn.Module):
         actions = dist.sample()
         return torch.stack(actions, dim=0), actor_hiddens
 
-    def get_value(self, inputs, critic_hiddens, target=False):
-        if self.centralised_critic:
+    def get_value(self, inputs, critic_hiddens, target=False, states=None):
+        # Heist change 10.1: states is the true state at every step, shaped
+        # like one agent's input but with state_dim features: (steps, envs,
+        # state_dim). Only a critic that reads the state uses it; IA2C ignores
+        # it.
+        if self.critic_reads_state:
+            # TODO (Ethan, Change the MAA2C critic input): give critic i its own
+            # input plus the state.
+            #   1. If states is None, raise a ValueError saying this critic
+            #      needs the true state. Without it the GRU would fail later
+            #      with a shape error that doesn't say why.
+            #   2. Replace inputs with one tensor per agent, in agent order:
+            #      inputs[i] and states joined on the last dimension
+            #      (torch.cat, dim=-1). Every agent gets the same states.
+            #   Gotcha: don't join the agents' inputs to each other. That is
+            #   the codebase's version (the elif below), which this replaces.
+            #   Delete the raise below once done.
+            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+        elif self.centralised_critic:
             inputs = self.n_agents * [torch.cat(inputs, dim=-1)]
 
         if target:
@@ -174,10 +211,22 @@ class A2CNetwork(nn.Module):
         critic_hiddens,
         actor_hiddens,
         action_mask=None,
-        state=None,
+        states=None,
     ):
-        if state is None:
-            state = inputs
+        # Heist change 10.1: the critics read the agents' own inputs, plus the
+        # true state when one is given. The codebase's `state` argument (passed
+        # to the critic in place of the inputs) was never used, so it becomes
+        # `states`.
+        if states is not None:
+            # TODO (Ethan, Change the MAA2C critic input): call get_value with
+            # the inputs and states=states, in place of the codebase's
+            # fallback below (`state = inputs`, then get_value(state, ...)).
+            # With states None it is the same call as before, so IA2C and
+            # other environments are unchanged. The actor still reads only
+            # `inputs`.
+            # Delete the raise below once done.
+            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+        state = inputs
         value, critic_hiddens = self.get_value(state, critic_hiddens)
         actor_features, actor_hiddens = self.actor(inputs, actor_hiddens)
         dist = self.get_dist(actor_features, action_mask)
@@ -192,6 +241,22 @@ class A2CNetwork(nn.Module):
             target_param.data.copy_((1 - t) * target_param.data + t * source_param.data)
 
     def update(self, batch, step):
+        # Heist change 10.1: batch.states holds the true state at every step,
+        # (steps + 1, envs, state_dim) like batch.obss, or None when the
+        # environment gives none.
+        if batch.states is not None:
+            # TODO (Ethan, Change the MAA2C critic input): pass the states to
+            # both critic calls in this method.
+            #   1. The target critic's get_value below reads every step, so it
+            #      gets states=batch.states, the same rows as batch.obss.
+            #   2. evaluate_actions reads every step but the last, so it gets
+            #      states=batch.states[:-1], like batch.obss[:-1].
+            #   With batch.states None, pass None to both (slicing None fails,
+            #   so slice only when it is set). IA2C and other environments
+            #   then run exactly as before.
+            #   Delete the raise below once done.
+            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+
         with torch.no_grad():
             next_value, _ = self.get_value(
                 self.split_obs(batch.obss), critic_hiddens=None, target=True
@@ -260,14 +325,27 @@ class PPONetwork(A2CNetwork):
         actor,
         critic,
         device,
+        state_space=None,
     ):
+        # Heist change 10.1: pass the true state's space on to A2CNetwork.
         super(PPONetwork, self).__init__(
-            obs_space, action_space, cfg, actor, critic, device
+            obs_space, action_space, cfg, actor, critic, device, state_space
         )
         self.num_epochs = cfg.num_epochs
         self.ppo_clip = cfg.ppo_clip
 
     def update(self, batch, step):
+        # Heist change 10.1: the same as A2CNetwork.update, so the MAPPO backup
+        # reads the same critic input as MAA2C.
+        if batch.states is not None:
+            # TODO (Ethan, Change the MAA2C critic input): pass the states to
+            # the critic calls here as in A2CNetwork.update: states=batch.states
+            # to the target critic's get_value, and states=batch.states[:-1] to
+            # evaluate_actions inside the epoch loop. The old-policy pass
+            # (self.actor, under no_grad) has no critic, so it needs nothing.
+            # Delete the raise below once done.
+            raise NotImplementedError("the MAPPO critic input is not implemented yet")
+
         # compute returns
         with torch.no_grad():
             next_value, _ = self.get_value(
