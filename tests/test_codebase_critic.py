@@ -430,6 +430,23 @@ def test_the_ia2c_update_runs_with_or_without_states(heist_spaces, with_states):
     assert np.isfinite(metrics["loss"])
 
 
+@pytest.mark.parametrize("algorithm", ["heist_maa2c", "mappo"])
+def test_the_update_runs_without_states_for_any_environment(heist_spaces, algorithm):
+    """
+    Test that a centralised network built without a state space (any
+    environment but Heist) still updates on a batch with no states, for A2C
+    and for MAPPO's PPO update, as the codebase did before change 10.1.
+    """
+    if algorithm == "mappo":
+        network = build_ppo(heist_spaces, state_space=None)
+    else:
+        network = build(heist_spaces, algorithm, state_space=None)
+
+    metrics = network.update(random_batch(states=False), step=1)
+
+    assert np.isfinite(metrics["loss"])
+
+
 def test_the_maa2c_update_learns_from_the_state(heist_spaces):
     """
     Test that one MAA2C update changes the critic weights that read the state

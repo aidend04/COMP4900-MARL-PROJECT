@@ -26,6 +26,11 @@ def state_space_from_info(info: dict) -> Box | None:
     from a reset's info, so the model can size its critics. Return None when
     the environment puts no "state" in info.
 
+    The size comes from info rather than from an attribute on the environment:
+    asking a vector environment's worker for an attribute its environment
+    doesn't have raises inside the worker, and gymnasium then shuts that worker
+    down. Reading info works the same for every environment.
+
     Parameters:
         info: The info dict from env.reset() (one environment, so
             info["state"] is an array of shape (state_dim,)) or from
@@ -108,7 +113,8 @@ def _collect_trajectories(
             max_ep_length + 1, parallel_envs, model.state_dim, device=device
         )
 
-        # Set initial state (the true state at the start of step 0) from the reset info.
+        # Set initial state (the true state at the start of step 0) from the
+        # reset info.
         batch_state[0] = torch.tensor(
             np.stack(info["state"], dtype=np.float32), device=device
         )
@@ -136,6 +142,7 @@ def _collect_trajectories(
         done = torch.tensor(done, dtype=torch.bool, device=device)
         truncated = torch.tensor(truncated, dtype=torch.bool, device=device)
         if not use_proper_termination:
+            # TODO: does this make sense?
             done = torch.logical_or(done, truncated)
 
         batch_obs[t + 1, running, :] = torch.cat(next_obss, dim=1)[running]

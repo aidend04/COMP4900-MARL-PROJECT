@@ -70,7 +70,7 @@ class A2CNetwork(nn.Module):
         # critic that is not centralised (IA2C) never reads the state.
         self.state_dim = flatdim(state_space) if state_space is not None else None
         self.critic_reads_state = critic.centralised and self.state_dim is not None
-        if self.critic_reads_state and self.state_dim is not None:
+        if self.critic_reads_state:
             critic_obs_shape = [obs_dim + self.state_dim for obs_dim in obs_dims]
         else:
             critic_obs_shape = (
@@ -207,14 +207,7 @@ class A2CNetwork(nn.Module):
         # true state when one is given. The codebase's `state` argument (passed
         # to the critic in place of the inputs) was never used, so it becomes
         # `states`.
-        if states is not None:
-            value, critic_hiddens = self.get_value(
-                inputs, critic_hiddens, states=states
-            )
-        else:
-            state = inputs
-            value, critic_hiddens = self.get_value(state, critic_hiddens)
-
+        value, critic_hiddens = self.get_value(inputs, critic_hiddens, states=states)
         actor_features, actor_hiddens = self.actor(inputs, actor_hiddens)
         dist = self.get_dist(actor_features, action_mask)
         action_log_probs = torch.cat(dist.log_probs(action), dim=-1)
@@ -231,9 +224,7 @@ class A2CNetwork(nn.Module):
         # Heist change 10.1: batch.states holds the true state at every step,
         # (steps + 1, envs, state_dim) like batch.obss, or None when the
         # environment gives none.
-        states = None
-        if batch.states is not None:
-            states = batch.states
+        states = batch.states
 
         with torch.no_grad():
             next_value, _ = self.get_value(
@@ -259,12 +250,10 @@ class A2CNetwork(nn.Module):
             self.split_act(batch.actions),
             critic_hiddens=None,
             actor_hiddens=None,
-            action_mask=(
-                rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
-                if batch.action_masks is not None
-                else None
-            ),
-            states=states[:-1] if states is not None else None
+            action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
+            if batch.action_masks is not None
+            else None,
+            states=states[:-1] if states is not None else None,
         )
 
         advantage = returns - values
@@ -320,14 +309,17 @@ class PPONetwork(A2CNetwork):
 
     def update(self, batch, step):
         # Heist change 10.1: the same as A2CNetwork.update, so the MAPPO backup
-        # reads the same critic input as MAA2C.
-        if batch.states is not None:
-            states = batch.states
+        # reads the same critic input as MAA2C. batch.states is None when the
+        # environment gives none.
+        states = batch.states
 
         # compute returns
         with torch.no_grad():
             next_value, _ = self.get_value(
-                self.split_obs(batch.obss), critic_hiddens=None, target=True, states=states
+                self.split_obs(batch.obss),
+                critic_hiddens=None,
+                target=True,
+                states=states,
             )
 
         if self.standardise_returns:
@@ -346,11 +338,9 @@ class PPONetwork(A2CNetwork):
             actor_features, _ = self.actor(self.split_obs(batch.obss[:-1]), None)
             dist = self.get_dist(
                 actor_features,
-                action_mask=(
-                    rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
-                    if batch.action_masks is not None
-                    else None
-                ),
+                action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
+                if batch.action_masks is not None
+                else None,
             )
             old_action_log_probs = torch.cat(
                 dist.log_probs(self.split_act(batch.actions)), dim=-1
@@ -364,12 +354,10 @@ class PPONetwork(A2CNetwork):
                 self.split_act(batch.actions),
                 critic_hiddens=None,
                 actor_hiddens=None,
-                action_mask=(
-                    rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
-                    if batch.action_masks is not None
-                    else None
-                ),
-                states=states[:-1] if states is not None else None
+                action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
+                if batch.action_masks is not None
+                else None,
+                states=states[:-1] if states is not None else None,
             )
 
             # compute advantage and value loss
