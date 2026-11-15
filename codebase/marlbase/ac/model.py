@@ -28,6 +28,7 @@ class A2CNetwork(nn.Module):
         actor,
         critic,
         device,
+        state_space=None,
     ):
         super(A2CNetwork, self).__init__()
         self.gamma = cfg.gamma
@@ -60,9 +61,21 @@ class A2CNetwork(nn.Module):
             )
 
         self.centralised_critic = critic.centralised
-        critic_obs_shape = (
-            self.n_agents * [sum(obs_dims)] if critic.centralised else obs_dims
-        )
+
+        # Heist change 10.1: a centralised critic reads its own agent's
+        # observation plus the environment's true state (info["state"]), not
+        # every agent's observation joined. state_space is the true state's
+        # Box (see ac/train.py, state_space_from_info), or None for an
+        # environment without one, which keeps the codebase's joined input. A
+        # critic that is not centralised (IA2C) never reads the state.
+        self.state_dim = flatdim(state_space) if state_space is not None else None
+        self.critic_reads_state = critic.centralised and self.state_dim is not None
+        if self.critic_reads_state:
+            critic_obs_shape = [obs_dim + self.state_dim for obs_dim in obs_dims]
+        else:
+            critic_obs_shape = (
+                self.n_agents * [sum(obs_dims)] if critic.centralised else obs_dims
+            )
 
         if not critic.parameter_sharing:
             self.critic = MultiAgentIndependentNetwork(
@@ -157,8 +170,22 @@ class A2CNetwork(nn.Module):
         actions = dist.sample()
         return torch.stack(actions, dim=0), actor_hiddens
 
-    def get_value(self, inputs, critic_hiddens, target=False):
-        if self.centralised_critic:
+    def get_value(self, inputs, critic_hiddens, target=False, states=None):
+        # Heist change 10.1: states is the true state at every step, shaped
+        # like one agent's input but with state_dim features: (steps, envs,
+        # state_dim). Only a critic that reads the state uses it; IA2C ignores
+        # it.
+        if self.critic_reads_state:
+            # raise if states is None
+            if states is None:
+                raise ValueError(
+                    "The critic reads the true state, but no state was given."
+                )
+            # replace inputs with one tensor per agent, each joined with states
+            inputs = [
+                torch.cat([inputs[i], states], dim=-1) for i in range(self.n_agents)
+            ]
+        elif self.centralised_critic:
             inputs = self.n_agents * [torch.cat(inputs, dim=-1)]
 
         if target:
@@ -174,11 +201,13 @@ class A2CNetwork(nn.Module):
         critic_hiddens,
         actor_hiddens,
         action_mask=None,
-        state=None,
+        states=None,
     ):
-        if state is None:
-            state = inputs
-        value, critic_hiddens = self.get_value(state, critic_hiddens)
+        # Heist change 10.1: the critics read the agents' own inputs, plus the
+        # true state when one is given. The codebase's `state` argument (passed
+        # to the critic in place of the inputs) was never used, so it becomes
+        # `states`.
+        value, critic_hiddens = self.get_value(inputs, critic_hiddens, states=states)
         actor_features, actor_hiddens = self.actor(inputs, actor_hiddens)
         dist = self.get_dist(actor_features, action_mask)
         action_log_probs = torch.cat(dist.log_probs(action), dim=-1)
@@ -192,9 +221,17 @@ class A2CNetwork(nn.Module):
             target_param.data.copy_((1 - t) * target_param.data + t * source_param.data)
 
     def update(self, batch, step):
+        # Heist change 10.1: batch.states holds the true state at every step,
+        # (steps + 1, envs, state_dim) like batch.obss, or None when the
+        # environment gives none.
+        states = batch.states
+
         with torch.no_grad():
             next_value, _ = self.get_value(
-                self.split_obs(batch.obss), critic_hiddens=None, target=True
+                self.split_obs(batch.obss),
+                critic_hiddens=None,
+                target=True,
+                states=states,
             )
 
         if self.standardise_returns:
@@ -216,6 +253,7 @@ class A2CNetwork(nn.Module):
             action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
             if batch.action_masks is not None
             else None,
+            states=states[:-1] if states is not None else None,
         )
 
         advantage = returns - values
@@ -260,18 +298,28 @@ class PPONetwork(A2CNetwork):
         actor,
         critic,
         device,
+        state_space=None,
     ):
+        # Heist change 10.1: pass the true state's space on to A2CNetwork.
         super(PPONetwork, self).__init__(
-            obs_space, action_space, cfg, actor, critic, device
+            obs_space, action_space, cfg, actor, critic, device, state_space
         )
         self.num_epochs = cfg.num_epochs
         self.ppo_clip = cfg.ppo_clip
 
     def update(self, batch, step):
+        # Heist change 10.1: the same as A2CNetwork.update, so the MAPPO backup
+        # reads the same critic input as MAA2C. batch.states is None when the
+        # environment gives none.
+        states = batch.states
+
         # compute returns
         with torch.no_grad():
             next_value, _ = self.get_value(
-                self.split_obs(batch.obss), critic_hiddens=None, target=True
+                self.split_obs(batch.obss),
+                critic_hiddens=None,
+                target=True,
+                states=states,
             )
 
         if self.standardise_returns:
@@ -309,6 +357,7 @@ class PPONetwork(A2CNetwork):
                 action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
                 if batch.action_masks is not None
                 else None,
+                states=states[:-1] if states is not None else None,
             )
 
             # compute advantage and value loss
