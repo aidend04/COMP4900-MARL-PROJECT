@@ -70,15 +70,8 @@ class A2CNetwork(nn.Module):
         # critic that is not centralised (IA2C) never reads the state.
         self.state_dim = flatdim(state_space) if state_space is not None else None
         self.critic_reads_state = critic.centralised and self.state_dim is not None
-        if self.critic_reads_state:
-            # TODO (Ethan, Change the MAA2C critic input): set critic_obs_shape
-            # to one input size per agent, in agent order: that agent's own
-            # observation size (obs_dims[i]) plus self.state_dim. With the
-            # default config that is [2150, 2150, 3303]. self.critic and
-            # self.target_critic below are both built from it, so nothing else
-            # in __init__ changes.
-            # Delete the raise below once done.
-            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+        if self.critic_reads_state and self.state_dim is not None:
+            critic_obs_shape = [obs_dim + self.state_dim for obs_dim in obs_dims]
         else:
             critic_obs_shape = (
                 self.n_agents * [sum(obs_dims)] if critic.centralised else obs_dims
@@ -183,18 +176,15 @@ class A2CNetwork(nn.Module):
         # state_dim). Only a critic that reads the state uses it; IA2C ignores
         # it.
         if self.critic_reads_state:
-            # TODO (Ethan, Change the MAA2C critic input): give critic i its own
-            # input plus the state.
-            #   1. If states is None, raise a ValueError saying this critic
-            #      needs the true state. Without it the GRU would fail later
-            #      with a shape error that doesn't say why.
-            #   2. Replace inputs with one tensor per agent, in agent order:
-            #      inputs[i] and states joined on the last dimension
-            #      (torch.cat, dim=-1). Every agent gets the same states.
-            #   Gotcha: don't join the agents' inputs to each other. That is
-            #   the codebase's version (the elif below), which this replaces.
-            #   Delete the raise below once done.
-            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+            # raise if states is None
+            if states is None:
+                raise ValueError(
+                    "The critic reads the true state, but no state was given."
+                )
+            # replace inputs with one tensor per agent, each joined with states
+            inputs = [
+                torch.cat([inputs[i], states], dim=-1) for i in range(self.n_agents)
+            ]
         elif self.centralised_critic:
             inputs = self.n_agents * [torch.cat(inputs, dim=-1)]
 
@@ -218,16 +208,13 @@ class A2CNetwork(nn.Module):
         # to the critic in place of the inputs) was never used, so it becomes
         # `states`.
         if states is not None:
-            # TODO (Ethan, Change the MAA2C critic input): call get_value with
-            # the inputs and states=states, in place of the codebase's
-            # fallback below (`state = inputs`, then get_value(state, ...)).
-            # With states None it is the same call as before, so IA2C and
-            # other environments are unchanged. The actor still reads only
-            # `inputs`.
-            # Delete the raise below once done.
-            raise NotImplementedError("the MAA2C critic input is not implemented yet")
-        state = inputs
-        value, critic_hiddens = self.get_value(state, critic_hiddens)
+            value, critic_hiddens = self.get_value(
+                inputs, critic_hiddens, states=states
+            )
+        else:
+            state = inputs
+            value, critic_hiddens = self.get_value(state, critic_hiddens)
+
         actor_features, actor_hiddens = self.actor(inputs, actor_hiddens)
         dist = self.get_dist(actor_features, action_mask)
         action_log_probs = torch.cat(dist.log_probs(action), dim=-1)
@@ -244,22 +231,16 @@ class A2CNetwork(nn.Module):
         # Heist change 10.1: batch.states holds the true state at every step,
         # (steps + 1, envs, state_dim) like batch.obss, or None when the
         # environment gives none.
+        states = None
         if batch.states is not None:
-            # TODO (Ethan, Change the MAA2C critic input): pass the states to
-            # both critic calls in this method.
-            #   1. The target critic's get_value below reads every step, so it
-            #      gets states=batch.states, the same rows as batch.obss.
-            #   2. evaluate_actions reads every step but the last, so it gets
-            #      states=batch.states[:-1], like batch.obss[:-1].
-            #   With batch.states None, pass None to both (slicing None fails,
-            #   so slice only when it is set). IA2C and other environments
-            #   then run exactly as before.
-            #   Delete the raise below once done.
-            raise NotImplementedError("the MAA2C critic input is not implemented yet")
+            states = batch.states
 
         with torch.no_grad():
             next_value, _ = self.get_value(
-                self.split_obs(batch.obss), critic_hiddens=None, target=True
+                self.split_obs(batch.obss),
+                critic_hiddens=None,
+                target=True,
+                states=states,
             )
 
         if self.standardise_returns:
@@ -278,9 +259,12 @@ class A2CNetwork(nn.Module):
             self.split_act(batch.actions),
             critic_hiddens=None,
             actor_hiddens=None,
-            action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
-            if batch.action_masks is not None
-            else None,
+            action_mask=(
+                rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
+                if batch.action_masks is not None
+                else None
+            ),
+            states=states[:-1] if states is not None else None
         )
 
         advantage = returns - values
@@ -338,18 +322,12 @@ class PPONetwork(A2CNetwork):
         # Heist change 10.1: the same as A2CNetwork.update, so the MAPPO backup
         # reads the same critic input as MAA2C.
         if batch.states is not None:
-            # TODO (Ethan, Change the MAA2C critic input): pass the states to
-            # the critic calls here as in A2CNetwork.update: states=batch.states
-            # to the target critic's get_value, and states=batch.states[:-1] to
-            # evaluate_actions inside the epoch loop. The old-policy pass
-            # (self.actor, under no_grad) has no critic, so it needs nothing.
-            # Delete the raise below once done.
-            raise NotImplementedError("the MAPPO critic input is not implemented yet")
+            states = batch.states
 
         # compute returns
         with torch.no_grad():
             next_value, _ = self.get_value(
-                self.split_obs(batch.obss), critic_hiddens=None, target=True
+                self.split_obs(batch.obss), critic_hiddens=None, target=True, states=states
             )
 
         if self.standardise_returns:
@@ -368,9 +346,11 @@ class PPONetwork(A2CNetwork):
             actor_features, _ = self.actor(self.split_obs(batch.obss[:-1]), None)
             dist = self.get_dist(
                 actor_features,
-                action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
-                if batch.action_masks is not None
-                else None,
+                action_mask=(
+                    rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
+                    if batch.action_masks is not None
+                    else None
+                ),
             )
             old_action_log_probs = torch.cat(
                 dist.log_probs(self.split_act(batch.actions)), dim=-1
@@ -384,9 +364,12 @@ class PPONetwork(A2CNetwork):
                 self.split_act(batch.actions),
                 critic_hiddens=None,
                 actor_hiddens=None,
-                action_mask=rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
-                if batch.action_masks is not None
-                else None,
+                action_mask=(
+                    rearrange(batch.action_masks[:-1], "E B N A -> N E B A")
+                    if batch.action_masks is not None
+                    else None
+                ),
+                states=states[:-1] if states is not None else None
             )
 
             # compute advantage and value loss

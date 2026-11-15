@@ -20,16 +20,11 @@ Batch = namedtuple(
 )
 
 
-def state_space_from_info(info):
+def state_space_from_info(info: dict) -> Box | None:
     """
     Heist change 10.1: return the space of the environment's true state, read
     from a reset's info, so the model can size its critics. Return None when
     the environment puts no "state" in info.
-
-    The size comes from info rather than from an attribute on the environment:
-    asking a vector environment's worker for an attribute its environment
-    doesn't have raises inside the worker, and gymnasium then shuts that worker
-    down. Reading info works the same for every environment.
 
     Parameters:
         info: The info dict from env.reset() (one environment, so
@@ -41,19 +36,16 @@ def state_space_from_info(info):
     Returns:
         A float32 Box of shape (state_dim,) with bounds 0 and 1, or None.
     """
-    # TODO (Ethan, Change the MAA2C critic input):
-    #   1. Return None when "state" is not in info.
-    #   2. Take state_dim from the last dimension of np.stack(info["state"]).
-    #      np.stack turns the vector environment's object array into
-    #      (envs, state_dim) and leaves one environment's (state_dim,) as it
-    #      is, so both give the same size.
-    #   3. Return Box(0.0, 1.0, (state_dim,), np.float32). Every true-state
-    #      value is between 0 and 1 (CLAUDE.md, True state).
-    #   Gotcha: reading info["state"].shape[-1] directly gives the number of
-    #   environments for a vector environment, not the state's size. Its info
-    #   also has a "_state" key (which environments returned a state); that is
-    #   not the state, so ignore it.
-    raise NotImplementedError("state_space_from_info is not implemented yet")
+
+    # If state is not in info, return None.
+    if "state" not in info:
+        return None
+
+    # Get the state's dimensions
+    state_dim = np.stack(info["state"]).shape[-1]
+
+    # Return a Box space with bounds 0 and 1, and the correct shape.
+    return Box(low=0.0, high=1.0, shape=(state_dim,), dtype=np.float32)
 
 
 def _log_progress(infos, step, updates, logger):
@@ -107,17 +99,19 @@ def _collect_trajectories(
     # critics read it, laid out like batch_obs: row t is the state at the
     # start of step t.
     if model.state_dim is not None:
-        # TODO (Ethan, Change the MAA2C critic input): make the state buffer.
-        #   1. If "state" is not in info, raise a ValueError: the model was
-        #      built with a state space but the environment gives no state.
-        #   2. batch_state = zeros of shape (max_ep_length + 1, parallel_envs,
-        #      model.state_dim), float32, on device (like batch_obs).
-        #   3. Row 0 is the reset's state. info["state"] is an object array
-        #      with one state per environment, so stack it first, as the
-        #      masks above are (np.stack(..., dtype=np.float32)), then make it
-        #      a tensor on device.
-        #   Delete the raise below once done.
-        raise NotImplementedError("the rollout's state buffer is not implemented yet")
+        if "state" not in info:
+            raise ValueError(
+                "The model's critics read the true state, but the environment "
+                "gave no state in its reset info."
+            )
+        batch_state = torch.zeros(
+            max_ep_length + 1, parallel_envs, model.state_dim, device=device
+        )
+
+        # Set initial state (the true state at the start of step 0) from the reset info.
+        batch_state[0] = torch.tensor(
+            np.stack(info["state"], dtype=np.float32), device=device
+        )
     else:
         batch_state = None
 
@@ -142,7 +136,6 @@ def _collect_trajectories(
         done = torch.tensor(done, dtype=torch.bool, device=device)
         truncated = torch.tensor(truncated, dtype=torch.bool, device=device)
         if not use_proper_termination:
-            # TODO: does this make sense?
             done = torch.logical_or(done, truncated)
 
         batch_obs[t + 1, running, :] = torch.cat(next_obss, dim=1)[running]
@@ -158,14 +151,18 @@ def _collect_trajectories(
             batch_action_masks[t + 1, running] = action_mask[running]
             action_mask = action_mask.swapaxes(0, 1)
 
-        # TODO (Ethan, Change the MAA2C critic input): when batch_state is not
-        # None, store this step's info["state"] (stacked as at reset) in row
-        # t + 1 for the running environments only, as batch_obs does above.
-        # Raise the same ValueError if a step's info has no state. When an
-        # episode ends here, the vector environment has already reset that
-        # environment, so its state is the next episode's first, like its
-        # observation. That is fine: the environment stops running below, and
-        # its done flag stops the return from bootstrapping off that row.
+        # Heist Change 10.1:
+        # Store the true state at the start of step t + 1 in row [t + 1]
+        # for the running environments.
+        if batch_state is not None:
+            if "state" not in info:
+                raise ValueError(
+                    "The model's critics read the true state, but the environment "
+                    "gave no state in its step info."
+                )
+            batch_state[t + 1, running] = torch.tensor(
+                np.stack(info["state"], dtype=np.float32), device=device
+            )[running]
 
         if done.any():
             for i, d in enumerate(done):

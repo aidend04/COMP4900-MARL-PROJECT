@@ -217,8 +217,6 @@ def _collect_trajectory(env, model, rb, epsilon, use_proper_termination):
         next_obss, rews, done, truncated, info = env.step(actions)
 
         if use_proper_termination:
-            # TODO: Previously was always False here?
-            # also previously had other option "ignore"? Why was that separate from "ignore"?
             proper_done = done
         else:
             # here previously was always done?
