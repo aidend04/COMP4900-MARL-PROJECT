@@ -5,7 +5,7 @@ defaults:
 
 # @package _global_
 env:
-  parallel_envs: 10
+  parallel_envs: 48
 
 algorithm:
   _target_: ac.train.main
@@ -28,14 +28,14 @@ algorithm:
       use_orthogonal_init: True
       use_rnn: True
 
-    device : "cpu"  # a pytorch device ("cpu" or "cuda")
+    device : "cuda"  # a pytorch device ("cpu" or "cuda")
 
   optimizer : "Adam"
   lr: 3.e-4
 
   grad_clip: False
 
-  n_steps: 5
+  n_steps: 16
   gamma: 0.999  # must equal env.shaping_gamma (configs/env/heist.yaml)
   entropy_coef: 0.001
   value_loss_coef: 0.5
