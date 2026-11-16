@@ -37,7 +37,7 @@ algorithm:
 
   n_steps: 16
   gamma: 0.999  # must equal env.shaping_gamma (configs/env/heist.yaml)
-  entropy_coef: 0.01
+  entropy_coef: 0.001
   value_loss_coef: 0.5
   use_proper_termination: False
   standardise_returns: False
