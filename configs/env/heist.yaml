@@ -146,11 +146,11 @@ rewards:
 #   shaping_gamma * Phi(next state) - Phi(current state)
 # to every agent's reward, with
 #   Phi = -shaping_scale * (route left) / (route at the start),
-# where the route is the BFS steps the thief and hacker still have to walk (see
-# HeistEnv._potential). Dividing by the starting route makes the whole route
+# where the route is the BFS steps the thief and hacker still have to walk, plus
+# one each for the EXIT action (see HeistEnv._potential). Dividing by the starting route makes the whole route
 # worth shaping_scale on every map, so Phi runs from -shaping_scale to 0. Phi is
 # not reset to 0 at the end, so a loss keeps the penalty for its unfinished
-# route: over an episode the bonus sums to
+# route: over an episode the discounted bonus sums to
 # gamma^T * Phi(last state) - Phi(first state), at most shaping_scale, and a
 # loss closer to the goal scores better. A win ends at Phi = 0. Tunable; 0 turns
 # it off.
