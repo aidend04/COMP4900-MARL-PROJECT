@@ -19,6 +19,7 @@ from heist_env.render import (
     SIGHT_LINE_WIDTH,
     ZONE_NAMES,
     ZONE_SHADES,
+    carry_badge_box,
     draw_grid,
     draw_grid_lines,
     image_size,
@@ -110,15 +111,40 @@ def sample():
     return grid_map, Alarms(grid_map, radius=1)
 
 
-def frame_of(sample, thief=None, hacker=None, guard=None, t=0, letters=False):
+def frame_of(
+    sample, thief=None, hacker=None, guard=None, t=0, letters=False, carrying=False
+):
     """
     Return render_frame on the sample map. Letters are off by default, so a
     disc's colour can be read anywhere inside it.
     """
     grid_map, alarms = sample
     return render_frame(
-        grid_map.grid, alarms, thief, hacker, guard, t, 147, FRAME, letters, SIGHT
+        grid_map.grid,
+        alarms,
+        thief,
+        hacker,
+        guard,
+        t,
+        147,
+        FRAME,
+        letters,
+        SIGHT,
+        thief_carrying=carrying,
     )
+
+
+def badge_pixel(image, frame_cell):
+    """
+    Return the pixel in the middle of the carry badge on a whole-cell disc,
+    worked out the way draw_figures places it.
+    """
+    row, col = frame_cell
+    radius = CELL_PIXELS / 2 - 2
+    left, top, right, bottom = carry_badge_box(
+        (col + 0.5) * CELL_PIXELS, (row + 0.5) * CELL_PIXELS, radius
+    )
+    return image[int((top + bottom) / 2), int((left + right) / 2)]
 
 
 # Colours and size
@@ -439,6 +465,77 @@ def test_letters_only_change_the_figure_cells(sample):
     assert (brightness[changed] > 0).all()
 
 
+# The carry badge
+
+
+def test_a_carrying_thief_gets_the_badge(sample):
+    """
+    Test that while the thief carries the painting, its disc has a square in
+    the painting's blue in the top-right corner, and before the steal that
+    spot is the thief's own colour.
+    """
+    position = (5, 5)
+    cell = to_frame(position, SMALL)
+
+    before = frame_of(sample, thief=position, carrying=False)
+    after = frame_of(sample, thief=position, carrying=True)
+
+    assert (badge_pixel(before, cell) == rgb(FIGURES["thief"][1])).all()
+    assert (badge_pixel(after, cell) == rgb(GRID_COLOURS[Tile.PAINTING])).all()
+
+
+def test_the_badge_only_changes_the_thiefs_cell(sample):
+    """
+    Test that carrying only changes pixels in the thief's cell: the hacker,
+    the guard and the rest of the frame look the same, and so does the panel.
+    """
+    positions = dict(thief=(2, 2), hacker=(5, 5), guard=(7, 3))
+
+    plain = frame_of(sample, **positions, letters=True)
+    carrying = frame_of(sample, **positions, letters=True, carrying=True)
+
+    ys, xs = np.nonzero((plain != carrying).any(axis=2))
+    cells = {(int(y) // CELL_PIXELS, int(x) // CELL_PIXELS) for y, x in zip(ys, xs)}
+    assert cells == {to_frame(positions["thief"], SMALL)}
+
+
+def test_the_badge_stays_on_the_thiefs_half_of_a_shared_cell(sample):
+    """
+    Test that when the thief and the hacker share a cell, the badge shrinks
+    with the thief's half-width disc: it changes only the thief's (left) half,
+    covers under a third of the thief's disc (a whole-cell badge would hide
+    most of it), the hacker's half keeps its colour, and the badge is still
+    painted blue.
+    """
+    plain = frame_of(sample, thief=ENTRANCE, hacker=ENTRANCE)
+    carrying = frame_of(sample, thief=ENTRANCE, hacker=ENTRANCE, carrying=True)
+
+    row, col = to_frame(ENTRANCE, SMALL)
+    before = square(plain, (row, col))
+    cell = square(carrying, (row, col))
+    changed = (before != cell).any(axis=2)
+    _, xs = np.nonzero(changed)
+    assert changed.any()
+    assert xs.max() < CELL_PIXELS // 2
+    thief_disc = (before == rgb(FIGURES["thief"][1])).all(axis=2)
+    assert changed.sum() < thief_disc.sum() / 3
+    painting = rgb(GRID_COLOURS[Tile.PAINTING])
+    assert (cell[changed] == painting).all(axis=1).any()
+    hacker = disc_pixel(carrying, (row, col), 0.5, 1.0)
+    assert (hacker == rgb(FIGURES["hacker"][1])).all()
+
+
+def test_an_exited_thief_draws_no_badge(sample):
+    """
+    Test that once the thief has exited with the painting (no position),
+    carrying draws nothing: the frame is the same as with carrying off.
+    """
+    plain = frame_of(sample, thief=None, hacker=(5, 5))
+    carrying = frame_of(sample, thief=None, hacker=(5, 5), carrying=True)
+
+    assert np.array_equal(plain, carrying)
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_figures_line_up_with_the_communicators_grid(seed):
     """
@@ -624,7 +721,8 @@ def test_legend_ends_with_the_guard_sight_outline(sample):
     guard's colour, like the outline on the map.
     """
     image = frame_of(sample)
-    row = len(TILE_NAMES) + len(ZONE_NAMES) + len(FIGURES)
+    # After the tiles, the zones, the figures and the carrying thief.
+    row = len(TILE_NAMES) + len(ZONE_NAMES) + len(FIGURES) + 1
     top = 32 + row * 22
 
     border = image[top + 7, FRAME_WIDTH_PIXELS + 8]
@@ -645,6 +743,35 @@ def test_legend_shows_the_figures(sample):
         row = len(TILE_NAMES) + len(ZONE_NAMES) + i
         pixel = image[32 + row * 22 + 7, FRAME_WIDTH_PIXELS + 10]
         assert (pixel == rgb(colour)).all(), figure
+
+
+def legend_row(image, row):
+    """
+    Return the pixels of one legend row's symbol: the disc's box, from 2
+    above the row's top to 16 below, 6 to 24 right of the panel's edge.
+    """
+    top = 32 + row * 22
+    return image[top - 2 : top + 17, FRAME_WIDTH_PIXELS + 6 : FRAME_WIDTH_PIXELS + 25]
+
+
+def test_legend_shows_the_carrying_thief(sample):
+    """
+    Test that the row after the figures is the thief's disc with the carry
+    badge (the painting's blue), while the plain thief row has no blue. Holds
+    whether or not the thief is carrying on the map.
+    """
+    first_figure = len(TILE_NAMES) + len(ZONE_NAMES)
+    carry_row = first_figure + len(FIGURES)
+    thief, painting = rgb(FIGURES["thief"][1]), rgb(GRID_COLOURS[Tile.PAINTING])
+
+    for carrying in (False, True):
+        image = frame_of(sample, carrying=carrying)
+
+        symbol = legend_row(image, carry_row)
+        assert (symbol == thief).all(axis=2).any()
+        assert (symbol == painting).all(axis=2).any()
+        plain = legend_row(image, first_figure)
+        assert not (plain == painting).all(axis=2).any()
 
 
 # HeistEnv.render
@@ -744,6 +871,27 @@ def test_render_skips_an_agent_that_has_exited(make_env):
     row, col = to_frame(env.grid_map.entrance, offset)
     middle = image[row * CELL_PIXELS + 16, col * CELL_PIXELS + 16]
     assert (middle == rgb(FIGURES["hacker"][1])).all()
+
+
+def test_render_shows_the_badge_after_a_steal(make_env):
+    """
+    Test that render reads the env's carrying flag: with the thief on the
+    painting there is no badge, and after its STEAL the badge is drawn.
+    """
+    env = make_env(render_mode="rgb_array", render_letters=False).unwrapped
+    env.reset(seed=0)
+    env.thief_position = env.grid_map.painting
+    offset = frame_offset(env.grid_map.grid.shape, FRAME)
+    cell = to_frame(env.grid_map.painting, offset)
+
+    assert (badge_pixel(env.render(), cell) == rgb(FIGURES["thief"][1])).all()
+
+    env.step([5, 4, 0])  # thief STEAL, hacker STAY, communicator SILENT
+
+    assert env.thief_carrying_painting
+    assert env.guard.position != env.grid_map.painting
+    painting = rgb(GRID_COLOURS[Tile.PAINTING])
+    assert (badge_pixel(env.render(), cell) == painting).all()
 
 
 # Videos through the codebase (change 10.7)

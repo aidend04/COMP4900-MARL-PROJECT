@@ -59,6 +59,34 @@ SIGHT_LINE_WIDTH = 2
 GRID_LINE_COLOUR = "#D3D3D3"
 GRID_LINE_WIDTH = 1
 
+# Side of the small square drawn on the thief's disc while it carries the
+# painting, as a share of the disc's radius. It is filled with the painting
+# tile's blue. A share and not a fixed size, so the badge shrinks with the
+# half-width disc when the thief shares a cell with the hacker: 10 pixels on a
+# whole-cell disc, 4 on a half one.
+CARRY_BADGE_SHARE = 0.7
+
+
+def carry_badge_box(centre_x: float, centre_y: float, radius: float) -> list[float]:
+    """
+    Return the box of the carry badge on a disc: a square in the top-right
+    corner of the disc's bounding box, CARRY_BADGE_SHARE of the radius on a
+    side. The map's thief and the legend's thief both use this, so the legend
+    shows the badge as it looks on the map.
+
+    Parameters:
+        centre_x: The disc's centre, in pixels from the left of the image.
+        centre_y: The disc's centre, in pixels from the top of the image.
+        radius: The disc's radius, in pixels.
+
+    Returns:
+        [left, top, right, bottom] in pixels, as Pillow's draw.rectangle takes.
+    """
+    side = CARRY_BADGE_SHARE * radius
+    right = centre_x + radius
+    top = centre_y - radius
+    return [right - side, top, right, top + side]
+
 
 def zone_fill(state: AlarmState) -> tuple[int, int, int, int]:
     """
