@@ -1100,7 +1100,8 @@ class HeistEnv(gym.Env):
 
         # Draw the current step. _position_on_grid gives None for an agent that
         # has left the grid, so it isn't drawn. The guard is not a ground agent,
-        # so its position comes from the guard itself.
+        # so its position comes from the guard itself. The carrying flag puts
+        # the steal badge on the thief.
         return render_frame(
             self.grid_map.grid,
             self.alarms,
@@ -1112,4 +1113,5 @@ class HeistEnv(gym.Env):
             self.max_map_size,
             self.render_letters,
             self.guard_sight_radius,
+            thief_carrying=self.thief_carrying_painting,
         )
