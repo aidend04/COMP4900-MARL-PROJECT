@@ -76,6 +76,7 @@ class HeistEnv(gym.Env):
         guard_spawn_min_distance: int,
         guard_sight_radius: int,
         guard_search_pace: Sequence[int],
+        guard_patrol_move_probability: float,
         ground_observation_window: int,
         t_max_cells_multiplier: int,
         t_max_leeway_divisor: int,
@@ -118,6 +119,7 @@ class HeistEnv(gym.Env):
         self.guard_spawn_min_distance = guard_spawn_min_distance
         self.guard_sight_radius = guard_sight_radius
         self.guard_search_pace = tuple(guard_search_pace)
+        self.guard_patrol_move_probability = guard_patrol_move_probability
 
         self.ground_observation_window = ground_observation_window
 
@@ -359,7 +361,9 @@ class HeistEnv(gym.Env):
             self.grid_map,
             self.guard_spawn_min_distance,
         )
-        self.guard = Guard(guard_start, self.guard_search_pace)
+        self.guard = Guard(
+            guard_start, self.guard_search_pace, self.guard_patrol_move_probability
+        )
 
     def _make_communicator_map(self) -> CommunicatorMap:
         """
@@ -1009,12 +1013,14 @@ class HeistEnv(gym.Env):
         The BFS steps the thief and the hacker still have to walk, together.
 
         Both ground agents' routes run to the painting and on to the exit
-        until the steal, then straight to the exit. This pulls the hacker to
-        the painting's alarm zone, where it can hold the alarm. For the thief,
-        who is on the painting when it steals, the route stays continuous at
-        the steal. For the hacker it can only fall at the steal, never rise,
-        since d(x, exit) <= d(x, painting) + d(painting, exit). An agent that
-        has exited counts 0.
+        until the steal, then straight to the exit, and end with the EXIT
+        action itself. The hacker is paid for each step toward the painting's
+        alarm zone, but no more in total than for waiting on the exit: what
+        it earns walking there, it would otherwise get at the steal. For the
+        thief, who is on the painting when it steals, the route stays
+        continuous at the steal. For the hacker it can only fall at the steal,
+        never rise, since d(x, exit) <= d(x, painting) + d(painting, exit). An
+        agent that has exited counts 0.
 
         Returns:
             The thief's route left plus the hacker's.
@@ -1025,22 +1031,32 @@ class HeistEnv(gym.Env):
 
     def _route(self, position: tuple[int, int], exited: bool) -> int:
         """
-        The BFS steps a ground agent still has to walk: to the painting and on
-        to the exit before the steal, straight to the exit after it, and 0
-        once it has exited.
+        The steps a ground agent still has to take: the BFS steps to the
+        painting and on to the exit before the steal, or straight to the exit
+        after it, plus one for the EXIT action; 0 once it has exited.
+
+        EXIT counts as the route's last step so that using it after the steal
+        earns a step's bonus. Without it, an agent on the exit cell would
+        already have a route of 0, and leaving would pay nothing.
 
         Parameters:
             position: The agent's (row, col).
             exited: Whether the agent has used EXIT after the steal.
 
         Returns:
-            The route left, in BFS steps.
+            The route left, in steps.
         """
         if exited:
             return 0
+
+        # The EXIT action, the last step of every route.
+        exit_step = 1
+
         if self.thief_carrying_painting:
-            return int(self.distance_to_exit[position])
-        return int(self.distance_to_painting[position]) + self.painting_to_exit
+            return int(self.distance_to_exit[position]) + exit_step
+        return (
+            int(self.distance_to_painting[position]) + self.painting_to_exit + exit_step
+        )
 
     def _metrics(self, outcome: str) -> dict:
         """

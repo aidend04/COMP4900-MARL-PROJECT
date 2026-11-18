@@ -106,6 +106,13 @@ guard_sight_radius: 1
 # Fixed.
 guard_search_pace: [1, 2]
 
+# Chance each patrol step moves to a random walkable neighbour; otherwise the
+# guard stays on its cell (and still checks its sight). 1 always moves, 0
+# always stays. Searching ignores it: a searching guard always moves at the
+# search pace. At 1 the patrol draws exactly what it did before this key.
+# Tunable: 0 to 1.
+guard_patrol_move_probability: 0.5
+
 # --- Observations --------------------------------------------------------------
 
 # Side length of the square window each ground agent sees (5 means 5x5).
@@ -146,11 +153,11 @@ rewards:
 #   shaping_gamma * Phi(next state) - Phi(current state)
 # to every agent's reward, with
 #   Phi = -shaping_scale * (route left) / (route at the start),
-# where the route is the BFS steps the thief and hacker still have to walk (see
-# HeistEnv._potential). Dividing by the starting route makes the whole route
+# where the route is the BFS steps the thief and hacker still have to walk, plus
+# one each for the EXIT action (see HeistEnv._potential). Dividing by the starting route makes the whole route
 # worth shaping_scale on every map, so Phi runs from -shaping_scale to 0. Phi is
 # not reset to 0 at the end, so a loss keeps the penalty for its unfinished
-# route: over an episode the bonus sums to
+# route: over an episode the discounted bonus sums to
 # gamma^T * Phi(last state) - Phi(first state), at most shaping_scale, and a
 # loss closer to the goal scores better. A win ends at Phi = 0. Tunable; 0 turns
 # it off.
