@@ -219,6 +219,30 @@ class A2CNetwork(nn.Module):
 
         return (value, action_log_probs, dist_entropy, critic_hiddens, actor_hiddens)
 
+    def optimiser_step(self, loss):
+        """
+        Take one optimiser step on the loss and return two numbers for the log
+        (change 10.12): the size of the gradient before clipping, and the size
+        of the change the step made to the parameters. Training is unchanged:
+        the gradient is clipped only when grad_clip is set.
+        """
+        params = [p for group in self.optimizer.param_groups for p in group["params"]]
+        before = [p.detach().clone() for p in params]
+
+        self.optimizer.zero_grad()
+        loss.backward()
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            self.parameters(), self.grad_clip if self.grad_clip else float("inf")
+        )
+        self.optimizer.step()
+
+        # Summed in float64: the changes are tiny next to the parameters, and a
+        # float32 sum over every parameter loses digits.
+        update_norm = torch.sqrt(
+            sum(((p.detach() - b).double() ** 2).sum() for p, b in zip(params, before))
+        )
+        return grad_norm.item(), update_norm.item()
+
     def soft_update(self, t):
         source, target = self.critic, self.target_critic
         for target_param, source_param in zip(target.parameters(), source.parameters()):
@@ -273,11 +297,7 @@ class A2CNetwork(nn.Module):
         value_loss = (value_loss * batch.filled).sum() / batch.filled.sum()
 
         loss = actor_loss + self.value_loss_coef * value_loss
-        self.optimizer.zero_grad()
-        loss.backward()
-        if self.grad_clip:
-            torch.nn.utils.clip_grad_norm_(self.parameters(), self.grad_clip)
-        self.optimizer.step()
+        grad_norm, update_norm = self.optimiser_step(loss)
 
         if (
             self.target_update_interval_or_tau > 1.0
@@ -292,6 +312,8 @@ class A2CNetwork(nn.Module):
             "actor_loss": actor_loss.item(),
             "value_loss": value_loss.item(),
             "entropy": ((entropy * batch.filled).sum() / batch.filled.sum()).item(),
+            "grad_norm": grad_norm,
+            "update_norm": update_norm,
         }
 
 
@@ -389,12 +411,10 @@ class PPONetwork(A2CNetwork):
             loss = actor_loss + self.value_loss_coef * value_loss
 
             # optimisation step
-            self.optimizer.zero_grad()
-            loss.backward()
-            if self.grad_clip:
-                torch.nn.utils.clip_grad_norm_(self.parameters(), self.grad_clip)
-            self.optimizer.step()
+            grad_norm, update_norm = self.optimiser_step(loss)
 
+            metrics["grad_norm"].append(grad_norm)
+            metrics["update_norm"].append(update_norm)
             metrics["loss"].append(loss.item())
             metrics["actor_loss"].append(actor_loss.item())
             metrics["value_loss"].append(value_loss.item())
