@@ -195,7 +195,7 @@ Ground agents see a 5x5 window around themselves, the communicator sees the map 
 | --- | --- |
 | Thief and hacker | A 5x5 window centred on itself, cut by walls using the line-of-sight rule, with channels for wall, floor, exit, painting, alarm zone and its state (Armed or Disabled), the other ground agent and the guard (each only if inside the window); its own (x, y); carrying the painting (thief); holding an alarm (hacker); the message received this step, or none, or dropped; tau |
 | Communicator | The 16x12 padded layout (walls, exit, painting); alarms it has been told about; the guard's last reported position; both ground agents' positions; messages received this step on each line, or none, or dropped; tau |
-| Critics (training only) | The true state: layout; every alarm's position and state; the guard's position and alert queue; both ground agents' positions; whether the painting is carried; whether the hacker is holding; t. Passed through `info` |
+| Critics (training only) | The true state: layout; every alarm's position and state; the guard's position, alert queue and search pace; both ground agents' positions; the communicator's map (the alarms it has been told about and the guard's last reported position); the message each agent receives this step; whether the painting is carried; whether the hacker is holding; t. Passed through `info` |
 
 ### Observation layout
 
@@ -215,11 +215,14 @@ Written out so both sessions build the same tensors.
 2. A scalar vector: tau.
 3. Two message slots, one per line (thief line, then hacker line), each in the same format as the ground agent's slot.
 
-**True state** (critics, `info["state"]`): one flat float32 vector of fixed length, `true_state_size` in `heist_env/observations/critic_obs.py` (1,932 with the default config), in this order:
+**True state** (critics, `info["state"]`): one flat float32 vector of fixed length, `true_state_size` in `heist_env/observations/critic_obs.py` (2,369 with the default config), in this order:
 
-1. 10 grids the size of the 16x12 frame, flattened row by row: `wall` (padding included), `exit`, `painting`, `alarm` (every alarm, the painting's included), `alarm_zone_armed`, `alarm_zone_alert`, `alarm_zone_disabled`, `guard`, `thief`, `hacker`. An agent that has exited is not drawn.
+1. 12 grids the size of the 16x12 frame, flattened row by row: `wall` (padding included), `exit`, `painting`, `alarm` (every alarm, the painting's included), `alarm_zone_armed`, `alarm_zone_alert`, `alarm_zone_disabled`, `guard`, `thief`, `hacker`, `known_alarm`, `guard_last_reported`. An agent that has exited is not drawn. The last two are the communicator's map, which decides what GO_ALARM and GUARD_WARNING carry.
 2. The guard's alert queue, oldest first: `N_max` + 1 slots of (x, y, `present`), positions scaled like every other; unused slots are zero.
-3. `carrying`, `holding`, tau. tau stands in for t, so every value is between 0 and 1.
+3. Four message slots, each in the same format as the ground agent's slot: what the thief, the hacker and the communicator (thief line, then hacker line) receive this step.
+4. `carrying`, `holding`, tau, `guard_pace`. tau stands in for t. `guard_pace` is the cells the guard moves on its next search step, divided by the largest pace (0.5 or 1 with the 1, 2 pace), and 0 while it patrols or with the guard switch off. Every value is between 0 and 1.
+
+The true state holds everything the environment keeps between steps that changes a later step or reward, apart from the guard's random patrol choice. Two things are left to follow from the grids: an agent that has exited (its grid is empty) and the map's `T_max` (from the wall grid). Whether an alarm has already caught the thief on this visit is left out too: inside an Armed or Alert zone the thief has always been caught, and RELEASE clears it for a Disabled zone.
 
 ### What goes in `info`
 
