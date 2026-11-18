@@ -61,8 +61,8 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
 - The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
 - **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
 - Only the thief sets off an alarm. The hacker is invisible to alarms.
-- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. A thief who is inside a zone during its Alert (on the step of a hacker TRIP) still counts as a thief alert, but the guard is not notified a second time. After that it counts as already alerted: no new alert when the zone is Armed again, until the thief leaves and comes back. Each such alert costs -0.25.
-- A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.25 of its own. A thief in that zone on the same step still pays -0.25 (see above), so a TRIP never saves the thief's penalty.
+- The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. A thief who is inside a zone during its Alert (on the step of a hacker TRIP) still counts as a thief alert, but the guard is not notified a second time. After that it counts as already alerted: no new alert when the zone is Armed again, until the thief leaves and comes back. Each such alert costs -0.125.
+- A hacker TRIP inside a zone also alerts the guard. It costs the hacker one step and no -0.125 of its own. A thief in that zone on the same step still pays -0.125 (see above), so a TRIP never saves the thief's penalty.
 - A hacker HACK inside a zone disables that alarm for as long as it keeps choosing HACK. RELEASE re-arms it. There is **no fixed freeze length k**: the hold lasts exactly as long as the hacker holds it.
 
 Alarm states:
@@ -80,7 +80,7 @@ The guard walks at random until an alarm goes off, then runs to each alarm in tu
 - One guard. It is part of the environment, not a learning agent.
 - **Guard switch** (`guard`, default on): off spawns no guard, so nobody can be caught and alerts go unheard. It is the fallback for finding a bug when a smoke run stops learning (see Experiments and metrics). The observation and true-state shapes stay the same: the `guard` and `guard_last_reported` channels and the alert queue stay all zero, and REPORT_GUARD carries no position.
 - **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8); `spawn_guard` in `heist_env/guard.py` picks it. A random training map with no such cell is regenerated (the painting cell is not floor, so the painting-distance rule alone does not guarantee one). On the baseline map, see above.
-- **Patrol**: one cell per step to a random walkable neighbour (the entrance, the painting and alarm cells included); `patrol_step` in `heist_env/guard.py` takes the step. Over a long run it covers every floor cell.
+- **Patrol**: each step the guard picks a random walkable neighbour (the entrance, the painting and alarm cells included), then moves onto it with probability `guard_patrol_move_probability` (0.5) or stays on its cell. A guard that stays still checks its sight. At 1 it moves every step and draws nothing extra from the random number generator. `patrol_step` in `heist_env/guard.py` takes the step. For any probability above 0, it covers every floor cell over a long run. Searching ignores this probability.
 - Hears every alert on the map, at any distance. Cannot hear the radio.
 - **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. When several shortest paths exist, each step takes the first neighbour in `MOVES` order (up, down, left, right) that keeps the path shortest. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached. A cell left over after reaching a queued alarm carries on toward the next one. `search_path` and `search_step` in `heist_env/guard.py` do this.
 - **Queue**: alarms are visited oldest first. An alarm that alerts while it is still queued keeps its place and is not queued again, so the queue holds each alarm at most once (the true state has one queue slot per alarm); once reached, a new alert queues it again at the back. The guard hears alerts at stage 6, before it moves, so it starts searching on the step an alarm goes off. On reaching an alarm with an empty queue, the guard goes back to patrol from that cell on the next step; an alarm that goes off under it is reached without moving. `Guard` in `heist_env/guard.py` keeps the position, queue and pace.
@@ -102,7 +102,7 @@ Action rules and masks:
 
 - A move goes one cell. Moving into a wall or padding cell leaves the agent where it is (this is **not** masked). Both ground agents may stand on the same cell.
 - STEAL: thief only, only on the painting cell, only while not carrying.
-- EXIT: only on the exit cell.
+- EXIT: only on the exit cell, and only once the painting has been stolen, for both ground agents. An agent that follows its mask can therefore never exit early. The hacker has no carrying flag in its observation, so on the exit cell this mask is how it finds out the painting was stolen.
 - HACK to start holding: hacker only, only inside an alarm zone.
 - While holding, the hacker's only actions are HACK (keep holding) and RELEASE. It cannot move or transmit.
 - TRIP: hacker only, only inside an alarm zone, only while not holding.
@@ -195,7 +195,7 @@ Ground agents see a 5x5 window around themselves, the communicator sees the map 
 | --- | --- |
 | Thief and hacker | A 5x5 window centred on itself, cut by walls using the line-of-sight rule, with channels for wall, floor, exit, painting, alarm zone and its state (Armed or Disabled), the other ground agent and the guard (each only if inside the window); its own (x, y); carrying the painting (thief); holding an alarm (hacker); the message received this step, or none, or dropped; tau |
 | Communicator | The 16x12 padded layout (walls, exit, painting); alarms it has been told about; the guard's last reported position; both ground agents' positions; messages received this step on each line, or none, or dropped; tau |
-| Critics (training only) | The true state: layout; every alarm's position and state; the guard's position and alert queue; both ground agents' positions; whether the painting is carried; whether the hacker is holding; t. Passed through `info` |
+| Critics (training only) | The true state: layout; every alarm's position and state; the guard's position, alert queue and search pace; both ground agents' positions; the communicator's map (the alarms it has been told about and the guard's last reported position); the message each agent receives this step; whether the painting is carried; whether the hacker is holding; t. Passed through `info` |
 
 ### Observation layout
 
@@ -215,11 +215,14 @@ Written out so both sessions build the same tensors.
 2. A scalar vector: tau.
 3. Two message slots, one per line (thief line, then hacker line), each in the same format as the ground agent's slot.
 
-**True state** (critics, `info["state"]`): one flat float32 vector of fixed length, `true_state_size` in `heist_env/observations/critic_obs.py` (1,932 with the default config), in this order:
+**True state** (critics, `info["state"]`): one flat float32 vector of fixed length, `true_state_size` in `heist_env/observations/critic_obs.py` (2,369 with the default config), in this order:
 
-1. 10 grids the size of the 16x12 frame, flattened row by row: `wall` (padding included), `exit`, `painting`, `alarm` (every alarm, the painting's included), `alarm_zone_armed`, `alarm_zone_alert`, `alarm_zone_disabled`, `guard`, `thief`, `hacker`. An agent that has exited is not drawn.
+1. 12 grids the size of the 16x12 frame, flattened row by row: `wall` (padding included), `exit`, `painting`, `alarm` (every alarm, the painting's included), `alarm_zone_armed`, `alarm_zone_alert`, `alarm_zone_disabled`, `guard`, `thief`, `hacker`, `known_alarm`, `guard_last_reported`. An agent that has exited is not drawn. The last two are the communicator's map, which decides what GO_ALARM and GUARD_WARNING carry.
 2. The guard's alert queue, oldest first: `N_max` + 1 slots of (x, y, `present`), positions scaled like every other; unused slots are zero.
-3. `carrying`, `holding`, tau. tau stands in for t, so every value is between 0 and 1.
+3. Four message slots, each in the same format as the ground agent's slot: what the thief, the hacker and the communicator (thief line, then hacker line) receive this step.
+4. `carrying`, `holding`, tau, `guard_pace`. tau stands in for t. `guard_pace` is the cells the guard moves on its next search step, divided by the largest pace (0.5 or 1 with the 1, 2 pace), and 0 while it patrols or with the guard switch off. Every value is between 0 and 1.
+
+The true state holds everything the environment keeps between steps that changes a later step or reward, apart from the guard's random patrol choice. Two things are left to follow from the grids: an agent that has exited (its grid is empty) and the map's `T_max` (from the wall grid). Whether an alarm has already caught the thief on this visit is left out too: inside an Armed or Alert zone the thief has always been caught, and RELEASE clears it for a Disabled zone.
 
 ### What goes in `info`
 
@@ -253,31 +256,33 @@ Episode end:
 | Win | The thief has the painting and both ground agents have used EXIT, nobody caught | +1 | Yes |
 | Caught | The guard sees a ground agent | -1 | Yes |
 | Timeout | t reaches `T_max` without a win | -1 | Yes |
-| Early exit | Any ground agent uses EXIT before the painting is stolen | -2 | Yes, at once |
+| Early exit | Any ground agent uses EXIT before the painting is stolen. The mask rules out EXIT before the steal, so this only happens when an action is sent that ignores the mask | -2 | Yes, at once |
 | Safe exit | An agent uses EXIT after the steal | 0 | No: the agent leaves the grid and is safe; the episode goes on until both are out |
 
-Per-step rewards, added on top: -c every step (c = 0.001), -0.25 each time the thief sets off an alarm, +0.5 on the step the thief's STEAL takes the painting (once per episode), and the shaping bonus below. **All three agents get the same reward each step.**
+Per-step rewards, added on top: -c every step (c = 0.001), -0.125 each time the thief sets off an alarm, +0.5 on the step the thief's STEAL takes the painting (once per episode), and the shaping bonus below. **All three agents get the same reward each step.**
 
 ```
-r_t = -c + (-0.25 x alarms the thief set off) + end reward   (the outcomes above)
+r_t = -c + (-0.125 x alarms the thief set off) + end reward   (the outcomes above)
       + 0.5 if the thief stole this step                      (rewards.steal)
-      + shaping_gamma x Phi(s') - Phi(s)                      (reward shaping)
+      + gamma x Phi(s') - Phi(s)                              (reward shaping)
 ```
 
 ### Reward shaping
 
 Without it, random play never reaches the painting, so every episode ends near -1 and there is nothing to learn from. Shaping pays a small bonus for each step of progress along the team's route.
 
-- **Route**: the BFS steps (walls count) a ground agent still has to walk. Before the steal it runs to the painting and on to the exit, d(x, P) + d(P, E); after the steal, straight to the exit, d(x, E); 0 once the agent has used EXIT after the steal (an early exit does not count). The team's route is the thief's plus the hacker's. The hacker's route has the same shape as the thief's, which pulls it to the painting's alarm zone, and at the steal it can only fall, since d(x, E) <= d(x, P) + d(P, E).
-- **Potential**: Phi(s) = -`shaping_scale` x (team's route left) / (team's route at the start). Both agents start on the entrance, so the starting route is 4 x d(E, P) (44 on the baseline map). Dividing by it makes the whole route worth `shaping_scale` on every map: Phi runs from -`shaping_scale` at the start to 0 with both agents out.
-- **Bonus**: each step adds F = `shaping_gamma` x Phi(s') - Phi(s), worked out after stage 8, so it sees the step's moves, steal and exits.
-- **Phi is not reset to 0 on the last step.** A loss keeps the penalty for the route it left unfinished, and a win ends with both agents out, at Phi = 0. Over an episode the bonus sums to `shaping_gamma`^T x Phi(s_T) - Phi(s_0), never more than `shaping_scale`. With the reset (the standard form, which keeps the best strategy unchanged), the bonus sums to the same amount in every episode and cancels out of the advantage once the critic learns it (Wiewiora, 2003); the first shaped run learned nothing. Without it, a loss closer to the goal scores better than one far from it. A win still beats every loss: the best loss (both agents on the exit cell, never using EXIT) earns the same shaping as a win, so the gap is the end reward.
-- **`shaping_gamma` below 1**: standing still then earns (1 - `shaping_gamma`) x |Phi|. At 0.999 and `shaping_scale` 1 that equals the step cost at the start, so idling costs nothing. The baseline runs override it to 1.0 (see Open design questions).
+- **Route**: the steps a ground agent still has to take: the BFS steps (walls count) it has to walk, plus one for the EXIT action. Before the steal it runs to the painting and on to the exit, d(x, P) + d(P, E) + 1; after the steal, straight to the exit, d(x, E) + 1; 0 once the agent has used EXIT after the steal (an early exit does not count). The team's route is the thief's plus the hacker's. The hacker's route has the same shape as the thief's. Each step toward the painting's alarm zone pays the hacker at once, but no more in total than waiting on the exit, which pays the same amount at the steal. At the steal the hacker's route can only fall, since d(x, E) <= d(x, P) + d(P, E).
+- **EXIT is the route's last step**, so using it after the steal earns one step's bonus. Without it, an agent on the exit cell would already have a route of 0, and leaving would pay nothing until the win.
+- **Potential**: Phi(s) = -`shaping_scale` x (team's route left) / (team's route at the start). Both agents start on the entrance, so the starting route is 4 x d(E, P) + 2 (46 on the baseline map). Dividing by it makes the whole route worth `shaping_scale` on every map: Phi runs from -`shaping_scale` at the start to 0 with both agents out.
+- **Bonus**: each step adds F = gamma x Phi(s') - Phi(s), worked out after stage 8, so it sees the step's moves, steal and exits.
+- **gamma is the algorithm's discount.** The environment has no shaping discount of its own: the codebase passes `algorithm.gamma` to `HeistEnv.__init__` as `gamma` (change 10.10, switched on by `pass_gamma` in `configs/env/heist.yaml`), so the two can never differ and there is one number to change. Code that builds the environment outside the codebase (the tests, `heist_env/benchmark.py`) reads it from `configs/algorithm/heist_ia2c.yaml`.
+- **Phi is not reset to 0 on the last step.** A loss keeps the penalty for the route it left unfinished, and a win ends with both agents out, at Phi = 0. Over an episode the discounted bonus sums to gamma^T x Phi(s_T) - Phi(s_0), never more than `shaping_scale`. The plain sum (the `shaping` metric) can be slightly more while gamma is below 1: each step adds (1 - gamma) x |Phi(s')| on top. With the reset (the standard form, which keeps the best strategy unchanged), the bonus sums to the same amount in every episode and cancels out of the advantage once the critic learns it (Wiewiora, 2003); the first shaped run learned nothing. Without it, a loss closer to the goal scores better than one far from it. A win still beats every loss: the best loss (both agents on the exit cell, never using EXIT) is two EXIT steps short of a win's shaping, and the end reward widens the gap.
+- **gamma below 1**: standing still then earns (1 - gamma) x |Phi|. At 0.999 and `shaping_scale` 1 that equals the step cost at the start, so idling costs nothing. Some baseline runs set the shaping discount alone to 1.0 so that standing still earned nothing; that is no longer possible, because the environment now always uses the algorithm's gamma.
 - **Off switches**: `shaping_scale` 0 turns shaping off and `rewards.steal` 0 turns the steal reward off. The step tests use both to check the spec's reward on its own.
 - **Reporting**: the episode's shaping total is in the metrics (`shaping`, CSV `heist/shaping`), so the unshaped return is the return minus it. Report the win rate and the unshaped return, not the shaped return.
 - `_potential`, `_team_route` and `_route` in `heist_env/env.py` do this; `tests/test_reward_shaping.py` tests it.
 
-Two ablations change these rewards (see Experiments and metrics): **no alarm penalty** sets the -0.25 to 0, and **single exit reward** keeps only the +1 for a win and sets every other reward, the step cost, the steal reward and the shaping (`shaping_scale`) to 0.
+Two ablations change these rewards (see Experiments and metrics): **no alarm penalty** sets the -0.125 to 0, and **single exit reward** keeps only the +1 for a win and sets every other reward, the step cost, the steal reward and the shaping (`shaping_scale`) to 0.
 
 Time limit, where N is the number of non-wall cells:
 
@@ -293,7 +298,7 @@ The codebase still needs its own `time_limit` key: `run.py` refuses to start wit
 
 Every number below lives in a Hydra config file, and the code holds none of them. The same values apply to every run and every algorithm. "Fixed" means the value is not tuned; it still lives in config.
 
-The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit`, `time_limit_wrapper` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The last five rows are not environment values: the GRU switch (change 10.2) and the discount belong in the algorithm config, and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
+The environment values are in `configs/env/heist.yaml`, and each row below names its key. Each key in that file except `name`, `time_limit`, `time_limit_wrapper`, `pass_gamma` and `wrappers` reaches `HeistEnv.__init__` as a keyword argument, because the codebase passes every env key it does not use itself to `gym.make`. The environment also gets `gamma`, the algorithm's discount, from the codebase (change 10.10). The last five rows are not environment values: the GRU switch (change 10.2) and the discount belong in the algorithm config, and seeds, evaluation episodes and the t-value belong in the experiment and evaluation configs.
 
 | Setting | Value | Tunable range |
 | --- | --- | --- |
@@ -310,6 +315,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Alarm radius r (`alarm_radius_small`, `alarm_radius_large`, `alarm_radius_max_side`) | 1 (both sides 12 or less), 2 (wider) | Fixed |
 | Guard sight radius (`guard_sight_radius`) | 1 | Fixed |
 | Guard search pace (`guard_search_pace`) | 1, 2, 1, 2 cells per step | Fixed |
+| Chance a patrol step moves rather than stays (`guard_patrol_move_probability`) | 0.5 | 0 (always stays) to 1 (always moves) |
 | Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
 | `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
@@ -320,16 +326,16 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | 0 for the single-exit-reward ablation |
 | Early exit (`rewards.early_exit`) | -2 | 0 for the single-exit-reward ablation |
 | Safe exit (`rewards.safe_exit`) | 0 | — |
-| Thief sets off an alarm (`rewards.alarm_triggered`) | -0.25 | 0 for the no-alarm-penalty and single-exit-reward ablations |
+| Thief sets off an alarm (`rewards.alarm_triggered`) | -0.125 | 0 for the no-alarm-penalty and single-exit-reward ablations |
 | Thief steals the painting (`rewards.steal`) | +0.5, once per episode | 0 turns it off; 0 for the single-exit-reward ablation |
 | Reward-shaping scale (`shaping_scale`) | 1.0: the whole route's worth, on every map | 0 turns shaping off; 0 for the single-exit-reward ablation |
-| Reward-shaping discount (`shaping_gamma`) | 0.999, equal to the algorithm's discount | 1.0 in the baseline runs (see Open design questions) |
+| Pass the algorithm's discount to the environment (`pass_gamma`) | on, so reward shaping uses `algorithm.gamma` (change 10.10); there is no separate shaping discount | Fixed |
 | No-communication switch (`no_communication`) | off | on for its ablation |
 | Full-duplex switch (`full_duplex`) | off | on for its ablation |
 | Guard switch (`guard`) | on | off spawns no guard; shapes stay the same |
 | Letters on the agents in rendered frames (`render_letters`) | on | Drawing only |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
-| Discount gamma (`algorithm.gamma` in `configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`) | 0.999 (the codebase's default is 0.99) | Must equal `shaping_gamma` while that stays below 1 |
+| Discount gamma (`algorithm.gamma` in `configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`) | 0.999 (the codebase's default is 0.99) | Also the reward-shaping discount, passed to the environment |
 | Seeds per configuration | 5 | Fixed |
 | Evaluation episodes per seed per map | 500 | Fixed |
 | t-value for a 95% CI with 5 seeds | 2.776 | Fixed |
@@ -355,6 +361,7 @@ Changes we make inside the codebase:
 | 10.7 | `record_episodes` (A2C and QMIX) saves videos at the environment's `render_fps` instead of the recorder's default 30 |
 | 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
 | 10.9 | `utils/envs.py` accepts a `module:Class` entry in the env `wrappers` list, so the config can add wrappers from `heist_env` |
+| 10.10 | `run.py` and `eval.py` pass `algorithm.gamma` to `make_env`, which hands it to the environment as `gamma` when the env key `pass_gamma` is set (on for Heist, off by default for other environments), so reward shaping always uses the algorithm's discount |
 
 ## Learning approach
 
@@ -431,7 +438,7 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 
 - [ ] Logging: CSV or Weights & Biases
 - [ ] Hyperparameters and the shared tuning budget (the same for both algorithms). The baseline-map runs for 4.3 used entropy coefficient 0.01 and gradient clipping 0.5 as command-line overrides (the configs keep 0.001 and off).
-- [ ] Reward-shaping discount: keep `shaping_gamma` at 0.999 (the config, equal to gamma) or make it 1.0, as the baseline runs did, so standing still earns nothing. 1.0 also means changing the config test that requires it to equal gamma.
+- [x] Reward-shaping discount: it is the algorithm's gamma, always. The `shaping_gamma` key is gone and the codebase passes `algorithm.gamma` to the environment (change 10.10). Setting the shaping discount alone to 1.0, as some baseline runs did, is no longer possible.
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
 - [x] Map selection: only the smoke runs use the baseline map (the first one, and the `guard: false` fallback); the 35 runs train on random maps (see Experiments and metrics)
 - [ ] GUARD_WARNING before any guard has been reported: does it carry no position (like the other messages), or is it masked?

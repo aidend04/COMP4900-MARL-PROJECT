@@ -9,6 +9,21 @@ from marlbase.utils import wrappers as mwrappers
 from marlbase.utils.smaclite_wrapper import SMACliteWrapper
 
 
+def _with_gamma(kwargs, pass_gamma, gamma):
+    # Heist change 10.10: env.pass_gamma hands the algorithm's discount to the
+    # environment as the keyword argument gamma, for an env whose reward
+    # shaping must use the same discount as the algorithm. Off by default, so
+    # other environments are built as before.
+    if not pass_gamma:
+        return kwargs
+    if gamma is None:
+        raise ValueError(
+            "env.pass_gamma is set, but no gamma was given: the algorithm "
+            "config needs a gamma."
+        )
+    return {**kwargs, "gamma": gamma}
+
+
 def _make_parallel_envs(
     name,
     parallel_envs,
@@ -20,8 +35,12 @@ def _make_parallel_envs(
     seed,
     enable_video,
     time_limit_wrapper=True,
+    pass_gamma=False,
+    gamma=None,
     **kwargs,
 ):
+    kwargs = _with_gamma(kwargs, pass_gamma, gamma)
+
     def _env_thunk(seed):
         if "smaclite" in name:
             import smaclite  # noqa
@@ -86,8 +105,11 @@ def _make_env(
     seed,
     enable_video,
     time_limit_wrapper=True,
+    pass_gamma=False,
+    gamma=None,
     **kwargs,
 ):
+    kwargs = _with_gamma(kwargs, pass_gamma, gamma)
     if "smaclite" in name:
         import smaclite  # noqa
 
@@ -133,8 +155,12 @@ def _make_env(
     return env
 
 
-def make_env(seed, enable_video=False, **env_config):
+def make_env(seed, enable_video=False, gamma=None, **env_config):
+    # Heist change 10.10: gamma is the algorithm's discount, from run.py and
+    # eval.py. It only reaches the environment when env.pass_gamma is set.
     env_config = DictConfig(env_config)
     if "parallel_envs" in env_config and env_config.parallel_envs:
-        return _make_parallel_envs(**env_config, enable_video=enable_video, seed=seed)
-    return _make_env(**env_config, enable_video=enable_video, seed=seed)
+        return _make_parallel_envs(
+            **env_config, enable_video=enable_video, seed=seed, gamma=gamma
+        )
+    return _make_env(**env_config, enable_video=enable_video, seed=seed, gamma=gamma)

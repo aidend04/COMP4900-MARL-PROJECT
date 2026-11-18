@@ -274,7 +274,7 @@ class Alarms:
     def trip(self, index: int) -> None:
         """
         TRIP: set off an ARMED alarm on purpose. The guard is notified; the TRIP
-        itself costs no -0.25. A thief in the zone this step still pays it at
+        itself costs no -0.125. A thief in the zone this step still pays it at
         check_thief.
 
         Parameters:
@@ -301,7 +301,7 @@ class Alarms:
         The thief is caught when it is in a zone that is ARMED or ALERT and it
         has not already been caught by that alarm on this visit. An ARMED alarm
         goes off and is queued for the guard. An ALERT alarm (a TRIP this step)
-        is not queued again, but the thief still pays -0.25, so a TRIP cannot
+        is not queued again, but the thief still pays -0.125, so a TRIP cannot
         save the thief's penalty. Only the thief is checked: the hacker sets
         alarms off only through trip.
 
@@ -309,7 +309,7 @@ class Alarms:
             thief_position: (row, col) of the thief, or None once it has exited.
 
         Returns:
-            The number of thief alerts, for -0.25 each.
+            The number of thief alerts, for -0.125 each.
         """
 
         alarms_triggered = 0
@@ -339,7 +339,7 @@ class Alarms:
                     and not self._thief_caught[index]
                 ):
                     # Alarm is ALERT from a TRIP this step. The thief still pays
-                    # -0.25, but the guard was already notified by the TRIP.
+                    # -0.125, but the guard was already notified by the TRIP.
                     self._thief_caught[index] = True
 
                     alarms_triggered += 1

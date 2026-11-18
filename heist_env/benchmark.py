@@ -5,11 +5,14 @@ environment steps run per second.
 
 Two random policies are run and reported apart:
     "uniform": every agent picks uniformly from its valid actions
-        (info["action_mask"]). Both ground agents start on the exit cell, so
-        most episodes end at once with an early exit.
+        (info["action_mask"]).
     "no_early_exit": the same, but neither ground agent picks EXIT before the
-        thief carries the painting. Episodes then run on to a catch, a timeout
-        or (rarely) a win, so the run reaches the rest of the environment.
+        thief carries the painting.
+
+The environment now masks EXIT until the painting is stolen, so the two
+policies play the same episodes: both run on to a catch, a timeout or (rarely)
+a win. Before that mask, "uniform" ended most episodes at once with an early
+exit, since both ground agents start on the exit cell.
 
 Run it from the repo root:
 
@@ -35,7 +38,12 @@ from heist_env.env import HeistEnv
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # The keys the codebase uses itself and does not pass to gym.make.
-CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "wrappers")
+CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "pass_gamma", "wrappers")
+
+# The algorithm config the benchmark reads the discount from. The codebase
+# passes algorithm.gamma to the environment (change 10.10); a run outside the
+# codebase has to pass it itself.
+ALGORITHM_CONFIG_PATH = CONFIG_PATH.parents[1] / "algorithm" / "heist_ia2c.yaml"
 
 # Each policy's name, and whether it may pick EXIT before the steal.
 POLICIES = {"uniform": True, "no_early_exit": False}
@@ -98,6 +106,10 @@ def load_env_kwargs(path: Path = CONFIG_PATH) -> dict:
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     for key in CODEBASE_KEYS:
         config.pop(key)
+
+    # The environment's gamma is the algorithm's discount.
+    algorithm = yaml.safe_load(ALGORITHM_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["gamma"] = algorithm["algorithm"]["gamma"]
     return config
 
 

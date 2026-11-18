@@ -29,6 +29,8 @@ def main(cfg: DictConfig):
         run_config.env,
         enable_video=True,
         seed=cfg.seed,
+        # Heist change 10.10: the run's own discount, as in run.py.
+        gamma=run_config.algorithm.get("gamma"),
     )
 
     torch.set_num_threads(1)

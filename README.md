@@ -109,6 +109,10 @@ episode metrics):
 | uniform | 9,797 | 1,808 | 1,305 | 847 early exit, 151 caught, 2 timeout |
 | no_early_exit | 54,872 | 1,805 | 1,691 | 973 caught, 27 timeout, 1 steal |
 
+These numbers are from before EXIT was masked until the painting is stolen.
+With that mask, "uniform" can no longer exit early, so it now plays the same
+episodes as "no_early_exit" and the "uniform" row above no longer applies.
+
 So the environment runs at about 1,800 steps per second, and 10M environment
 steps take about 1.5 hours before any network cost. The steps and outcomes are
 the same on every run with the same seed; the rates vary by up to about 25% from

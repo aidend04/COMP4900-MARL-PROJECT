@@ -13,6 +13,7 @@ import gymnasium as gym
 import numpy as np
 import pytest
 import yaml
+from limits import ALGORITHM_GAMMA
 from gymnasium import spaces
 from omegaconf import DictConfig, OmegaConf
 
@@ -37,7 +38,9 @@ def codebase_env():
     config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
 
     def make(seed=0):
-        return envs.make_env(seed, **DictConfig({**CODEBASE_DEFAULTS, **config}))
+        return envs.make_env(
+            seed, gamma=ALGORITHM_GAMMA, **DictConfig({**CODEBASE_DEFAULTS, **config})
+        )
 
     return make
 

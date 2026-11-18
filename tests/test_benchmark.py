@@ -232,8 +232,10 @@ def test_run_counts_every_episode(make_env, early_exit):
 
 def test_run_without_early_exit_never_ends_early(make_env):
     """
-    Test that the no_early_exit policy never ends an episode with an early
-    exit, and the uniform one does on the same seed.
+    Test that neither policy ends an episode with an early exit. The
+    environment masks EXIT until the painting is stolen, so the uniform
+    policy, which picks from every valid action, can no longer exit early
+    either.
 
     Parameters:
         make_env: The environment factory.
@@ -242,7 +244,7 @@ def test_run_without_early_exit_never_ends_early(make_env):
     uniform = run_episodes(make_env(), 50, seed=0, early_exit=True)
 
     assert no_early.outcomes["early_exit"] == 0
-    assert uniform.outcomes["early_exit"] > 0
+    assert uniform.outcomes["early_exit"] == 0
 
 
 def test_run_steps_match_the_episode_lengths(make_env):

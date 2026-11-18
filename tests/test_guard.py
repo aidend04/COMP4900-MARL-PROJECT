@@ -308,7 +308,7 @@ def is_step(grid, a, b):
     )
 
 
-def walk(rng, grid, start, steps):
+def walk(rng, grid, start, steps, move_probability=1.0):
     """
     Return the cells a patrolling guard stands on, start first, over steps calls
     to patrol_step.
@@ -318,17 +318,18 @@ def walk(rng, grid, start, steps):
         grid: 2D array of Tile values.
         start: (row, col) of the first cell.
         steps: How many steps to take.
+        move_probability: Passed to every patrol_step.
 
     Returns:
         A list of steps + 1 cells.
     """
     cells = [start]
     for _ in range(steps):
-        cells.append(patrol_step(rng, grid, cells[-1]))
+        cells.append(patrol_step(rng, grid, cells[-1], move_probability))
     return cells
 
 
-def steps_to_cover(rng, grid_map, start):
+def steps_to_cover(rng, grid_map, start, move_probability=1.0):
     """
     Return how many patrol steps from start it takes to stand on every floor cell
     of the map, or None if PATROL_STEPS is not enough.
@@ -337,6 +338,7 @@ def steps_to_cover(rng, grid_map, start):
         rng: The random number generator.
         grid_map: The map.
         start: (row, col) of the guard's first cell.
+        move_probability: Passed to every patrol_step.
 
     Returns:
         The step count, or None.
@@ -345,7 +347,7 @@ def steps_to_cover(rng, grid_map, start):
     seen, position = {start}, start
 
     for step in range(1, PATROL_STEPS + 1):
-        position = patrol_step(rng, grid_map.grid, position)
+        position = patrol_step(rng, grid_map.grid, position, move_probability)
         seen.add(position)
         if floor <= seen:
             return step
@@ -544,6 +546,247 @@ def test_patrol_visits_every_floor_cell_on_generated_maps():
         start = spawn_guard(rng, grid_map, D_MIN)
 
         assert steps_to_cover(rng, grid_map, start) is not None, seed
+
+
+# Patrol move-probability tests
+
+# Steps each move-probability count takes. At p = 0.5 the share of moves has a
+# standard deviation of about 0.008 over this many steps, so MOVE_SHARE_TOLERANCE
+# is about 6 of them. The tests use fixed seeds, so they cannot flake.
+MOVE_SHARE_STEPS = 4000
+MOVE_SHARE_TOLERANCE = 0.05
+
+
+def old_walk(rng, grid, start, steps):
+    """
+    Return the cells of a patrol walk as the guard walked before
+    move_probability existed, worked out here without patrol_step: one
+    rng.integers pick among walkable_neighbours every step, and no other draw.
+
+    Parameters:
+        rng: The random number generator.
+        grid: 2D array of Tile values.
+        start: (row, col) of the first cell.
+        steps: How many steps to take.
+
+    Returns:
+        A list of steps + 1 cells.
+    """
+    cells = [start]
+    for _ in range(steps):
+        neighbours = walkable_neighbours(grid, cells[-1])
+        cells.append(neighbours[rng.integers(0, len(neighbours))])
+    return cells
+
+
+def test_move_probability_defaults_to_always_moving():
+    """
+    Test that patrol_step without move_probability always moves, so every
+    caller from before the option keeps its old patrol.
+    """
+    rng = np.random.default_rng(0)
+    cells = walk(rng, OPEN_GRID, (1, 1), 500)
+
+    assert all(a != b for a, b in zip(cells, cells[1:]))
+
+
+def test_move_probability_1_replays_the_old_walk(baseline):
+    """
+    Test that move_probability 1 gives the same walk as the old patrol and
+    leaves rng in the same state afterwards, so no stay-or-move number is drawn
+    and every later draw (the next episode's map included) is unchanged. Checked
+    on the baseline and 5 generated maps.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    maps = [baseline] + [generate_map(seed, **GEN_KWARGS) for seed in range(5)]
+
+    for seed, grid_map in enumerate(maps):
+        start = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+        new_rng, old_rng = np.random.default_rng(seed), np.random.default_rng(seed)
+
+        new = walk(new_rng, grid_map.grid, start, 500, move_probability=1.0)
+        old = old_walk(old_rng, grid_map.grid, start, 500)
+
+        assert new == old, seed
+        assert new_rng.random() == old_rng.random(), seed
+
+
+def test_move_probability_0_always_stays():
+    """
+    Test that move_probability 0 keeps the guard on its cell for every one of
+    MOVE_SHARE_STEPS steps, and that a numpy-int position still comes back as
+    Python ints.
+    """
+    rng = np.random.default_rng(0)
+    position = tuple(np.argwhere(OPEN_GRID == F)[4])
+
+    for _ in range(MOVE_SHARE_STEPS):
+        step = patrol_step(rng, OPEN_GRID, position, move_probability=0.0)
+        assert step == (1, 1)
+        assert isinstance(step, tuple)
+        assert all(type(value) is int for value in step)
+
+
+@pytest.mark.parametrize("move_probability", [0.1, 0.25, 0.5, 0.75, 0.9])
+def test_share_of_moves_matches_move_probability(move_probability):
+    """
+    Test that the share of patrol steps that move is within
+    MOVE_SHARE_TOLERANCE of move_probability over MOVE_SHARE_STEPS steps, so
+    the weight points the right way (1 = move) and is not ignored.
+
+    Parameters:
+        move_probability: The chance of moving.
+    """
+    rng = np.random.default_rng(0)
+    moves = sum(
+        patrol_step(rng, OPEN_GRID, (1, 1), move_probability) != (1, 1)
+        for _ in range(MOVE_SHARE_STEPS)
+    )
+
+    assert abs(moves / MOVE_SHARE_STEPS - move_probability) < MOVE_SHARE_TOLERANCE
+
+
+def test_moves_still_pick_each_neighbour_evenly():
+    """
+    Test that at move_probability 0.5 the steps that do move still give each
+    of the four neighbours at least 3/4 of its even share, so staying does not
+    replace one particular neighbour.
+    """
+    rng = np.random.default_rng(0)
+    counts = Counter(
+        patrol_step(rng, OPEN_GRID, (1, 1), 0.5) for _ in range(MOVE_SHARE_STEPS)
+    )
+    moves = MOVE_SHARE_STEPS - counts.pop((1, 1))
+
+    assert set(counts) == {(0, 1), (2, 1), (1, 0), (1, 2)}
+    assert all(count >= 0.75 * moves / 4 for count in counts.values())
+
+
+def test_every_step_stays_or_moves_one_cell(baseline):
+    """
+    Test that at move_probability 0.5 every step of a long walk either stays on
+    its cell or moves one cell onto a walkable neighbour, on the baseline, the
+    sample map and 5 generated maps, and that both happen.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    maps = [baseline, sample_map()]
+    maps += [generate_map(seed, **GEN_KWARGS) for seed in range(5)]
+
+    for seed, grid_map in enumerate(maps):
+        rng = np.random.default_rng(seed)
+        start = spawn_guard(rng, grid_map, D_MIN)
+        cells = walk(rng, grid_map.grid, start, 2000, move_probability=0.5)
+        pairs = list(zip(cells, cells[1:]))
+
+        for a, b in pairs:
+            assert a == b or is_step(grid_map.grid, a, b), f"{a} -> {b} on {seed}"
+            assert all(type(value) is int for value in b)
+        assert any(a == b for a, b in pairs), seed
+        assert any(a != b for a, b in pairs), seed
+
+
+def test_same_seed_gives_the_same_walk_with_stays():
+    """
+    Test that at move_probability 0.5 the same seed replays the same walk, even
+    when numpy's global random state changes in between, so the stay-or-move
+    draw also comes only from rng.
+    """
+    for seed in range(5):
+        grid_map = generate_map(seed, **GEN_KWARGS)
+        start = spawn_guard(np.random.default_rng(seed), grid_map, D_MIN)
+        a = walk(np.random.default_rng(seed), grid_map.grid, start, 500, 0.5)
+        np.random.seed(seed + 1)
+        b = walk(np.random.default_rng(seed), grid_map.grid, start, 500, 0.5)
+
+        assert a == b
+
+
+@pytest.mark.parametrize("move_probability", [-0.1, 1.1, 2.0, float("nan")])
+def test_move_probability_outside_0_to_1_raises(move_probability):
+    """
+    Test that a move_probability outside 0 to 1 raises ValueError, even on a
+    cell with neighbours, instead of quietly always moving or always staying.
+    NaN fails every comparison, so a check written as "p < 0 or p > 1" lets it
+    through.
+
+    Parameters:
+        move_probability: A value outside the range.
+    """
+    with pytest.raises(ValueError):
+        patrol_step(np.random.default_rng(0), OPEN_GRID, (1, 1), move_probability)
+
+
+@pytest.mark.parametrize("move_probability", [0.0, 0.5, 1.0])
+def test_boxed_in_guard_raises_whatever_the_move_probability(move_probability):
+    """
+    Test that a guard with no walkable neighbour still raises ValueError when it
+    might stay, so a bad map is never hidden by a low move_probability.
+
+    Parameters:
+        move_probability: The chance of moving.
+    """
+    with pytest.raises(ValueError):
+        patrol_step(np.random.default_rng(0), boxed_in_grid(), (1, 1), move_probability)
+
+
+def test_patrol_with_stays_still_visits_every_floor_cell(baseline):
+    """
+    Test that at move_probability 0.5 the patrol still visits every floor cell
+    of the baseline and the sample map within PATROL_STEPS, 10 seeds each.
+
+    Parameters:
+        baseline: The baseline GridMap object.
+    """
+    for grid_map in [baseline, sample_map()]:
+        for seed in range(10):
+            rng = np.random.default_rng(seed)
+            start = spawn_guard(rng, grid_map, D_MIN)
+
+            assert steps_to_cover(rng, grid_map, start, 0.5) is not None, seed
+
+
+def test_guard_defaults_to_always_moving():
+    """
+    Test that a Guard built without patrol_move_probability stores 1, so every
+    caller from before the option keeps its old patrol.
+    """
+    assert Guard((0, 0), SEARCH_PACE).patrol_move_probability == 1.0
+
+
+def test_patrolling_guard_passes_its_move_probability_on():
+    """
+    Test that a patrolling Guard with patrol_move_probability 0 stays on its
+    cell every step, and returns that cell as the one cell for the sight
+    checks.
+    """
+    guard = Guard((1, 1), SEARCH_PACE, patrol_move_probability=0.0)
+    rng = np.random.default_rng(0)
+
+    for _ in range(100):
+        assert guard.step(rng, OPEN_GRID) == [(1, 1)]
+        assert guard.position == (1, 1)
+
+
+def test_searching_guard_ignores_its_move_probability():
+    """
+    Test that a searching Guard with patrol_move_probability 0 still runs to
+    its alarm at the search pace, cell for cell like one at 1.
+    """
+    stay = Guard((0, 0), SEARCH_PACE, patrol_move_probability=0.0)
+    move = Guard((0, 0), SEARCH_PACE, patrol_move_probability=1.0)
+    stay.hear([(0, 11)])
+    move.hear([(0, 11)])
+
+    while move.searching:
+        assert stay.step(np.random.default_rng(0), CORRIDOR) == move.step(
+            np.random.default_rng(0), CORRIDOR
+        )
+    assert stay.position == (0, 11)
+    assert not stay.searching
 
 
 # Search tests

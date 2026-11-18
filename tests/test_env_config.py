@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from limits import GEN_KWARGS, SEARCH_PACE, SIGHT_RADIUS
+from limits import GEN_KWARGS, PATROL_MOVE_PROBABILITY, SEARCH_PACE, SIGHT_RADIUS
 
 from heist_env.grid_map import load_baseline_map
 from heist_env.map_generator import generate_map
@@ -41,7 +41,8 @@ def test_config_has_every_environment_key(config):
     """
     Test that the config holds every environment value from the spec's
     configuration table, plus the codebase's name, time_limit,
-    time_limit_wrapper and wrappers keys.
+    time_limit_wrapper, pass_gamma and wrappers keys. There is no shaping
+    discount key: the environment gets the algorithm's gamma (change 10.10).
 
     Parameters:
         config: The loaded config.
@@ -50,6 +51,7 @@ def test_config_has_every_environment_key(config):
         "name",
         "time_limit",
         "time_limit_wrapper",
+        "pass_gamma",
         "wrappers",
         "map",
         "min_map_size",
@@ -64,13 +66,13 @@ def test_config_has_every_environment_key(config):
         "guard_spawn_min_distance",
         "guard_sight_radius",
         "guard_search_pace",
+        "guard_patrol_move_probability",
         "ground_observation_window",
         "t_max_cells_multiplier",
         "t_max_leeway_divisor",
         "step_cost",
         "rewards",
         "shaping_scale",
-        "shaping_gamma",
         "no_communication",
         "full_duplex",
         "guard",
@@ -217,6 +219,21 @@ def test_sight_radius_matches_the_config(config):
         config: The loaded config.
     """
     assert SIGHT_RADIUS == config["guard_sight_radius"]
+
+
+def test_patrol_move_probability_matches_the_config(config):
+    """
+    Test that PATROL_MOVE_PROBABILITY in tests/limits.py matches the config's
+    guard_patrol_move_probability, and that the value is a number from 0 to 1.
+
+    Parameters:
+        config: The loaded config.
+    """
+    value = config["guard_patrol_move_probability"]
+
+    assert PATROL_MOVE_PROBABILITY == value
+    assert isinstance(value, (int, float)) and not isinstance(value, bool)
+    assert 0 <= value <= 1
 
 
 def test_being_caught_costs_1(config):

@@ -36,7 +36,7 @@ algorithm:
   grad_clip: False
 
   n_steps: 16
-  gamma: 0.999  # must equal env.shaping_gamma (configs/env/heist.yaml)
+  gamma: 0.999  # also the env's reward-shaping discount (env.pass_gamma)
   entropy_coef: 0.001
   value_loss_coef: 0.5
   use_proper_termination: False

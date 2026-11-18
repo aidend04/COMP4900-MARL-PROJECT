@@ -468,7 +468,7 @@ def test_thief_leaving_and_coming_back_sets_it_off_again():
 def test_trip_sets_it_off_without_a_thief_alert():
     """
     Test that a hacker TRIP gives ALERT and queues the alarm for the guard, but
-    adds nothing to the thief's count (no -0.25).
+    adds nothing to the thief's count (no -0.125).
     """
     alarms = two_alarms()
     alarms.begin_step()
@@ -483,7 +483,7 @@ def test_trip_sets_it_off_without_a_thief_alert():
 def test_thief_entering_during_a_trip_pays_once_without_a_second_notification():
     """
     Test that a thief who walks in during a TRIP's ALERT still counts as a thief
-    alert (-0.25), the guard is not notified a second time, and it is not set
+    alert (-0.125), the guard is not notified a second time, and it is not set
     off again when the alarm is ARMED on the next step.
     """
     alarms = two_alarms()
@@ -501,7 +501,7 @@ def test_thief_entering_during_a_trip_pays_once_without_a_second_notification():
 def test_trip_while_an_alerted_thief_stays_inside_costs_nothing_more():
     """
     Test that a TRIP while the thief is still inside after its own alert adds
-    no second -0.25: the thief was already caught on this visit.
+    no second -0.125: the thief was already caught on this visit.
     """
     alarms = two_alarms()
     alarms.begin_step()

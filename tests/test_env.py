@@ -214,7 +214,7 @@ def test_rewards_read_by_key(env):
     assert env.rewards["timeout"] == -1
     assert env.rewards["early_exit"] == -2
     assert env.rewards["safe_exit"] == 0
-    assert env.rewards["alarm_triggered"] == -0.25
+    assert env.rewards["alarm_triggered"] == -0.125
 
 
 def test_render_mode_defaults_to_none(env_kwargs):
@@ -295,3 +295,38 @@ def test_frame_size_follows_config(env_kwargs):
     env = HeistEnv(**env_kwargs)
 
     assert env.observation_space[Agent.COMMUNICATOR][0].shape == (7, 11, 14)
+
+
+def test_env_builds_its_guard_with_the_config_move_probability(make_env):
+    """
+    Test that guard_patrol_move_probability from the config reaches the Guard
+    the environment builds on reset.
+
+    Parameters:
+        make_env: Factory for environments built from the config.
+    """
+    env = make_env(guard_patrol_move_probability=0.25).unwrapped
+    env.reset(seed=0)
+
+    assert env.guard_patrol_move_probability == 0.25
+    assert env.guard.patrol_move_probability == 0.25
+
+
+def test_guard_that_never_moves_stays_on_its_start_in_the_env(make_env, baseline):
+    """
+    Test that with guard_patrol_move_probability 0 the patrolling guard stays
+    on the baseline map's fixed start for 50 quiet steps, and nobody is caught,
+    since the start is out of sight of the entrance.
+
+    Parameters:
+        make_env: Factory for environments built from the config.
+        baseline: The baseline GridMap object.
+    """
+    env = make_env(map="baseline", guard_patrol_move_probability=0.0)
+    env.reset(seed=0)
+    quiet = (ThiefAction.STAY, HackerAction.STAY, CommunicatorAction.SILENT)
+
+    for _ in range(50):
+        _, _, terminated, truncated, _ = env.step(quiet)
+        assert env.unwrapped.guard.position == baseline.guard_start
+        assert not terminated and not truncated

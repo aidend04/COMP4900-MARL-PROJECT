@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from limits import ALGORITHM_GAMMA
 from omegaconf import DictConfig, OmegaConf
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
@@ -221,7 +222,9 @@ def codebase_env(envs, seed=0):
     """
     config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     defaults = {"clear_info": False, "observe_id": False, "standardise_rewards": False}
-    return envs.make_env(seed, **DictConfig({**defaults, **config}))
+    return envs.make_env(
+        seed, gamma=ALGORITHM_GAMMA, **DictConfig({**defaults, **config})
+    )
 
 
 def test_the_config_adds_the_wrapper(codebase):

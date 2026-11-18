@@ -36,11 +36,15 @@ class Guard:
             alarms (the true state has one queue slot per alarm).
         pace_index: Index into guard_search_pace for the next search step.
         guard_search_pace: Cells per search step, repeated in order.
+        patrol_move_probability: Chance a patrol step moves rather than stays.
         searching: True while the queue holds an alarm, False while patrolling.
     """
 
     def __init__(
-        self, position: tuple[int, int], guard_search_pace: Sequence[int]
+        self,
+        position: tuple[int, int],
+        guard_search_pace: Sequence[int],
+        patrol_move_probability: float = 1.0,
     ) -> None:
         """
         Place the guard on its starting cell, patrolling, with an empty queue.
@@ -48,12 +52,16 @@ class Guard:
         Parameters:
             position: (row, col) of the starting cell, from spawn_guard.
             guard_search_pace: Cells per search step, from the config.
+            patrol_move_probability: Chance each patrol step moves rather than
+                stays, from the config's guard_patrol_move_probability. 1 (the
+                default) always moves. Searching ignores it.
         """
 
         self.position = (int(position[0]), int(position[1]))
         self.queue: deque[tuple[int, int]] = deque()
         self.pace_index = 0
         self.guard_search_pace = tuple(guard_search_pace)
+        self.patrol_move_probability = patrol_move_probability
 
     @property
     def searching(self) -> bool:
@@ -102,7 +110,8 @@ class Guard:
         Returns:
             The cells the guard moved through, in order, as Python ints, for the
             sight checks. The last one is its new position. One cell when
-            patrolling; 0, 1 or 2 with the config pace when searching.
+            patrolling (its own cell when it stays); 0, 1 or 2 with the config
+            pace when searching.
 
         Raises:
             ValueError: If a queued alarm cannot be reached, or a patrolling
@@ -116,7 +125,9 @@ class Guard:
             self.pace_index = next_pace_index
 
         else:
-            moved_cells = [patrol_step(rng, grid, self.position)]
+            moved_cells = [
+                patrol_step(rng, grid, self.position, self.patrol_move_probability)
+            ]
 
         if moved_cells:
             self.position = moved_cells[-1]
@@ -232,35 +243,57 @@ def walkable_neighbours(
 
 
 def patrol_step(
-    rng: np.random.Generator, grid: np.ndarray, position: tuple[int, int]
+    rng: np.random.Generator,
+    grid: np.ndarray,
+    position: tuple[int, int],
+    move_probability: float = 1.0,
 ) -> tuple[int, int]:
     """
-    Move the patrolling guard one cell, to a walkable neighbour picked uniformly
-    at random.
+    Take one patrol step: pick a walkable neighbour uniformly at random, then
+    move onto it with probability move_probability, or stay put otherwise.
 
-    The guard never stays put while patrolling. Every floor cell of a valid map
-    can be reached from the entrance, so over a long run this random walk visits
-    every floor cell.
+    move_probability 1 always moves (the old patrol), and 0 always stays. At 1
+    no stay-or-move number is drawn, so rng gives the same walk, and the same
+    later maps, as before this option existed. For any value above 0, every
+    floor cell of a valid map can be reached from the entrance, so over a long
+    run this random walk visits every floor cell.
 
     Parameters:
         rng: The environment's random number generator.
         grid: 2D array of Tile values.
         position: (row, col) of the guard before the step.
+        move_probability: Chance of moving this step, from 0 to 1, from the
+            config's guard_patrol_move_probability.
 
     Returns:
-        (row, col) of the guard after the step, as Python ints.
+        (row, col) of the guard after the step, as Python ints: the picked
+        neighbour, or position itself when the guard stays.
 
     Raises:
-        ValueError: If position has no walkable neighbour.
+        ValueError: If move_probability is outside 0 to 1, or position has no
+            walkable neighbour.
     """
 
-    cells = walkable_neighbours(grid, position)
+    # Check move_probability is valid
+    if not (0 <= move_probability <= 1):
+        raise ValueError(
+            f"move_probability {move_probability} is outside the range [0, 1]."
+        )
 
-    if len(cells) == 0:
+    # Get walkable neighbours
+    neighbours = walkable_neighbours(grid, position)
+    if len(neighbours) == 0:
         raise ValueError(f"Guard at {position} has no walkable neighbour.")
 
-    index = rng.integers(0, len(cells))
-    return cells[index]
+    # Pick a neighbour uniformly at random
+    next_cell = neighbours[rng.integers(0, len(neighbours))]
+
+    if move_probability < 1.0 and rng.random() >= move_probability:
+        # Stay put
+        return int(position[0]), int(position[1])
+
+    # Move to the picked neighbour
+    return int(next_cell[0]), int(next_cell[1])
 
 
 def search_path(

@@ -278,6 +278,8 @@ def test_the_training_rollout_never_picks_a_masked_action(env_kwargs):
         standardise_rewards=False,
         seed=0,
         enable_video=False,
+        # env_kwargs holds gamma; pass_gamma lets it through (change 10.10).
+        pass_gamma=True,
         **DictConfig(env_kwargs),
     )
     envs = MaskRecorder(vector_envs)
