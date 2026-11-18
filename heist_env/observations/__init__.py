@@ -17,6 +17,7 @@ from heist_env.observations.actor_obs import (
 from heist_env.observations.critic_obs import (
     QUEUE_SLOT,
     STATE_CHANNELS,
+    STATE_MESSAGE_SLOTS,
     STATE_SCALARS,
     true_state,
     true_state_size,
@@ -37,6 +38,7 @@ __all__ = [
     "PAYLOAD",
     "QUEUE_SLOT",
     "STATE_CHANNELS",
+    "STATE_MESSAGE_SLOTS",
     "STATE_SCALARS",
     "communicator_observation",
     "ground_observation",
