@@ -362,6 +362,7 @@ Changes we make inside the codebase:
 | 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
 | 10.9 | `utils/envs.py` accepts a `module:Class` entry in the env `wrappers` list, so the config can add wrappers from `heist_env` |
 | 10.10 | `run.py` and `eval.py` pass `algorithm.gamma` to `make_env`, which hands it to the environment as `gamma` when the env key `pass_gamma` is set (on for Heist, off by default for other environments), so reward shaping always uses the algorithm's discount |
+| 10.11 | The A2C and PPO updates keep the done flag set on every padded step after an episode's end (`dones_after_end` in `utils/utils.py`), so an n-step return never adds the critic's value of a padded step. Heist episodes end before the 432-step buffer is full, and without this the last `n_steps` - 1 returns of every episode were wrong |
 
 ## Learning approach
 

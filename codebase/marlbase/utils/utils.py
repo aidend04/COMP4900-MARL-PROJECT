@@ -35,6 +35,19 @@ def to_onehot(tensor, n_dims):
     return onehot.scatter(-1, tensor.unsqueeze(-1), 1)
 
 
+def dones_after_end(dones):
+    """
+    Keep the done flag set on every step after an episode's end (change 10.11).
+    The rollout buffer marks only the step where an episode ends; the padded
+    steps after it stay False, so an n-step return that reaches past the end
+    would add the critic's value of a padded step. With the flag kept set, the
+    value after the end counts as 0.
+    :param dones: bool tensor of shape (ep_length + 1, batch_size)
+    :return: bool tensor of the same shape
+    """
+    return dones.long().cumsum(dim=0) > 0
+
+
 def compute_nstep_returns(rewards, done, next_values, nsteps, gamma):
     """
     Computed n-step returns

@@ -8,7 +8,11 @@ import torch.nn as nn
 from torch import optim
 
 from marlbase.utils.models import MultiAgentIndependentNetwork, MultiAgentSharedNetwork
-from marlbase.utils.utils import MultiCategorical, compute_nstep_returns
+from marlbase.utils.utils import (
+    MultiCategorical,
+    compute_nstep_returns,
+    dones_after_end,
+)
 from marlbase.utils.standardise_stream import RunningMeanStd
 
 
@@ -237,7 +241,9 @@ class A2CNetwork(nn.Module):
         if self.standardise_returns:
             next_value = next_value * torch.sqrt(self.ret_ms.var) + self.ret_ms.mean
 
-        batch_done = batch.dones.float().unsqueeze(-1).repeat(1, 1, self.n_agents)
+        # Change 10.11: padded steps after an episode's end count as done.
+        ended = dones_after_end(batch.dones)
+        batch_done = ended.float().unsqueeze(-1).repeat(1, 1, self.n_agents)
         returns = compute_nstep_returns(
             batch.rewards, batch_done, next_value, self.n_steps, self.gamma
         )
@@ -325,7 +331,9 @@ class PPONetwork(A2CNetwork):
         if self.standardise_returns:
             next_value = next_value * torch.sqrt(self.ret_ms.var) + self.ret_ms.mean
 
-        batch_done = batch.dones.float().unsqueeze(-1).repeat(1, 1, self.n_agents)
+        # Change 10.11: padded steps after an episode's end count as done.
+        ended = dones_after_end(batch.dones)
+        batch_done = ended.float().unsqueeze(-1).repeat(1, 1, self.n_agents)
         returns = compute_nstep_returns(
             batch.rewards, batch_done, next_value, self.n_steps, self.gamma
         ).detach()
