@@ -33,4 +33,4 @@ SEARCH_PACE = (1, 2)
 SIGHT_RADIUS = 1
 
 # The chance a patrol step moves rather than stays, as in configs/env/heist.yaml.
-PATROL_MOVE_PROBABILITY = 1.0
+PATROL_MOVE_PROBABILITY = 0.5
