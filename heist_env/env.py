@@ -83,7 +83,7 @@ class HeistEnv(gym.Env):
         step_cost: float,
         rewards: Mapping[str, float],
         shaping_scale: float,
-        shaping_gamma: float,
+        gamma: float,
         no_communication: bool,
         full_duplex: bool,
         guard: bool,
@@ -134,9 +134,11 @@ class HeistEnv(gym.Env):
         # Potential-based reward shaping (see _potential). shaping_scale is what
         # the team's whole route is worth on any map: Phi = -shaping_scale *
         # (route left) / (route at the start). 0 turns shaping off.
-        # shaping_gamma must equal the algorithm's discount.
+        # gamma is the algorithm's own discount, which the shaping bonus must
+        # use: the codebase passes algorithm.gamma in (change 10.10), so the
+        # two can never differ.
         self.shaping_scale = shaping_scale
-        self.shaping_gamma = shaping_gamma
+        self.gamma = gamma
 
         self.no_communication = no_communication
         self.full_duplex = full_duplex
@@ -572,7 +574,7 @@ class HeistEnv(gym.Env):
         # unfinished, and ending closer to the goal scores better. A win ends with
         # both agents out, so its Phi is 0 anyway.
         next_potential = self._potential()
-        shaping_bonus = self.shaping_gamma * next_potential - self.potential
+        shaping_bonus = self.gamma * next_potential - self.potential
         self.potential = next_potential
         self.metrics["shaping"] += shaping_bonus
 
@@ -846,7 +848,7 @@ class HeistEnv(gym.Env):
         """
 
         # No guard: nobody is caught. The alarms still alert and the thief
-        # still pays -0.25 (stage 5 does that), but the alerts go unheard.
+        # still pays -0.125 (stage 5 does that), but the alerts go unheard.
         if self.guard is None:
             return False
 
@@ -974,7 +976,7 @@ class HeistEnv(gym.Env):
             end_reward: The reward for ending the episode (win, caught, early
                 exit, timeout).
             shaping_bonus: The reward-shaping term for this step,
-                shaping_gamma * Phi(next state) - Phi(current state). 0 when
+                gamma * Phi(next state) - Phi(current state). 0 when
                 shaping_scale is 0.
             stole: True on the step the thief's STEAL takes the painting, which
                 pays rewards["steal"] once per episode.

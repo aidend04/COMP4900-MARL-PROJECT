@@ -38,7 +38,12 @@ from heist_env.env import HeistEnv
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # The keys the codebase uses itself and does not pass to gym.make.
-CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "wrappers")
+CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "pass_gamma", "wrappers")
+
+# The algorithm config the benchmark reads the discount from. The codebase
+# passes algorithm.gamma to the environment (change 10.10); a run outside the
+# codebase has to pass it itself.
+ALGORITHM_CONFIG_PATH = CONFIG_PATH.parents[1] / "algorithm" / "heist_ia2c.yaml"
 
 # Each policy's name, and whether it may pick EXIT before the steal.
 POLICIES = {"uniform": True, "no_early_exit": False}
@@ -101,6 +106,10 @@ def load_env_kwargs(path: Path = CONFIG_PATH) -> dict:
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     for key in CODEBASE_KEYS:
         config.pop(key)
+
+    # The environment's gamma is the algorithm's discount.
+    algorithm = yaml.safe_load(ALGORITHM_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["gamma"] = algorithm["algorithm"]["gamma"]
     return config
 
 

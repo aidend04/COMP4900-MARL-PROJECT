@@ -3,7 +3,7 @@ from pathlib import Path
 import gymnasium as gym
 import pytest
 import yaml
-from limits import LIMITS
+from limits import ALGORITHM_GAMMA, LIMITS
 from omegaconf import DictConfig
 
 import heist_env  # noqa: F401
@@ -12,7 +12,7 @@ from heist_env.grid_map import load_baseline_map
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 # The keys the codebase uses itself and does not pass to gym.make.
-CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "wrappers")
+CODEBASE_KEYS = ("name", "time_limit", "time_limit_wrapper", "pass_gamma", "wrappers")
 
 
 @pytest.fixture
@@ -27,12 +27,17 @@ def baseline():
 def env_kwargs():
     """
     Fixture for the keyword arguments gym.make passes to HeistEnv: every key in
-    configs/env/heist.yaml except name, time_limit, time_limit_wrapper and
-    wrappers.
+    configs/env/heist.yaml except name, time_limit, time_limit_wrapper,
+    pass_gamma and wrappers, plus gamma, the algorithm's discount, which the
+    codebase passes in.
     """
     config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     for key in CODEBASE_KEYS:
         config.pop(key)
+
+    # The codebase adds the algorithm's discount as gamma (env.pass_gamma,
+    # change 10.10); gym.make on its own needs it passed.
+    config["gamma"] = ALGORITHM_GAMMA
     return config
 
 

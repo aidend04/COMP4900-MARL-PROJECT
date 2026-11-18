@@ -4,8 +4,8 @@
 # Select it with `--config-dir configs +env=heist`. These keys merge into the
 # codebase's `env:` block in default.yaml. The codebase passes every key it does
 # not use itself to `gym.make`, so each one below except `name`, `time_limit`,
-# `time_limit_wrapper` and `wrappers` reaches `HeistEnv.__init__` as a keyword
-# argument.
+# `time_limit_wrapper`, `pass_gamma` and `wrappers` reaches `HeistEnv.__init__`
+# as a keyword argument.
 #
 # Each key says whether it is Tunable (with its range) or Fixed, from the
 # Configuration values table in the requirements doc. Fixed means the value is
@@ -30,6 +30,12 @@ time_limit: 432
 # (change 10.3); time_limit still sizes the rollout buffer.
 # Fixed.
 time_limit_wrapper: false
+
+# Pass the algorithm's discount (algorithm.gamma) to the environment as its
+# gamma argument (change 10.10). Reward shaping uses it, so the shaping
+# discount is always the algorithm's and has no key of its own here.
+# Fixed.
+pass_gamma: true
 
 # Wrappers the codebase puts around the environment, in order.
 # FlattenObservation (the codebase's own, by class name) turns each agent's
@@ -144,14 +150,15 @@ rewards:
   timeout: -1             # t reaches T_max without a win; episode ends
   early_exit: -2          # a ground agent uses EXIT before the steal; ends at once
   safe_exit: 0            # an agent uses EXIT after the steal; episode goes on
-  alarm_triggered: -0.25  # each alert the thief sets off (added on top)
+  alarm_triggered: -0.125  # each alert the thief sets off (added on top)
   # The thief's STEAL takes the painting (once per episode, added on top).
   # Tunable; 0 turns it off.
   steal: 0.5
 
 # Reward shaping toward the goal. Each step adds
-#   shaping_gamma * Phi(next state) - Phi(current state)
-# to every agent's reward, with
+#   gamma * Phi(next state) - Phi(current state)
+# to every agent's reward, where gamma is the algorithm's discount
+# (algorithm.gamma, passed in through pass_gamma above), with
 #   Phi = -shaping_scale * (route left) / (route at the start),
 # where the route is the BFS steps the thief and hacker still have to walk, plus
 # one each for the EXIT action (see HeistEnv._potential). Dividing by the starting route makes the whole route
@@ -162,8 +169,6 @@ rewards:
 # loss closer to the goal scores better. A win ends at Phi = 0. Tunable; 0 turns
 # it off.
 shaping_scale: 1.0
-# Must equal algorithm.gamma in configs/algorithm/heist_*.yaml.
-shaping_gamma: 0.999
 
 # --- Ablation switches ---------------------------------------------------------
 
@@ -177,7 +182,7 @@ no_communication: false
 full_duplex: false
 
 # Spawn the scripted guard. Off: no guard, nobody is caught, alerts go unheard
-# (they still cost -0.25). The guard channel, guard_last_reported and the alert
+# (they still cost -0.125). The guard channel, guard_last_reported and the alert
 # queue stay all zero, so every shape is the same. REPORT_GUARD and
 # GUARD_WARNING stay legal and carry no position. The map rules are unchanged,
 # so random maps come from the same distribution. They don't come in the same

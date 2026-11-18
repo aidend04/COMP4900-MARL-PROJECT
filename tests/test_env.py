@@ -214,7 +214,7 @@ def test_rewards_read_by_key(env):
     assert env.rewards["timeout"] == -1
     assert env.rewards["early_exit"] == -2
     assert env.rewards["safe_exit"] == 0
-    assert env.rewards["alarm_triggered"] == -0.25
+    assert env.rewards["alarm_triggered"] == -0.125
 
 
 def test_render_mode_defaults_to_none(env_kwargs):

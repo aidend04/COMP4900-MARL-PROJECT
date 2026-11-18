@@ -7,6 +7,12 @@ such as the README's LBF smoke run, keep the wrapper. env.time_limit stays in
 the config, because run.py asserts it is set and the algorithm uses it as the
 rollout buffer length.
 
+The last section tests change 10.10 with the same fixtures: run.py and eval.py
+pass algorithm.gamma to make_env, which hands it to the environment as gamma
+when env.pass_gamma is set (true in configs/env/heist.yaml, False in the
+codebase's default.yaml), so reward shaping always uses the algorithm's
+discount.
+
 The tests need torch, hydra and the codebase (marlbase) installed. They are
 skipped where those are missing, so the rest of the suite runs without them.
 """
@@ -242,10 +248,11 @@ def test_a_config_without_the_switch_keeps_the_wrapper():
     time_limit_wrapper key, such as a run's config.yaml saved before the key
     existed, as the codebase did before change 10.3.
     """
-    config = OmegaConf.to_container(compose("env.map=baseline").env)
+    cfg = compose("env.map=baseline")
+    config = OmegaConf.to_container(cfg.env)
     for key in ("_target_", "parallel_envs", "time_limit_wrapper"):
         config.pop(key)
-    env = envs.make_env(seed=0, **config)
+    env = envs.make_env(seed=0, gamma=cfg.algorithm.gamma, **config)
 
     assert gym.wrappers.TimeLimit in wrapper_chain(env)
     env.close()
@@ -331,3 +338,98 @@ def test_eval_builds_its_env_from_the_saved_switch(monkeypatch, tmp_path):
     assert "time_limit" not in env_calls[0]
     assert env_calls[0]["config"]["time_limit_wrapper"] is False
     assert env_calls[0]["config"]["time_limit"] == 432
+
+
+# --- Change 10.10: the algorithm's gamma reaches the environment -----------------
+
+
+def test_run_passes_the_algorithms_gamma_to_both_envs(run_main):
+    """
+    Test that run.main passes algorithm.gamma to the training and the
+    evaluation environment, and that the Heist config asks for it.
+    """
+    cfg = compose()
+    env_calls, _ = run_main(cfg)
+
+    assert len(env_calls) == 2
+    for call in env_calls:
+        assert call["gamma"] == cfg.algorithm.gamma
+        assert call["config"]["pass_gamma"] is True
+        assert "shaping_gamma" not in call["config"]
+
+
+@pytest.mark.parametrize("gamma", [0.9, 1.0])
+def test_the_built_env_shapes_with_the_algorithms_gamma(run_main, gamma):
+    """
+    Test the change end to end: whatever algorithm.gamma is set to, the Heist
+    environment run.main builds uses that value as its shaping discount.
+    """
+    env = build_like_run(run_main, "env.map=baseline", f"algorithm.gamma={gamma}")
+
+    assert env.unwrapped.gamma == gamma
+    env.close()
+
+
+def test_the_vector_env_gets_the_algorithms_gamma(run_main):
+    """
+    Test that the training environment (the parallel vector env) gets the
+    algorithm's gamma in every copy.
+    """
+    env_calls, _ = run_main(
+        compose("env.map=baseline", "env.parallel_envs=2", "algorithm.gamma=0.9")
+    )
+    train_call = env_calls[0]
+    config = train_call.pop("config")
+    config.pop("_target_")
+    vector = envs.make_env(**{**config, **train_call})
+
+    try:
+        assert vector.get_attr("gamma") == (0.9, 0.9)
+    finally:
+        vector.close()
+
+
+def test_other_envs_are_not_given_gamma(run_main):
+    """
+    Test that a non-Heist run keeps the codebase's default pass_gamma (False),
+    so make_env does not hand its environment a gamma argument it would not
+    accept.
+    """
+    cfg = compose(f"env.name={LBF_NAME}", f"env.time_limit={LBF_LIMIT}", heist=False)
+    env_calls, _ = run_main(cfg)
+
+    for call in env_calls:
+        assert call["config"]["pass_gamma"] is False
+    assert envs._with_gamma({"sight": 2}, False, cfg.algorithm.gamma) == {"sight": 2}
+
+
+def test_pass_gamma_without_a_gamma_is_rejected():
+    """
+    Test that asking for gamma when the algorithm config has none raises a
+    clear error, not a missing-argument error from deep inside gym.make.
+    """
+    with pytest.raises(ValueError, match="pass_gamma"):
+        envs._with_gamma({}, True, None)
+
+
+def test_eval_passes_the_saved_runs_gamma(monkeypatch, tmp_path):
+    """
+    Test that eval.py, which rebuilds the environment from a run's saved
+    config.yaml, passes that run's own algorithm.gamma to it.
+    """
+    run_cfg = compose("algorithm.gamma=0.9")
+    OmegaConf.save(run_cfg, tmp_path / "config.yaml")
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "checkpoints" / "model_s0.pt").touch()
+
+    env_calls = []
+
+    def fake_call(config, *args, **kwargs):
+        if "_target_" in config and config._target_ == run_cfg.env._target_:
+            env_calls.append(kwargs)
+
+    monkeypatch.setattr(hydra.utils, "call", fake_call)
+    marl_eval.main(OmegaConf.create({"path": str(tmp_path), "seed": 0, "load_step": 0}))
+
+    assert len(env_calls) == 1
+    assert env_calls[0]["gamma"] == 0.9

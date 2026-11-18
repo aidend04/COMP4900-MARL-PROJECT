@@ -221,7 +221,7 @@ def hacker_alarm_action(
         - RELEASE: only while holding. It re-arms the held alarm.
         - TRIP: only inside an alarm zone and only while not holding. It sets
           that alarm off on purpose and notifies the guard. It costs the hacker
-          its action for the step and no -0.25.
+          its action for the step and no -0.125.
         - Any other action does nothing here.
 
     The freeze is not handled here: while holding, the masks leave only HACK
