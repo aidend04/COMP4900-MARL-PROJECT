@@ -274,21 +274,26 @@ def patrol_step(
             walkable neighbour.
     """
 
-    # TODO (Ethan, guard stay-or-move card):
-    #   1. Raise ValueError unless 0 <= move_probability <= 1. Check it before
-    #      anything else, so a bad config fails on the first patrol step even on
-    #      a cell with neighbours.
-    #   2. Keep the existing neighbour check: walkable_neighbours, and raise
-    #      ValueError if the list is empty (whatever move_probability is).
-    #   3. Pick the neighbour exactly as before: rng.integers(0, len(cells))
-    #      (the high end is excluded). Keep this draw first, so at 1 the stream
-    #      of draws is unchanged.
-    #   4. Only when move_probability < 1, draw rng.random() (in [0, 1)) and
-    #      stay when it is >= move_probability. 0 then always stays, since
-    #      rng.random() >= 0 every time. At 1, skip the draw entirely.
-    #   5. Return the neighbour when moving. When staying, return position as a
-    #      tuple of Python ints, since callers may pass numpy ints.
-    raise NotImplementedError
+    # Check move_probability is valid
+    if not (0 <= move_probability <= 1):
+        raise ValueError(
+            f"move_probability {move_probability} is outside the range [0, 1]."
+        )
+
+    # Get walkable neighbours
+    neighbours = walkable_neighbours(grid, position)
+    if len(neighbours) == 0:
+        raise ValueError(f"Guard at {position} has no walkable neighbour.")
+
+    # Pick a neighbour uniformly at random
+    next_cell = neighbours[rng.integers(0, len(neighbours))]
+
+    if move_probability < 1.0 and rng.random() >= move_probability:
+        # Stay put
+        return int(position[0]), int(position[1])
+
+    # Move to the picked neighbour
+    return int(next_cell[0]), int(next_cell[1])
 
 
 def search_path(
