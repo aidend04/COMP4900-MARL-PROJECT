@@ -40,6 +40,7 @@ from heist_env.render.map_layer import (
 )
 from heist_env.render.panel import draw_panel
 from heist_env.render.style import (
+    CARRY_BADGE_SHARE,
     CELL_PIXELS,
     FIGURES,
     GRID_LINE_COLOUR,
@@ -48,11 +49,13 @@ from heist_env.render.style import (
     SIGHT_LINE_WIDTH,
     ZONE_NAMES,
     ZONE_SHADES,
+    carry_badge_box,
     image_size,
     zone_fill,
 )
 
 __all__ = [
+    "CARRY_BADGE_SHARE",
     "CELL_PIXELS",
     "FIGURES",
     "GRID_LINE_COLOUR",
@@ -61,6 +64,7 @@ __all__ = [
     "SIGHT_LINE_WIDTH",
     "ZONE_NAMES",
     "ZONE_SHADES",
+    "carry_badge_box",
     "draw_figures",
     "draw_grid",
     "draw_grid_lines",

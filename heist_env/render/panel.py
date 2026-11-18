@@ -4,7 +4,13 @@ Drawing the panel right of the frame: the timer and the legend.
 
 from PIL import ImageDraw, ImageFont
 
-from heist_env.render.style import FIGURES, SIGHT_LINE_WIDTH, ZONE_NAMES, zone_fill
+from heist_env.render.style import (
+    FIGURES,
+    SIGHT_LINE_WIDTH,
+    ZONE_NAMES,
+    carry_badge_box,
+    zone_fill,
+)
 from heist_env.tiles import GRID_COLOURS, TILE_NAMES, Tile
 
 # Top of the legend's first row, and the distance between rows, in pixels.
@@ -23,7 +29,8 @@ def draw_panel(
     (card "Display a Timer"), then the legend (card "Map Legend"): a colour
     square and label for each tile type in TILE_NAMES and each zone state in
     ZONE_NAMES, then a lettered disc for the thief, the hacker and the guard,
-    and last an outlined square for the guard's sight.
+    then the thief's disc with the carry badge, and last an outlined square
+    for the guard's sight.
 
     Parameters:
         draw: A Pillow ImageDraw on the whole image, made in "RGBA" mode so
@@ -68,12 +75,28 @@ def draw_panel(
 
     # The thief, hacker and guard: a small disc in each one's colour with its
     # letter, drawn like the figures on the map, and its name.
-    for figure, (letter, colour) in FIGURES.items():
+    def disc(row: int, letter: str, colour: str) -> None:
         y = row_top(row)
         draw.ellipse([left + 6, y - 2, left + 24, y + 16], fill=colour)
         draw.text((left + 15, y + 7), letter, fill="white", anchor="mm", font=font)
+
+    for figure, (letter, colour) in FIGURES.items():
+        disc(row, letter, colour)
         label(row, figure.capitalize())
         row += 1
+
+    # The thief carrying the painting: its disc with the carry badge, drawn by
+    # the same carry_badge_box as on the map. The disc above has its centre at
+    # (left + 15, y + 7) and a radius of 9.
+    letter, colour = FIGURES["thief"]
+    disc(row, letter, colour)
+    draw.rectangle(
+        carry_badge_box(left + 15, row_top(row) + 7, 9),
+        fill=GRID_COLOURS[Tile.PAINTING],
+        outline="black",
+    )
+    label(row, "Thief + painting")
+    row += 1
 
     # Last, the guard's sight: an empty square with an outline like the one
     # drawn around the seen cells on the map.

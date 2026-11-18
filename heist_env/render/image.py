@@ -33,6 +33,7 @@ def render_frame(
     max_map_size: Sequence[int],
     show_letters: bool,
     guard_sight_radius: int,
+    thief_carrying: bool = False,
 ) -> np.ndarray:
     """
     Draw one whole image: the tiles, the zones by state, the guard's sight,
@@ -51,6 +52,9 @@ def render_frame(
             (render_letters in the config).
         guard_sight_radius: The guard's sight radius r, from the config, for
             the outline of the cells it sees.
+        thief_carrying: Whether the thief carries the painting, which draws
+            the carry badge on its disc. Last and False by default, so calls
+            from before the steal badge still work.
 
     Returns:
         A uint8 array of shape image_size(max_map_size) + (3,).
@@ -92,7 +96,7 @@ def render_frame(
         "hacker": hacker_position,
         "guard": guard_position,
     }
-    draw_figures(draw, positions, offset, show_letters)
+    draw_figures(draw, positions, offset, show_letters, thief_carrying=thief_carrying)
     left = max_map_size[0] * CELL_PIXELS
     draw_panel(draw, left, t, t_max)
 

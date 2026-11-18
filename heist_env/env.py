@@ -76,6 +76,7 @@ class HeistEnv(gym.Env):
         guard_spawn_min_distance: int,
         guard_sight_radius: int,
         guard_search_pace: Sequence[int],
+        guard_patrol_move_probability: float,
         ground_observation_window: int,
         t_max_cells_multiplier: int,
         t_max_leeway_divisor: int,
@@ -118,6 +119,7 @@ class HeistEnv(gym.Env):
         self.guard_spawn_min_distance = guard_spawn_min_distance
         self.guard_sight_radius = guard_sight_radius
         self.guard_search_pace = tuple(guard_search_pace)
+        self.guard_patrol_move_probability = guard_patrol_move_probability
 
         self.ground_observation_window = ground_observation_window
 
@@ -359,7 +361,9 @@ class HeistEnv(gym.Env):
             self.grid_map,
             self.guard_spawn_min_distance,
         )
-        self.guard = Guard(guard_start, self.guard_search_pace)
+        self.guard = Guard(
+            guard_start, self.guard_search_pace, self.guard_patrol_move_probability
+        )
 
     def _make_communicator_map(self) -> CommunicatorMap:
         """
@@ -1112,7 +1116,8 @@ class HeistEnv(gym.Env):
 
         # Draw the current step. _position_on_grid gives None for an agent that
         # has left the grid, so it isn't drawn. The guard is not a ground agent,
-        # so its position comes from the guard itself.
+        # so its position comes from the guard itself. The carrying flag puts
+        # the steal badge on the thief.
         return render_frame(
             self.grid_map.grid,
             self.alarms,
@@ -1124,4 +1129,5 @@ class HeistEnv(gym.Env):
             self.max_map_size,
             self.render_letters,
             self.guard_sight_radius,
+            thief_carrying=self.thief_carrying_painting,
         )

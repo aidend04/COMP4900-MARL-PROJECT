@@ -17,9 +17,10 @@ from heist_env.render.style import (
     GRID_LINE_COLOUR,
     GRID_LINE_WIDTH,
     SIGHT_LINE_WIDTH,
+    carry_badge_box,
     zone_fill,
 )
-from heist_env.tiles import GRID_COLOURS
+from heist_env.tiles import GRID_COLOURS, Tile
 
 
 def draw_grid(
@@ -200,11 +201,16 @@ def draw_figures(
     offset: Sequence[int],
     show_letters: bool,
     cell_pixels: int = CELL_PIXELS,
+    thief_carrying: bool = False,
 ) -> None:
     """
     Draw the thief, the hacker and the guard as discs in their cells, each with
     its letter from FIGURES when show_letters is on (card "Agent Lettering").
     A figure whose position is None (an agent that has exited) is not drawn.
+
+    While the thief carries the painting, its disc gets a small square in the
+    painting's blue in its top-right corner (carry_badge_box), so a video shows
+    when the steal happened.
 
     When the thief and the hacker share a cell (they both start on the
     entrance), each gets a half-width disc, the thief on the left and the
@@ -217,6 +223,8 @@ def draw_figures(
         offset: (row offset, col offset) of the map in the frame.
         show_letters: Whether to write T, H and G on the discs.
         cell_pixels: Side of one cell, in pixels.
+        thief_carrying: Whether the thief carries the painting, which adds
+            the badge to its disc.
     """
     font = ImageFont.load_default()
 
@@ -252,6 +260,16 @@ def draw_figures(
             centre_y + radius,
         )
         draw.ellipse(box, fill=colour)
+
+        # While the thief carries the painting, a small blue square in the
+        # top-right corner of its disc. Drawn before the letter, so the letter
+        # stays on top where they touch on a half-width disc.
+        if figure == "thief" and thief_carrying:
+            draw.rectangle(
+                carry_badge_box(centre_x, centre_y, radius),
+                fill=GRID_COLOURS[Tile.PAINTING],
+                outline="black",
+            )
 
         # Write T, H or G in the middle of the disc, unless letters are
         # turned off. anchor="mm" centres the text on that point.
