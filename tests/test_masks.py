@@ -110,15 +110,47 @@ def test_steal_only_for_the_thief_on_the_painting_while_not_carrying():
     ]
 
 
-def test_exit_only_on_the_exit_cell():
+def test_exit_only_on_the_exit_cell_after_the_steal():
     """
-    Test that EXIT is valid only on the exit cell, for both ground agents.
+    Test that EXIT is valid only on the exit cell and only once the painting
+    has been stolen, for both ground agents.
     """
-    thief, hacker, _ = masks()
+    on_exit = dict(thief_position=EXIT, hacker_position=EXIT)
+
+    # Off the exit cell: never, before or after the steal.
+    for carrying in (False, True):
+        thief, hacker, _ = masks(carrying=carrying)
+        assert not thief[ThiefAction.EXIT] and not hacker[HackerAction.EXIT]
+
+    # On the exit cell before the steal (where both agents start): masked.
+    thief, hacker, _ = masks(**on_exit)
     assert not thief[ThiefAction.EXIT] and not hacker[HackerAction.EXIT]
 
-    thief, hacker, _ = masks(thief_position=EXIT, hacker_position=EXIT)
+    # On the exit cell after the steal: valid.
+    thief, hacker, _ = masks(**on_exit, carrying=True)
     assert thief[ThiefAction.EXIT] and hacker[HackerAction.EXIT]
+
+
+def test_each_agent_needs_its_own_cell_to_exit():
+    """
+    Test that after the steal each agent's EXIT follows its own position: the
+    one on the exit cell can leave, the other cannot.
+    """
+    thief, hacker, _ = masks(thief_position=EXIT, carrying=True)
+    assert thief[ThiefAction.EXIT] and not hacker[HackerAction.EXIT]
+
+    thief, hacker, _ = masks(hacker_position=EXIT, carrying=True)
+    assert not thief[ThiefAction.EXIT] and hacker[HackerAction.EXIT]
+
+
+def test_the_hacker_can_exit_after_the_thief_has_left():
+    """
+    Test that once the thief has exited with the painting (carrying stays
+    True), the hacker on the exit cell can still use EXIT.
+    """
+    _, hacker, _ = masks(hacker_position=EXIT, carrying=True, thief_exited=True)
+
+    assert hacker[HackerAction.EXIT]
 
 
 def test_hack_and_trip_only_inside_an_alarm_zone():
