@@ -42,6 +42,9 @@ algorithm:
   use_proper_termination: False
   standardise_returns: False
 
+  num_epochs: 4
+  ppo_clip: 0.2
+
   target_update_interval_or_tau: 200
 
   # Run length and outputs for every Heist training run. 30M environment steps

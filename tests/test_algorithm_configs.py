@@ -11,7 +11,8 @@ The MAPPO config, the first backup (see Learning approach in CLAUDE.md), takes
 MAA2C's place if the backup gate triggers, so it must match MAA2C outside the
 algorithm itself: the same actors, critic, hyperparameters and budget, with
 only the network class changed and PPO's own two settings (epochs and clip)
-added from the codebase's mappo.yaml.
+added. Our file sets every option the codebase's mappo.yaml sets, with our
+values, so no MAPPO setting comes from the codebase by default.
 
 The tests need hydra and the codebase (marlbase) installed. They are skipped
 where those are missing, so the rest of the suite runs without them.
@@ -181,11 +182,11 @@ def test_the_composed_mappo_config_differs_from_maa2c_only_in_the_algorithm():
     assert mappo["algorithm.ppo_clip"] == 0.2
 
 
-def test_a_diff_of_the_maa2c_and_mappo_files_shows_only_three_lines():
+def test_a_diff_of_the_maa2c_and_mappo_files_shows_only_the_ppo_lines():
     """
-    Test that heist_mappo.yaml is heist_maa2c.yaml with three lines changed:
-    the codebase base it starts from, the run's name and the network class.
-    PPO's own settings come from the base, not from our file.
+    Test that heist_mappo.yaml is heist_maa2c.yaml with three lines changed
+    (the codebase base it starts from, the run's name and the network class)
+    and PPO's two settings added.
     """
     changed = changed_lines(
         ALGORITHMS / "heist_maa2c.yaml", ALGORITHMS / "heist_mappo.yaml"
@@ -199,8 +200,29 @@ def test_a_diff_of_the_maa2c_and_mappo_files_shows_only_three_lines():
             'name: "heist_mappo"',
             "_target_: ac.model.A2CNetwork",
             "_target_: ac.model.PPONetwork",
+            "",
+            "num_epochs: 4",
+            "ppo_clip: 0.2",
         ]
     )
+
+
+def test_our_mappo_file_sets_every_option_of_the_codebase_mappo():
+    """
+    Test that heist_mappo.yaml, read on its own, sets every option the
+    codebase's mappo.yaml sets, so each MAPPO value is ours and none falls
+    back to the codebase's default.
+    """
+    ours = flatten(
+        OmegaConf.to_container(OmegaConf.load(ALGORITHMS / "heist_mappo.yaml"))
+    )
+    codebase = flatten(
+        OmegaConf.to_container(
+            OmegaConf.load(CODEBASE_CONFIGS / "algorithm" / "mappo.yaml")
+        )
+    )
+
+    assert codebase.keys() - ours.keys() == set()
 
 
 @pytest.mark.parametrize("algorithm", ["heist_ia2c", "heist_maa2c", "heist_mappo"])
