@@ -7,6 +7,12 @@ only the critic's input changed.
 Any value tuned later (card 5.4) has to go into both files, or these tests
 fail.
 
+The MAPPO config, the first backup (see Learning approach in CLAUDE.md), takes
+MAA2C's place if the backup gate triggers, so it must match MAA2C outside the
+algorithm itself: the same actors, critic, hyperparameters and budget, with
+only the network class changed and PPO's own two settings (epochs and clip)
+added from the codebase's mappo.yaml.
+
 The tests need hydra and the codebase (marlbase) installed. They are skipped
 where those are missing, so the rest of the suite runs without them.
 """
@@ -26,6 +32,10 @@ ALGORITHMS = OUR_CONFIGS / "algorithm"
 
 # The one setting that should differ, and its value in each config.
 CRITIC_KEY = "algorithm.model.critic.centralised"
+
+# The setting MAPPO changes from MAA2C, and the PPO-only settings it adds.
+NETWORK_KEY = "algorithm.model._target_"
+PPO_KEYS = {"algorithm.num_epochs", "algorithm.ppo_clip"}
 
 
 def compose(algorithm):
@@ -151,7 +161,49 @@ def test_the_codebase_bases_differ_only_in_the_critic():
     )
 
 
-@pytest.mark.parametrize("algorithm", ["heist_ia2c", "heist_maa2c"])
+def test_the_composed_mappo_config_differs_from_maa2c_only_in_the_algorithm():
+    """
+    Test that, with the run's name set aside, the composed MAPPO config matches
+    MAA2C's everywhere except the network class, and adds only PPO's epochs and
+    clip, at the codebase's values, so MAPPO can take MAA2C's place in the runs
+    without changing anything else.
+    """
+    maa2c = flat_config("heist_maa2c")
+    mappo = flat_config("heist_mappo")
+
+    assert mappo.keys() - maa2c.keys() == PPO_KEYS
+    assert maa2c.keys() - mappo.keys() == set()
+    differing = {key for key in maa2c if maa2c[key] != mappo[key]}
+    assert differing == {NETWORK_KEY}
+    assert maa2c[NETWORK_KEY] == "ac.model.A2CNetwork"
+    assert mappo[NETWORK_KEY] == "ac.model.PPONetwork"
+    assert mappo["algorithm.num_epochs"] == 4
+    assert mappo["algorithm.ppo_clip"] == 0.2
+
+
+def test_a_diff_of_the_maa2c_and_mappo_files_shows_only_three_lines():
+    """
+    Test that heist_mappo.yaml is heist_maa2c.yaml with three lines changed:
+    the codebase base it starts from, the run's name and the network class.
+    PPO's own settings come from the base, not from our file.
+    """
+    changed = changed_lines(
+        ALGORITHMS / "heist_maa2c.yaml", ALGORITHMS / "heist_mappo.yaml"
+    )
+
+    assert changed == sorted(
+        [
+            "- maa2c",
+            "- mappo",
+            'name: "heist_maa2c"',
+            'name: "heist_mappo"',
+            "_target_: ac.model.A2CNetwork",
+            "_target_: ac.model.PPONetwork",
+        ]
+    )
+
+
+@pytest.mark.parametrize("algorithm", ["heist_ia2c", "heist_maa2c", "heist_mappo"])
 def test_each_config_trains_with_our_settings(algorithm):
     """
     Test that each run picks up our values and not the codebase base's (GRUs
