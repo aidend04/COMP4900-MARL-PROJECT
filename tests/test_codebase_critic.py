@@ -33,7 +33,7 @@ ENV_CONFIG = yaml.safe_load(
     (OUR_CONFIGS / "env" / "heist.yaml").read_text(encoding="utf-8")
 )
 
-# The true state's length with the default config (1,932), worked out by the
+# The true state's length with the default config (2,369), worked out by the
 # environment's own function, so the tests follow the config.
 STATE_DIM = true_state_size(ENV_CONFIG["max_map_size"], ENV_CONFIG["n_max_hall_alarms"])
 STATE_SPACE = Box(0.0, 1.0, (STATE_DIM,), np.float32)
@@ -42,8 +42,8 @@ STATE_SPACE = Box(0.0, 1.0, (STATE_DIM,), np.float32)
 # communicator.
 OBS_DIMS = [218, 218, 1371]
 
-# The card's done-when, with the default config: own observation + 1,932.
-MAA2C_CRITIC_SIZES = [2150, 2150, 3303]
+# The card's done-when, with the default config: own observation + 2,369.
+MAA2C_CRITIC_SIZES = [2587, 2587, 3740]
 
 # Steps and environments for the hand-built batches.
 STEPS, N_ENVS, N_AGENTS = 6, 2, 3
@@ -157,14 +157,14 @@ def random_batch(states=True):
 def test_the_state_space_matches_the_environments_true_state(make_env):
     """
     Test that the space read from a reset's info has the true state's size,
-    1,932 with the default config, and holds the state the environment gave.
+    2,369 with the default config, and holds the state the environment gave.
     """
     _, info = make_env().reset(seed=0)
 
     space = train.state_space_from_info(info)
 
     assert isinstance(space, Box)
-    assert space.shape == (STATE_DIM,) == info["state"].shape == (1932,)
+    assert space.shape == (STATE_DIM,) == info["state"].shape == (2369,)
     assert space.dtype == np.float32
     assert np.all(space.low == 0.0) and np.all(space.high == 1.0)
     assert space.contains(info["state"])
@@ -599,7 +599,7 @@ def test_a_model_whose_critics_ignore_the_state_stores_no_states(
     Test that only a model whose critics read the state keeps a state buffer.
     IA2C built with the state space (as train.main builds it), and any model
     built without one, get no states in the batch, even from Heist, so they
-    don't pay for a (time_limit + 1, envs, 1932) buffer.
+    don't pay for a (time_limit + 1, envs, 2369) buffer.
     """
     network = build(spaces_of(vector_envs), algorithm, state_space=state_space)
 

@@ -459,6 +459,14 @@ class HeistEnv(gym.Env):
             no_communication=self.no_communication,
         )
 
+        # The cells the guard moves on its next search step, divided by the
+        # largest pace so it stays between 0 and 1. 0 while it patrols or with
+        # the guard switch off.
+        guard_pace = 0.0
+        if self.guard is not None and self.guard.searching:
+            pace = self.guard.guard_search_pace
+            guard_pace = pace[self.guard.pace_index] / max(pace)
+
         state = true_state(
             self.grid_map.grid,
             self.alarms,
@@ -470,6 +478,12 @@ class HeistEnv(gym.Env):
             self.t / self.T_max,  # tau: 0 at reset
             self.max_map_size,
             self.n_max_hall_alarms,
+            known_alarms=self.comm_map.known_alarms,
+            guard_last_reported=self.comm_map.guard_last_reported,
+            guard_pace=guard_pace,
+            # What each receiver gets this step: thief, hacker, then the
+            # communicator's thief line and hacker line.
+            lines=(self.thief_line, self.hacker_line, *self.communicator_lines),
         )
 
         # Pad all three masks to 12 entries so the codebase can stack them into
