@@ -2,7 +2,9 @@
 Tests for reward shaping (HeistEnv._potential and the shaping term in step)
 and the steal reward (rewards.steal).
 
-Each step adds F = shaping_gamma * Phi(s') - Phi(s) to every agent's reward,
+Each step adds F = gamma * Phi(s') - Phi(s) to every agent's reward, where
+gamma is the algorithm's discount, which the codebase passes to the
+environment (change 10.10),
 with Phi = -shaping_scale * (team's route left) / (team's route at the start),
 the routes in BFS steps. Each step of route is worth k = shaping_scale / (route
 at the start), so the whole route is worth shaping_scale on every map. Phi is
@@ -33,6 +35,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from limits import ALGORITHM_GAMMA
 
 from heist_env.actions import CommunicatorAction as C
 from heist_env.actions import HackerAction as H
@@ -40,6 +43,7 @@ from heist_env.actions import ThiefAction as T
 from heist_env.benchmark import random_actions
 
 ALGORITHM_CONFIGS = Path(__file__).resolve().parents[1] / "configs" / "algorithm"
+ENV_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
 ENTRANCE = (0, 1)
 BELOW_ENTRANCE = (1, 1)
@@ -78,9 +82,9 @@ def k(scale):
 @pytest.fixture
 def gamma(env_kwargs):
     """
-    Fixture for the config's shaping_gamma.
+    Fixture for the environment's gamma: the algorithm's discount.
     """
-    return env_kwargs["shaping_gamma"]
+    return env_kwargs["gamma"]
 
 
 def place(
@@ -333,7 +337,7 @@ def test_shaping_off_leaves_the_reward_unchanged(make_env):
 
 def test_the_worked_example(make_env):
     """
-    Test the numbers with shaping_scale = 1 and shaping_gamma = 1, step cost
+    Test the numbers with shaping_scale = 1 and gamma = 1, step cost
     included, both agents starting on the entrance (routes 22 + 22, so each
     step of route is worth 1 / 44) and the hacker staying put: a thief step
     toward the painting nets -0.001 + 1 / 44 = +0.0217, and standing still
@@ -341,7 +345,7 @@ def test_the_worked_example(make_env):
     """
     rewards = {}
     for name, thief_action in (("toward", T.DOWN), ("still", T.STAY)):
-        env = make_env(map="baseline", shaping_scale=1.0, shaping_gamma=1.0)
+        env = make_env(map="baseline", shaping_scale=1.0, gamma=1.0)
         env.reset(seed=0)
         place(env.unwrapped)
         _, step_rewards, *_ = env.step([thief_action, H.STAY, C.SILENT])
@@ -395,12 +399,12 @@ def test_the_discounted_bonus_sums_to_the_change_in_potential(make_env, map_name
 
         f = shaped_rewards[0] - unshaped_rewards[0]
         total += f
-        discounted += env.shaping_gamma**t * f
+        discounted += env.gamma**t * f
         t += 1
 
     # env.potential now holds Phi of the episode's last state.
     end = env.potential
-    assert discounted == pytest.approx(env.shaping_gamma**t * end - start)
+    assert discounted == pytest.approx(env.gamma**t * end - start)
     # So the bonus never pays more than the whole route is worth.
     assert discounted <= env.shaping_scale + 1e-9
     assert info["metrics"]["shaping"] == pytest.approx(total)
@@ -482,14 +486,27 @@ def test_metrics_report_the_steal(make_env):
 # The config.
 
 
-@pytest.mark.parametrize("name", ["heist_ia2c", "heist_maa2c"])
-def test_shaping_gamma_matches_the_algorithms_gamma(env_kwargs, name):
+def test_the_env_config_has_no_discount_of_its_own():
     """
-    Test that the env's shaping_gamma equals the algorithm's discount, which
-    the guarantee that shaping keeps the best policy depends on. The memoryless
-    config inherits gamma from heist_maa2c.
+    Test that the env config holds no shaping discount and asks the codebase
+    for the algorithm's (pass_gamma), so the two can never differ. That the
+    codebase then passes algorithm.gamma is tested in
+    tests/test_codebase_time_limit.py.
+    """
+    config = yaml.safe_load(ENV_CONFIG.read_text(encoding="utf-8"))
+
+    assert "shaping_gamma" not in config and "gamma" not in config
+    assert config["pass_gamma"] is True
+
+
+@pytest.mark.parametrize("name", ["heist_ia2c", "heist_maa2c"])
+def test_the_algorithm_configs_hold_the_discount(name):
+    """
+    Test that both main algorithm configs set gamma, the one value the
+    environment's shaping now uses, and that they agree. The memoryless config
+    inherits gamma from heist_maa2c.
     """
     path = ALGORITHM_CONFIGS / f"{name}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
 
-    assert config["algorithm"]["gamma"] == env_kwargs["shaping_gamma"]
+    assert config["algorithm"]["gamma"] == ALGORITHM_GAMMA

@@ -1,4 +1,7 @@
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 # The same limits as configs/env/heist.yaml. Shared by the tests; pytest finds this
 # module through `pythonpath` in pyproject.toml.
@@ -31,3 +34,16 @@ SEARCH_PACE = (1, 2)
 # The guard's sight radius r, as in configs/env/heist.yaml: it sees the
 # (2r+1) x (2r+1) square around it.
 SIGHT_RADIUS = 1
+
+# The algorithm's discount, read from configs/algorithm/heist_ia2c.yaml (the
+# MAA2C config must hold the same value; tests/test_algorithm_configs.py checks
+# that). The codebase passes it to the environment as gamma (change 10.10), so
+# tests that build the environment themselves pass this.
+ALGORITHM_GAMMA: float = yaml.safe_load(
+    (
+        Path(__file__).resolve().parents[1]
+        / "configs"
+        / "algorithm"
+        / "heist_ia2c.yaml"
+    ).read_text(encoding="utf-8")
+)["algorithm"]["gamma"]

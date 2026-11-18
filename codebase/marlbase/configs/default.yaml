@@ -32,6 +32,9 @@ env:
   # Heist change 10.3: False skips gym.wrappers.TimeLimit for envs that end
   # their own episodes; time_limit is still passed to the algorithm.
   time_limit_wrapper: True
+  # Heist change 10.10: True passes algorithm.gamma to the environment as the
+  # keyword argument gamma, for envs whose reward shaping needs it.
+  pass_gamma: False
   clear_info: False
   observe_id: False
   standardise_rewards: False

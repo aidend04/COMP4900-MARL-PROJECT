@@ -4,7 +4,7 @@ Tests for the guard switch (card "Add guard on/off switch").
 With guard: false no guard spawns, so nobody is caught and alerts go unheard,
 but every observation and true-state shape stays the same: the guard channel,
 guard_last_reported and the alert queue stay all zero. Alarms still alert and
-still cost -0.25. REPORT_GUARD and GUARD_WARNING stay legal and carry no
+still cost -0.125. REPORT_GUARD and GUARD_WARNING stay legal and carry no
 position. The map rules are unchanged, so the first map matches guard: true.
 Later random maps differ, because the guard's spawn and patrol draw from the
 same np_random as the map seed.
@@ -46,7 +46,7 @@ GUARD_START = (1, 8)
 BESIDE_GUARD = (1, 7)
 
 STEP_COST = 0.001
-ALARM = 0.25
+ALARM = 0.125
 
 QUIET = (T.STAY, H.STAY, C.SILENT)
 
@@ -340,7 +340,7 @@ def test_nobody_is_caught_until_the_timeout(env):
 def test_alarm_still_alerts_and_costs(env):
     """
     Test that with the guard off, the thief entering an armed zone still
-    alerts and still costs -0.25, and the episode goes on.
+    alerts and still costs -0.125, and the episode goes on.
 
     Parameters:
         env: The baseline environment with the guard off.
@@ -360,7 +360,7 @@ def test_alarm_still_alerts_and_costs(env):
 def test_trip_still_works(env):
     """
     Test that with the guard off, a hacker TRIP inside a zone is still allowed
-    and still alerts, with no -0.25 and no catch.
+    and still alerts, with no -0.125 and no catch.
 
     Parameters:
         env: The baseline environment with the guard off.

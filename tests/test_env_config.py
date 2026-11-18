@@ -41,7 +41,8 @@ def test_config_has_every_environment_key(config):
     """
     Test that the config holds every environment value from the spec's
     configuration table, plus the codebase's name, time_limit,
-    time_limit_wrapper and wrappers keys.
+    time_limit_wrapper, pass_gamma and wrappers keys. There is no shaping
+    discount key: the environment gets the algorithm's gamma (change 10.10).
 
     Parameters:
         config: The loaded config.
@@ -50,6 +51,7 @@ def test_config_has_every_environment_key(config):
         "name",
         "time_limit",
         "time_limit_wrapper",
+        "pass_gamma",
         "wrappers",
         "map",
         "min_map_size",
@@ -70,7 +72,6 @@ def test_config_has_every_environment_key(config):
         "step_cost",
         "rewards",
         "shaping_scale",
-        "shaping_gamma",
         "no_communication",
         "full_duplex",
         "guard",

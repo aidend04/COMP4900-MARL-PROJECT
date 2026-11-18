@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from limits import ALGORITHM_GAMMA
 from gymnasium.spaces import Box
 from omegaconf import DictConfig, OmegaConf
 
@@ -518,6 +519,9 @@ def vector_envs():
         standardise_rewards=False,
         seed=0,
         enable_video=False,
+        # The config sets pass_gamma, so the algorithm's discount must come
+        # with it (change 10.10).
+        gamma=ALGORITHM_GAMMA,
         **DictConfig(config),
     )
     yield envs

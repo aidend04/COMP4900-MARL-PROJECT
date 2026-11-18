@@ -15,7 +15,11 @@ OmegaConf.register_new_resolver(
 def main(cfg: DictConfig):
     logger = hydra.utils.instantiate(cfg.logger, cfg=cfg, _recursive_=False)
 
-    env = hydra.utils.call(cfg.env, seed=cfg.seed)
+    # Heist change 10.10: the algorithm's discount goes to make_env, which
+    # passes it to the environment only when env.pass_gamma is set.
+    gamma = cfg.algorithm.get("gamma")
+
+    env = hydra.utils.call(cfg.env, seed=cfg.seed, gamma=gamma)
 
     # Use singular env for evaluation/ recording
     if "parallel_envs" in cfg.env:
@@ -24,6 +28,7 @@ def main(cfg: DictConfig):
         cfg.env,
         enable_video=True if cfg.algorithm.video_interval else False,
         seed=cfg.seed,
+        gamma=gamma,
     )
 
     torch.set_num_threads(1)

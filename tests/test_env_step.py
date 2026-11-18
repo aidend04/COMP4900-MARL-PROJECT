@@ -53,7 +53,7 @@ IN_ZONE = (5, 5)
 FAR = (8, 1)
 
 STEP_COST = 0.001
-ALARM = 0.25
+ALARM = 0.125
 
 QUIET = (T.STAY, H.STAY, C.SILENT)
 
@@ -645,7 +645,7 @@ def test_steal(env):
 
 def test_thief_entering_an_armed_zone(env):
     """
-    Test that the thief entering an armed zone costs -0.25 once, and that the
+    Test that the thief entering an armed zone costs -0.125 once, and that the
     guard hears it and starts searching on the same step. Staying inside costs
     nothing more.
 
@@ -732,7 +732,7 @@ def test_disabled_zone_shows_in_the_window(env):
 
 def test_trip_alerts_the_guard_without_a_penalty(env):
     """
-    Test that a hacker TRIP queues the alarm for the guard and costs no -0.25.
+    Test that a hacker TRIP queues the alarm for the guard and costs no -0.125.
 
     Parameters:
         env: The baseline environment.
@@ -746,7 +746,7 @@ def test_trip_alerts_the_guard_without_a_penalty(env):
 
 def test_trip_never_saves_the_thief_penalty(env):
     """
-    Test that a thief entering a zone on the step of a TRIP still pays -0.25,
+    Test that a thief entering a zone on the step of a TRIP still pays -0.125,
     and the alarm is queued exactly once. The guard reaches its own cell
     without moving, so the painting's alarm is all that is left in the queue.
 
@@ -790,7 +790,7 @@ def test_early_exit(env, actions):
 def test_early_exit_skips_the_alarm_check(env):
     """
     Test that an early exit ends the step after stage 4: a thief entering a
-    zone on the same step pays no -0.25, and the guard does not move.
+    zone on the same step pays no -0.125, and the guard does not move.
 
     Parameters:
         env: The baseline environment.
