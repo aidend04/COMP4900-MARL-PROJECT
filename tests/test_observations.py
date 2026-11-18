@@ -15,6 +15,7 @@ from heist_env.observations import (
     PAYLOAD,
     QUEUE_SLOT,
     STATE_CHANNELS,
+    STATE_MESSAGE_SLOTS,
     STATE_SCALARS,
     communicator_observation,
     ground_observation,
@@ -762,9 +763,11 @@ def test_an_exited_agent_has_no_position_or_window(sample):
 # The default config's N_max, so the queue has 3 slots.
 N_MAX = 2
 
-# Where the grids end and the queue and the scalars start in the vector.
+# Where the grids, the queue and the message slots end in the vector. The
+# scalars follow the slots.
 GRIDS_END = len(STATE_CHANNELS) * FRAME[0] * FRAME[1]
 QUEUE_END = GRIDS_END + (N_MAX + 1) * len(QUEUE_SLOT)
+SLOTS_END = QUEUE_END + STATE_MESSAGE_SLOTS * MESSAGE_SLOT_SIZE
 
 
 def state(
@@ -776,14 +779,26 @@ def state(
     carrying=False,
     tau=0.5,
     n_max=N_MAX,
+    **extra,
 ):
     """
     Return true_state on the sample map with defaults for anything a test
-    doesn't set.
+    doesn't set. extra passes known_alarms, guard_last_reported, guard_pace
+    and lines through; left out, each keeps true_state's own default.
     """
     grid_map, alarms = sample
     return true_state(
-        grid_map.grid, alarms, guard, queue, thief, hacker, carrying, tau, FRAME, n_max
+        grid_map.grid,
+        alarms,
+        guard,
+        queue,
+        thief,
+        hacker,
+        carrying,
+        tau,
+        FRAME,
+        n_max,
+        **extra,
     )
 
 
@@ -810,7 +825,9 @@ def framed(positions):
 
 def test_true_state_layout_order():
     """
-    Test the order of the grid channels, the queue slot and the scalars.
+    Test the order of the grid channels, the queue slot and the scalars, and
+    the number of message slots (thief, hacker, and the communicator's two
+    lines).
     """
     assert STATE_CHANNELS == (
         "wall",
@@ -823,18 +840,22 @@ def test_true_state_layout_order():
         "guard",
         "thief",
         "hacker",
+        "known_alarm",
+        "guard_last_reported",
     )
     assert QUEUE_SLOT == ("x", "y", "present")
-    assert STATE_SCALARS == ("carrying", "holding", "tau")
+    assert STATE_MESSAGE_SLOTS == 4
+    assert STATE_SCALARS == ("carrying", "holding", "tau", "guard_pace")
 
 
 @pytest.mark.parametrize(
-    "n_max, size", [(2, 1932), (0, 1920 + 3 + 3), (3, 1920 + 12 + 3)]
+    "n_max, size", [(2, 2369), (0, 2304 + 3 + 52 + 4), (3, 2304 + 12 + 52 + 4)]
 )
 def test_true_state_size_follows_the_config(n_max, size):
     """
-    Test the vector length: 10 frame grids, one queue slot per possible alarm
-    (N_max + 1), and 3 scalars. 1,932 with the default config.
+    Test the vector length: 12 frame grids, one queue slot per possible alarm
+    (N_max + 1), 4 message slots of 13, and 4 scalars. 2,369 with the default
+    config.
     """
     assert true_state_size(FRAME, n_max) == size
 
@@ -1034,15 +1055,155 @@ def test_n_max_sets_the_number_of_queue_slots(sample):
 
 @pytest.mark.parametrize("carrying", [False, True])
 @pytest.mark.parametrize("held", [False, True])
-def test_scalars_are_carrying_holding_tau(sample, carrying, held):
+def test_scalars_are_carrying_holding_tau_pace(sample, carrying, held):
     """
     Test the scalars: carrying, then holding read from the alarms (1 while
-    the hacker holds one), then tau.
+    the hacker holds one), then tau, then the guard's pace.
     """
     _, alarms = sample
     if held:
         alarms.hack(1)
 
-    vector = state(sample, carrying=carrying, tau=0.25)
+    vector = state(sample, carrying=carrying, tau=0.25, guard_pace=0.5)
 
-    assert vector[QUEUE_END:].tolist() == [float(carrying), float(held), 0.25]
+    assert vector[SLOTS_END:].tolist() == [float(carrying), float(held), 0.25, 0.5]
+
+
+def test_guard_pace_defaults_to_a_patrolling_guard(sample):
+    """
+    Test that with no guard_pace given the scalar is 0, the value for a guard
+    that patrols (or no guard).
+    """
+    vector = state(sample)
+
+    assert vector[SLOTS_END:][STATE_SCALARS.index("guard_pace")] == 0
+
+
+# The true state: what the communicator's map holds
+
+
+def test_known_alarms_are_marked_at_their_frame_cells(sample):
+    """
+    Test that the known_alarm grid marks exactly the alarms the communicator
+    has been told about, not every alarm on the map.
+    """
+    grids = grids_of(state(sample, known_alarms={HALL_ALARM}))
+
+    assert cells(grids[STATE_CHANNELS.index("known_alarm")]) == framed([HALL_ALARM])
+    assert cells(grids[STATE_CHANNELS.index("alarm")]) == framed([PAINTING, HALL_ALARM])
+
+
+def test_guard_last_reported_is_marked_apart_from_the_guard(sample):
+    """
+    Test that the guard_last_reported grid marks the reported cell, while the
+    guard grid still marks where the guard really is.
+    """
+    grids = grids_of(state(sample, guard=(5, 5), guard_last_reported=(7, 3)))
+
+    reported = grids[STATE_CHANNELS.index("guard_last_reported")]
+    assert cells(reported) == framed([(7, 3)])
+    assert cells(grids[STATE_CHANNELS.index("guard")]) == framed([(5, 5)])
+
+
+def test_an_empty_communicator_map_leaves_its_grids_zero(sample):
+    """
+    Test that with no known alarms and no guard report (the defaults, and the
+    start of every episode) both grids are all zero.
+    """
+    grids = grids_of(state(sample))
+
+    assert not grids[STATE_CHANNELS.index("known_alarm")].any()
+    assert not grids[STATE_CHANNELS.index("guard_last_reported")].any()
+
+
+def test_communicator_map_grids_match_the_communicators_observation(sample):
+    """
+    Test that the critic's two grids are the same as the communicator's own
+    known_alarm and guard_last_reported channels for the same map.
+    """
+    grid_map, _ = sample
+    comm_map = CommunicatorMap.from_grid_map(grid_map, FRAME)
+    comm_map.write_alarm(PAINTING)
+    comm_map.write_guard((7, 3))
+
+    grids = grids_of(
+        state(
+            sample,
+            known_alarms=comm_map.known_alarms,
+            guard_last_reported=comm_map.guard_last_reported,
+        )
+    )
+
+    comm = comm_map.to_channels((2, 2), (6, 2))
+    for name in ("known_alarm", "guard_last_reported"):
+        assert np.array_equal(
+            grids[STATE_CHANNELS.index(name)], comm[CHANNELS.index(name)]
+        ), name
+
+
+# The true state: the message slots
+
+
+def slots_of(vector):
+    """
+    Return the true state's message slots as (4, MESSAGE_SLOT_SIZE): thief,
+    hacker, then the communicator's thief line and hacker line.
+    """
+    return vector[QUEUE_END:SLOTS_END].reshape(STATE_MESSAGE_SLOTS, MESSAGE_SLOT_SIZE)
+
+
+def test_message_slots_default_to_none_on_every_line(sample):
+    """
+    Test that with no lines given every slot holds NONE with no position.
+    """
+    for slot in slots_of(state(sample)):
+        assert np.array_equal(slot, message_slot(Message.NONE, None, SMALL, FRAME))
+
+
+def test_message_slots_follow_the_line_order(sample):
+    """
+    Test that the four slots are the thief's line, the hacker's line, then the
+    communicator's thief line and hacker line, each encoded by message_slot
+    like the actors' slots, positions included.
+    """
+    lines = (
+        (Message.GO_PAINTING, PAINTING),
+        (Message.DROPPED, None),
+        (Message.REPORT_ALARM, HALL_ALARM),
+        (Message.REPORT_DONE, None),
+    )
+
+    slots = slots_of(state(sample, lines=lines))
+
+    for slot, line in zip(slots, lines):
+        assert np.array_equal(slot, message_slot(*line, SMALL, FRAME)), line
+
+
+@pytest.mark.parametrize("count", [0, 3, 5])
+def test_the_wrong_number_of_lines_is_rejected(sample, count):
+    """
+    Test that anything but four lines raises ValueError, so a missing line
+    can't shift the scalars.
+    """
+    with pytest.raises(ValueError):
+        state(sample, lines=((Message.NONE, None),) * count)
+
+
+def test_every_value_stays_between_0_and_1(sample):
+    """
+    Test that a full true state (queue, communicator's map, messages with
+    positions, pace) stays inside the 0 to 1 box the codebase builds for it.
+    """
+    vector = state(
+        sample,
+        queue=[PAINTING, HALL_ALARM],
+        carrying=True,
+        tau=1.0,
+        known_alarms={PAINTING, HALL_ALARM},
+        guard_last_reported=(8, 8),
+        guard_pace=1.0,
+        lines=((Message.GO_EXIT, ENTRANCE),) * 2
+        + ((Message.REPORT_GUARD, (8, 8)),) * 2,
+    )
+
+    assert vector.min() >= 0 and vector.max() <= 1

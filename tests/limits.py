@@ -35,6 +35,9 @@ SEARCH_PACE = (1, 2)
 # (2r+1) x (2r+1) square around it.
 SIGHT_RADIUS = 1
 
+# The chance a patrol step moves rather than stays, as in configs/env/heist.yaml.
+PATROL_MOVE_PROBABILITY = 0.5
+
 # The algorithm's discount, read from configs/algorithm/heist_ia2c.yaml (the
 # MAA2C config must hold the same value; tests/test_algorithm_configs.py checks
 # that). The codebase passes it to the environment as gamma (change 10.10), so

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from limits import GEN_KWARGS, SEARCH_PACE, SIGHT_RADIUS
+from limits import GEN_KWARGS, PATROL_MOVE_PROBABILITY, SEARCH_PACE, SIGHT_RADIUS
 
 from heist_env.grid_map import load_baseline_map
 from heist_env.map_generator import generate_map
@@ -66,6 +66,7 @@ def test_config_has_every_environment_key(config):
         "guard_spawn_min_distance",
         "guard_sight_radius",
         "guard_search_pace",
+        "guard_patrol_move_probability",
         "ground_observation_window",
         "t_max_cells_multiplier",
         "t_max_leeway_divisor",
@@ -218,6 +219,21 @@ def test_sight_radius_matches_the_config(config):
         config: The loaded config.
     """
     assert SIGHT_RADIUS == config["guard_sight_radius"]
+
+
+def test_patrol_move_probability_matches_the_config(config):
+    """
+    Test that PATROL_MOVE_PROBABILITY in tests/limits.py matches the config's
+    guard_patrol_move_probability, and that the value is a number from 0 to 1.
+
+    Parameters:
+        config: The loaded config.
+    """
+    value = config["guard_patrol_move_probability"]
+
+    assert PATROL_MOVE_PROBABILITY == value
+    assert isinstance(value, (int, float)) and not isinstance(value, bool)
+    assert 0 <= value <= 1
 
 
 def test_being_caught_costs_1(config):

@@ -34,6 +34,7 @@ from heist_env.comm_map import CHANNELS
 from heist_env.observations import (
     GROUND_CHANNELS,
     STATE_CHANNELS,
+    STATE_SCALARS,
     message_slot,
 )
 from heist_env.radio import Message
@@ -85,7 +86,8 @@ def assert_no_guard_anywhere(env, obs, info):
     """
     Assert that no observation or true state shows a guard: the ground
     windows' guard channel, the communicator's guard_last_reported channel, the
-    true state's guard grid and its alert queue are all zero.
+    true state's guard and guard_last_reported grids, its alert queue and its
+    guard_pace scalar are all zero.
 
     Parameters:
         env: The unwrapped environment.
@@ -101,7 +103,10 @@ def assert_no_guard_anywhere(env, obs, info):
 
     grids, queue = state_parts(env, info["state"])
     assert not grids[STATE_CHANNELS.index("guard")].any()
+    assert not grids[STATE_CHANNELS.index("guard_last_reported")].any()
     assert not queue.any()
+    pace = STATE_SCALARS.index("guard_pace") - len(STATE_SCALARS)
+    assert info["state"][pace] == 0
 
 
 def assert_rewards(rewards, value):

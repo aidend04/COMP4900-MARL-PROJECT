@@ -35,7 +35,9 @@ from heist_env.guard import guard_sight, search_path
 from heist_env.observations import (
     GROUND_CHANNELS,
     GROUND_SCALARS,
+    MESSAGE_SLOT_SIZE,
     STATE_CHANNELS,
+    STATE_MESSAGE_SLOTS,
     STATE_SCALARS,
     message_slot,
     true_state_size,
@@ -120,6 +122,32 @@ def state_grid(env, info, channel):
     return grids.reshape(len(STATE_CHANNELS), height, width)[
         STATE_CHANNELS.index(channel)
     ]
+
+
+def state_scalar(info, name):
+    """
+    Return one scalar of the true state in info, by its name in STATE_SCALARS.
+    The scalars are the end of the vector.
+
+    Parameters:
+        info: The info dict with "state".
+        name: The scalar's name in STATE_SCALARS.
+    """
+    return info["state"][STATE_SCALARS.index(name) - len(STATE_SCALARS)]
+
+
+def state_slots(info):
+    """
+    Return the true state's message slots in info as (4, MESSAGE_SLOT_SIZE):
+    thief, hacker, then the communicator's thief line and hacker line. They
+    sit just before the scalars.
+
+    Parameters:
+        info: The info dict with "state".
+    """
+    end = len(info["state"]) - len(STATE_SCALARS)
+    start = end - STATE_MESSAGE_SLOTS * MESSAGE_SLOT_SIZE
+    return info["state"][start:end].reshape(STATE_MESSAGE_SLOTS, MESSAGE_SLOT_SIZE)
 
 
 def assert_rewards(rewards, value):
@@ -292,7 +320,7 @@ def test_quiet_step_costs_the_step_cost(env):
     for ground in obs[:2]:
         assert ground[1][GROUND_SCALARS.index("tau")] == pytest.approx(tau)
     assert obs[Agent.COMMUNICATOR][1][0] == pytest.approx(tau)
-    assert info["state"][-1] == pytest.approx(tau)
+    assert state_scalar(info, "tau") == pytest.approx(tau)
     assert "metrics" not in info
 
 
@@ -623,6 +651,112 @@ def test_report_uses_positions_from_the_start_of_the_step(env):
 # STEAL.
 
 
+def test_true_state_shows_the_communicators_map(env):
+    """
+    Test that the critics' state follows the communicator's map: both grids
+    are empty until a report with a position is delivered, then they match the
+    communicator's own known_alarm and guard_last_reported channels.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.thief_position = ABOVE_ZONE
+    env.hacker_position = (2, 6)
+    env.guard.position = (2, 8)
+    freeze_guard(env)
+
+    _, _, _, _, info = env.step(QUIET)
+    assert not state_grid(env, info, "known_alarm").any()
+    assert not state_grid(env, info, "guard_last_reported").any()
+
+    freeze_guard(env)
+    obs, _, terminated, _, info = env.step((T.REPORT_ALARM, H.REPORT_GUARD, C.SILENT))
+
+    assert terminated is False
+    known = state_grid(env, info, "known_alarm")
+    reported = state_grid(env, info, "guard_last_reported")
+    assert known[frame_cell(env, PAINTING)] == 1 and known.sum() == 1
+    assert reported[frame_cell(env, (2, 8))] == 1 and reported.sum() == 1
+    communicator = obs[Agent.COMMUNICATOR][0]
+    np.testing.assert_array_equal(known, communicator[CHANNELS.index("known_alarm")])
+    np.testing.assert_array_equal(
+        reported, communicator[CHANNELS.index("guard_last_reported")]
+    )
+
+
+def test_true_state_shows_what_every_agent_receives(env):
+    """
+    Test that the critics' state holds each receiver's message slot for the
+    step, the same as in that agent's observation: here a report on the thief
+    line and an instruction to the hacker, then NONE again one step later.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.thief_position = ABOVE_ZONE
+
+    obs, _, _, _, info = env.step((T.REPORT_ALARM, H.STAY, C.GO_PAINTING_HACKER))
+
+    thief, hacker, from_thief, from_hacker = state_slots(info)
+    np.testing.assert_array_equal(thief, expected_slot(env, Message.NONE))
+    np.testing.assert_array_equal(
+        hacker, expected_slot(env, Message.GO_PAINTING, PAINTING)
+    )
+    np.testing.assert_array_equal(
+        from_thief, expected_slot(env, Message.REPORT_ALARM, PAINTING)
+    )
+    np.testing.assert_array_equal(from_hacker, expected_slot(env, Message.NONE))
+    np.testing.assert_array_equal(thief, obs[Agent.THIEF][2])
+    np.testing.assert_array_equal(hacker, obs[Agent.HACKER][2])
+    np.testing.assert_array_equal(from_thief, obs[Agent.COMMUNICATOR][2][0])
+    np.testing.assert_array_equal(from_hacker, obs[Agent.COMMUNICATOR][2][1])
+
+    _, _, _, _, info = env.step(QUIET)
+    for slot in state_slots(info):
+        np.testing.assert_array_equal(slot, expected_slot(env, Message.NONE))
+
+
+def test_true_state_shows_a_dropped_line(env):
+    """
+    Test that a collision shows as DROPPED in the critics' state on both ends
+    of that line, and the other line stays NONE.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    _, _, _, _, info = env.step((T.REPORT_DONE, H.STAY, C.WAIT_THIEF))
+
+    thief, hacker, from_thief, from_hacker = state_slots(info)
+    assert slot_message(thief) == Message.DROPPED
+    assert slot_message(from_thief) == Message.DROPPED
+    assert slot_message(hacker) == Message.NONE
+    assert slot_message(from_hacker) == Message.NONE
+
+
+def test_true_state_shows_the_guards_search_pace(env):
+    """
+    Test the guard_pace scalar: 0 while the guard patrols, then, once an alarm
+    goes off, the cells of its next search step over the largest pace. The
+    search moves 1 cell on the step of the alert, so 2 cells come next (1.0),
+    then 1 cell (0.5).
+
+    Parameters:
+        env: The baseline environment.
+    """
+    _, _, _, _, info = env.step(QUIET)
+    assert state_scalar(info, "guard_pace") == 0
+
+    env.guard.position = FAR
+    env.thief_position = ABOVE_ZONE
+    _, _, _, _, info = env.step((T.DOWN, H.STAY, C.SILENT))
+    assert env.guard.searching
+    assert state_scalar(info, "guard_pace") == 1.0
+
+    _, _, _, _, info = env.step(QUIET)
+    assert env.guard.searching
+    assert state_scalar(info, "guard_pace") == 0.5
+
+
 def test_steal(env):
     """
     Test that STEAL on the painting cell makes the thief carry the painting,
@@ -636,7 +770,7 @@ def test_steal(env):
 
     assert terminated is False
     assert obs[Agent.THIEF][1][GROUND_SCALARS.index("carrying")] == 1
-    assert info["state"][-len(STATE_SCALARS)] == 1
+    assert state_scalar(info, "carrying") == 1
     assert not info["action_mask"][Agent.THIEF][T.STEAL]
 
 
@@ -700,7 +834,7 @@ def test_hack_lets_the_thief_cross(env):
     obs, rewards, _, _, info = env.step((T.STAY, H.HACK, C.SILENT))
     assert_rewards(rewards, -STEP_COST)
     assert obs[Agent.HACKER][1][GROUND_SCALARS.index("holding")] == 1
-    assert info["state"][-2] == 1
+    assert state_scalar(info, "holding") == 1
     assert np.flatnonzero(info["action_mask"][Agent.HACKER]).tolist() == [
         H.HACK,
         H.RELEASE,

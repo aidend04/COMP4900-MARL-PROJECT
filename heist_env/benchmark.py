@@ -5,11 +5,14 @@ environment steps run per second.
 
 Two random policies are run and reported apart:
     "uniform": every agent picks uniformly from its valid actions
-        (info["action_mask"]). Both ground agents start on the exit cell, so
-        most episodes end at once with an early exit.
+        (info["action_mask"]).
     "no_early_exit": the same, but neither ground agent picks EXIT before the
-        thief carries the painting. Episodes then run on to a catch, a timeout
-        or (rarely) a win, so the run reaches the rest of the environment.
+        thief carries the painting.
+
+The environment now masks EXIT until the painting is stolen, so the two
+policies play the same episodes: both run on to a catch, a timeout or (rarely)
+a win. Before that mask, "uniform" ended most episodes at once with an early
+exit, since both ground agents start on the exit cell.
 
 Run it from the repo root:
 

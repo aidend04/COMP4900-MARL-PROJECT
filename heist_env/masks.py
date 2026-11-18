@@ -35,7 +35,10 @@ def action_masks(
     Rules (see "Action rules and masks" in CLAUDE.md):
         - Moves are always valid; moving into a wall or padding is not masked.
         - STEAL: thief only, on the painting cell, while not carrying.
-        - EXIT: on the entrance/exit cell only.
+        - EXIT: on the entrance/exit cell, and only once the painting has
+          been stolen, for both ground agents. So no agent that follows its
+          mask can exit early. The hacker cannot see the carrying flag, but
+          it does not need to: the mask is applied for it.
         - HACK to start holding: hacker only, inside an alarm zone.
         - While holding, the hacker's only actions are HACK and RELEASE.
         - TRIP: hacker only, inside an alarm zone, while not holding.
@@ -52,7 +55,9 @@ def action_masks(
     Parameters:
         thief_position: (row, col) of the thief.
         hacker_position: (row, col) of the hacker.
-        carrying: Whether the thief carries the painting.
+        carrying: Whether the thief carries the painting. It stays True
+            after the thief exits, so it also means "the painting has been
+            stolen" for the hacker's EXIT.
         holding: Whether the hacker is holding an alarm disabled.
         thief_exited: Whether the thief has exited after the steal.
         hacker_exited: Whether the hacker has exited after the steal.
@@ -77,6 +82,7 @@ def action_masks(
             hacker_position,
             holding,
             hacker_exited,
+            carrying,
             entrance_exit_cell,
             alarm_zones,
             no_communication,
@@ -142,7 +148,9 @@ def _thief_mask(
         mask[action] = True
 
     mask[ThiefAction.STEAL] = position == painting_position and not carrying
-    mask[ThiefAction.EXIT] = position == entrance_exit_cell
+
+    # EXIT only after the steal, so the thief can never exit early.
+    mask[ThiefAction.EXIT] = position == entrance_exit_cell and carrying
 
     for action in THIEF_MESSAGES:
         mask[action] = not no_communication
@@ -154,11 +162,15 @@ def _hacker_mask(
     position: tuple[int, int],
     holding: bool,
     exited: bool,
+    painting_stolen: bool,
     entrance_exit_cell: tuple[int, int],
     alarm_zones: Sequence[frozenset[tuple[int, int]]],
     no_communication: bool,
 ) -> np.ndarray:
-    """Return the hacker's mask over its 12 actions."""
+    """
+    Return the hacker's mask over its 12 actions. painting_stolen is whether
+    the thief has stolen the painting, which EXIT needs.
+    """
     mask = np.zeros(len(HackerAction), dtype=bool)
 
     # An agent that has exited keeps only STAY, a no-op.
@@ -178,7 +190,10 @@ def _hacker_mask(
     in_zone = any(position in zone for zone in alarm_zones)
     mask[HackerAction.HACK] = in_zone
     mask[HackerAction.TRIP] = in_zone
-    mask[HackerAction.EXIT] = position == entrance_exit_cell
+
+    # EXIT only after the steal, like the thief's. The hacker's observation has
+    # no carrying flag, so this mask is the only place it is told.
+    mask[HackerAction.EXIT] = position == entrance_exit_cell and painting_stolen
 
     # RELEASE stays masked here: there is nothing to release while not holding.
 
