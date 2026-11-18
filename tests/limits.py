@@ -31,3 +31,6 @@ SEARCH_PACE = (1, 2)
 # The guard's sight radius r, as in configs/env/heist.yaml: it sees the
 # (2r+1) x (2r+1) square around it.
 SIGHT_RADIUS = 1
+
+# The chance a patrol step moves rather than stays, as in configs/env/heist.yaml.
+PATROL_MOVE_PROBABILITY = 0.5
