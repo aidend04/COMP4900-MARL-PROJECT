@@ -43,3 +43,10 @@ algorithm:
   standardise_returns: False
 
   target_update_interval_or_tau: 200
+
+  # Run length and outputs for every Heist training run. 30M environment steps
+  # take about 1.5 to 2 hours on Ethan's PC. A checkpoint and a video every 3M
+  # steps give 10 of each per run, enough to probe the policy mid-training.
+  total_steps: 3.e+7
+  save_interval: 3.e+6
+  video_interval: 3.e+6

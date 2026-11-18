@@ -155,13 +155,18 @@ def test_the_codebase_bases_differ_only_in_the_critic():
 def test_each_config_trains_with_our_settings(algorithm):
     """
     Test that each run picks up our values and not the codebase base's (GRUs
-    on, no parameter sharing, gamma 0.999), so the match above isn't two
-    configs that both fell back to the same codebase defaults by mistake.
+    on, no parameter sharing, gamma 0.999, and the training-run defaults: 30M
+    steps with a checkpoint and a video every 3M), so the match above isn't two
+    configs that both fell back to the same codebase defaults by mistake. The
+    codebase's own defaults are 100,000 steps and no checkpoints or videos.
     """
     cfg = compose(algorithm).algorithm
 
     assert cfg.name == algorithm
     assert cfg.gamma == 0.999
+    assert cfg.total_steps == 30_000_000
+    assert cfg.save_interval == 3_000_000
+    assert cfg.video_interval == 3_000_000
     for part in (cfg.model.actor, cfg.model.critic):
         assert part.use_rnn is True
         assert part.parameter_sharing is False
