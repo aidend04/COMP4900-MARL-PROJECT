@@ -358,9 +358,10 @@ def test_reset_clears_the_last_episode(make_env):
 
 def test_first_masks(make_env):
     """
-    Test the first masks: both ground agents start on the exit, so EXIT is
-    valid, while STEAL, HACK, RELEASE and TRIP are not. Every communicator
-    action is valid, and only its 2 padding entries are False.
+    Test the first masks: both ground agents start on the exit, but EXIT is
+    masked until the painting is stolen, and so are STEAL, HACK, RELEASE and
+    TRIP. Every communicator action is valid, and only its 2 padding entries
+    are False.
 
     Parameters:
         make_env: The environment factory.
@@ -368,9 +369,9 @@ def test_first_masks(make_env):
     _, info = make_env().reset(seed=0)
     thief, hacker, communicator = info["action_mask"]
 
-    assert thief[ThiefAction.EXIT]
+    assert not thief[ThiefAction.EXIT]
     assert not thief[ThiefAction.STEAL]
-    assert hacker[HackerAction.EXIT]
+    assert not hacker[HackerAction.EXIT]
     assert not hacker[HackerAction.HACK]
     assert not hacker[HackerAction.RELEASE]
     assert not hacker[HackerAction.TRIP]

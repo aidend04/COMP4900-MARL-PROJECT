@@ -102,7 +102,7 @@ Action rules and masks:
 
 - A move goes one cell. Moving into a wall or padding cell leaves the agent where it is (this is **not** masked). Both ground agents may stand on the same cell.
 - STEAL: thief only, only on the painting cell, only while not carrying.
-- EXIT: only on the exit cell.
+- EXIT: only on the exit cell, and only once the painting has been stolen, for both ground agents. An agent that follows its mask can therefore never exit early. The hacker has no carrying flag in its observation, so on the exit cell this mask is how it finds out the painting was stolen.
 - HACK to start holding: hacker only, only inside an alarm zone.
 - While holding, the hacker's only actions are HACK (keep holding) and RELEASE. It cannot move or transmit.
 - TRIP: hacker only, only inside an alarm zone, only while not holding.
@@ -256,7 +256,7 @@ Episode end:
 | Win | The thief has the painting and both ground agents have used EXIT, nobody caught | +1 | Yes |
 | Caught | The guard sees a ground agent | -1 | Yes |
 | Timeout | t reaches `T_max` without a win | -1 | Yes |
-| Early exit | Any ground agent uses EXIT before the painting is stolen | -2 | Yes, at once |
+| Early exit | Any ground agent uses EXIT before the painting is stolen. The mask rules out EXIT before the steal, so this only happens when an action is sent that ignores the mask | -2 | Yes, at once |
 | Safe exit | An agent uses EXIT after the steal | 0 | No: the agent leaves the grid and is safe; the episode goes on until both are out |
 
 Per-step rewards, added on top: -c every step (c = 0.001), -0.25 each time the thief sets off an alarm, +0.5 on the step the thief's STEAL takes the painting (once per episode), and the shaping bonus below. **All three agents get the same reward each step.**
