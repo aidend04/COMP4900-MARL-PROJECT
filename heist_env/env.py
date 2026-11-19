@@ -394,8 +394,8 @@ class HeistEnv(gym.Env):
 
         self.thief_carrying_painting = False
 
-        # flag to indicate that thief has used hacker's hold ability during 
-        # the current hold period. For reward shaping.
+        # Whether the thief has been inside the held alarm's zone during the
+        # current hold. Reward shaping reads it (see _update_hold_used).
         self.hold_used = False
 
         self.thief_exited = False
@@ -575,6 +575,12 @@ class HeistEnv(gym.Env):
         else:
             end_reward = 0.0
 
+        # Reward shaping: F = gamma * Phi(s') - Phi(s). Phi is not reset to 0 when
+        # the episode ends, so a loss keeps the penalty for the route it left
+        # unfinished, and ending closer to the goal scores better. A win ends with
+        # both agents out, so its Phi is 0 anyway. hold_used is updated first, so
+        # the finished-hold step in Phi(s') sees this step's moves and HACK or
+        # RELEASE.
         self._update_hold_used()
         next_potential = self._potential()
         shaping_bonus = self.gamma * next_potential - self.potential
@@ -1032,7 +1038,9 @@ class HeistEnv(gym.Env):
         agent that has exited counts 0.
 
         Returns:
-            The thief's route left plus the hacker's.
+            The thief's route left plus the hacker's, plus one while the
+            hacker holds an alarm the thief no longer needs
+            (_finished_hold_step).
         """
         thief_route = self._route(self.thief_position, self.thief_exited)
         hacker_route = self._route(self.hacker_position, self.hacker_exited)
@@ -1091,15 +1099,16 @@ class HeistEnv(gym.Env):
         state because it changes later rewards and the grids can't show it.
         """
         held = self.alarms.held
+        if held is None:
+            self.hold_used = False
+            return
+
         thief_inside = (
             not self.thief_exited and self.alarms.zone_at(self.thief_position) == held
         )
-        if held is None:
-            self.hold_used = False
-        elif thief_inside:
+        # Outside the zone it keeps its value, so it stays True once used.
+        if thief_inside:
             self.hold_used = True
-        else:
-            pass  # leave it as it is
 
     def _route(self, position: tuple[int, int], exited: bool) -> int:
         """
