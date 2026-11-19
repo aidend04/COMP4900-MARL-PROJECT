@@ -62,7 +62,7 @@ STATE_MESSAGE_SLOTS = 4
 # (Alarms._thief_caught) is left out on purpose, because the grids already
 # give it: a thief inside an ARMED or ALERT zone has always been caught, and
 # for a DISABLED zone it changes nothing, since RELEASE clears it.
-STATE_SCALARS = ("carrying", "holding", "tau", "guard_pace")
+STATE_SCALARS = ("carrying", "holding", "tau", "guard_pace", "hold_used")
 
 
 def true_state_size(max_map_size: Sequence[int], n_max_hall_alarms: int) -> int:
@@ -83,8 +83,8 @@ def true_state_size(max_map_size: Sequence[int], n_max_hall_alarms: int) -> int:
         n_max_hall_alarms: N_max, from the config.
 
     Returns:
-        The number of floats in the vector: 12 x 16 x 12 + 3 x 3 + 4 x 13 + 4
-        = 2,369 with the default config.
+        The number of floats in the vector: 12 x 16 x 12 + 3 x 3 + 4 x 13 + 5
+        = 2,370 with the default config.
     """
     # The grids, then the queue slots, then the message slots, then the
     # scalars.
@@ -111,6 +111,7 @@ def true_state(
     guard_last_reported: Optional[tuple[int, int]] = None,
     guard_pace: float = 0.0,
     lines: Sequence[LineMessage] = ((Message.NONE, None),) * STATE_MESSAGE_SLOTS,
+    hold_used: bool = False,
 ) -> np.ndarray:
     """
     Build the true state for the critics, for info["state"] (see "Observations
@@ -167,6 +168,8 @@ def true_state(
         lines: What arrived on each line this step, as (message, position or
             None) in map coordinates: the thief's line, the hacker's line,
             then the communicator's thief line and hacker line.
+        hold_used: Whether the thief has been inside the held alarm's zone
+            during this hold (HeistEnv.hold_used). False with no hold.
 
     Returns:
         A float32 array of shape (true_state_size(...),).
@@ -253,7 +256,10 @@ def true_state(
     # In STATE_SCALARS order. holding comes from the alarm states, so it can't
     # disagree with them.
     holding = alarms.held is not None
-    scalars = np.array([carrying, holding, tau, guard_pace], dtype=np.float32)
+
+    scalars = np.array(
+        [carrying, holding, tau, guard_pace, hold_used], dtype=np.float32
+    )
 
     # One flat vector: the grids row by row, then the queue, then the message
     # slots, then the scalars.

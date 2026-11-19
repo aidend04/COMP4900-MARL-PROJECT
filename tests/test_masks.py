@@ -65,10 +65,6 @@ def test_masks_have_one_entry_per_action_in_agent_order():
     """
     result = masks()
 
-    # TODO: action_masks() returns each agent's own length, as CLAUDE.md
-    # specifies. The card "Action masks reach the actors" decides where the
-    # masks get padded to 12 for the codebase; if that lands in action_masks(),
-    # update this test.
     assert [m.shape for m in result] == [(10,), (12,), (10,)]
     assert all(m.dtype == bool for m in result)
     assert len(result[Agent.HACKER]) == len(HackerAction)

@@ -99,6 +99,7 @@ def ground_window(
     other_position: Optional[tuple[int, int]],
     guard_position: Optional[tuple[int, int]],
     window_size: int,
+    stolen: bool = False,
 ) -> np.ndarray:
     """
     Build a ground agent's window: the window_size x window_size square centred
@@ -114,7 +115,9 @@ def ground_window(
         - wall: a WALL or PADDING cell, or outside the map.
         - floor: any walkable cell (floor, a hall alarm, the exit or the
           painting), so it means "seen, and you can stand here".
-        - exit, painting: that tile.
+        - exit, painting: that tile. Once the painting is stolen, the
+          painting channel is all zero, so the steal shows in every window
+          that holds the painting cell. The cell still reads as floor.
         - alarm_zone: the cell is in an alarm's zone. alarm_disabled: that
           alarm is DISABLED.
         - other_ground_agent, guard: that one is on the cell.
@@ -128,6 +131,8 @@ def ground_window(
         guard_position: (row, col) of the guard, or None.
         window_size: The window's side, ground_observation_window in the
             config (5).
+        stolen: Whether the thief has stolen the painting. The hacker has no
+            carrying flag, so this is how it sees the steal.
 
     Returns:
         A float32 array of shape (8, window_size, window_size). All zero once
@@ -183,7 +188,7 @@ def ground_window(
                 window[floor, window_row, window_col] = 1.0
             if tile == Tile.ENTRANCE_EXIT:
                 window[exit_cell, window_row, window_col] = 1.0
-            if tile == Tile.PAINTING:
+            if tile == Tile.PAINTING and not stolen:
                 window[painting, window_row, window_col] = 1.0
 
             # The alarm channels: the cell is in a zone, and whether that
@@ -218,6 +223,7 @@ def ground_observation(
     offset: Sequence[int],
     max_map_size: Sequence[int],
     window_size: int,
+    stolen: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Build a ground agent's observation (see "Observation layout" in
@@ -247,6 +253,8 @@ def ground_observation(
             frame_offset.
         max_map_size: The padded frame as (width, height), from the config.
         window_size: The window's side, ground_observation_window (5).
+        stolen: Whether the thief has stolen the painting, passed to
+            ground_window. True for both ground agents after the steal.
 
     Returns:
         (window of shape (8, 5, 5), scalars of shape (5,), slot of shape (13,)),
@@ -254,7 +262,13 @@ def ground_observation(
     """
     # The 5x5 window around the agent, all zero once it has exited.
     window = ground_window(
-        grid, alarms, position, other_position, guard_position, window_size
+        grid,
+        alarms,
+        position,
+        other_position,
+        guard_position,
+        window_size,
+        stolen=stolen,
     )
 
     # Own (x, y) in the frame, the same scale as every message payload. An
