@@ -29,7 +29,7 @@ from heist_env.actions import CommunicatorAction as C
 from heist_env.actions import HackerAction as H
 from heist_env.actions import ThiefAction as T
 from heist_env.agents import Agent
-from heist_env.alarms import AlarmState
+from heist_env.alarms import PAINTING_ALARM, AlarmState
 from heist_env.comm_map import CHANNELS
 from heist_env.guard import guard_sight, search_path
 from heist_env.observations import (
@@ -759,14 +759,17 @@ def test_true_state_shows_the_guards_search_pace(env):
 
 def test_steal(env):
     """
-    Test that STEAL on the painting cell makes the thief carry the painting,
-    in its observation and in the true state, and masks STEAL after.
+    Test that STEAL on the painting cell, with the hacker holding the
+    painting's alarm, makes the thief carry the painting, in its observation
+    and in the true state, and masks STEAL after.
 
     Parameters:
         env: The baseline environment.
     """
     env.thief_position = PAINTING
-    obs, _, terminated, _, info = env.step((T.STEAL, H.STAY, C.SILENT))
+    env.hacker_position = PAINTING
+    env.alarms.hack(PAINTING_ALARM)
+    obs, _, terminated, _, info = env.step((T.STEAL, H.HACK, C.SILENT))
 
     assert terminated is False
     assert obs[Agent.THIEF][1][GROUND_SCALARS.index("carrying")] == 1
@@ -962,20 +965,64 @@ def test_safe_exit(env):
     assert state_grid(env, info, "hacker")[frame_cell(env, ENTRANCE)] == 1
 
 
-def test_steal_comes_before_exit_in_the_same_step(env):
+def test_steal_needs_the_painting_alarm_held(env):
     """
-    Test that stage 4 runs STEAL before EXIT: a hacker EXIT on the step the
-    thief steals is a safe exit, not an early one. The thief stands on the
-    painting, inside its armed zone, so the step also pays one alarm.
+    Test that STEAL sent against the mask, with no hold, does nothing: the
+    thief does not carry, and STEAL stays masked. The thief stands on the
+    painting, inside its armed zone, so the step pays one alarm.
 
     Parameters:
         env: The baseline environment.
     """
     env.thief_position = PAINTING
-    _, rewards, terminated, _, info = env.step((T.STEAL, H.EXIT, C.SILENT))
+    _, rewards, terminated, _, info = env.step((T.STEAL, H.STAY, C.SILENT))
 
     assert terminated is False
     assert_rewards(rewards, -STEP_COST - ALARM)
+    assert not env.thief_carrying_painting
+    assert state_scalar(info, "carrying") == 0
+    assert not info["action_mask"][Agent.THIEF][T.STEAL]
+
+
+def test_steal_mask_follows_the_painting_alarm_hold(env):
+    """
+    Test the STEAL mask through the environment: masked with the thief on the
+    painting until the hacker HACKs the painting's alarm, valid while it holds,
+    and masked again after RELEASE.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.thief_position = PAINTING
+    env.hacker_position = PAINTING
+
+    _, _, _, _, info = env.step((T.STAY, H.STAY, C.SILENT))
+    assert not info["action_mask"][Agent.THIEF][T.STEAL]
+
+    _, _, _, _, info = env.step((T.STAY, H.HACK, C.SILENT))
+    assert info["action_mask"][Agent.THIEF][T.STEAL]
+
+    _, _, _, _, info = env.step((T.STAY, H.RELEASE, C.SILENT))
+    assert not info["action_mask"][Agent.THIEF][T.STEAL]
+
+
+def test_steal_comes_before_exit_in_the_same_step(env):
+    """
+    Test that stage 4 runs STEAL before EXIT: a hacker EXIT on the step the
+    thief steals is a safe exit, not an early one. The hacker holds the
+    painting's alarm, so the steal works and the thief inside the zone pays no
+    alarm. A holding hacker's EXIT is masked, so this step sends it against
+    the mask, only to check the order.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.thief_position = PAINTING
+    env.alarms.hack(PAINTING_ALARM)
+    _, rewards, terminated, _, info = env.step((T.STEAL, H.EXIT, C.SILENT))
+
+    assert terminated is False
+    assert_rewards(rewards, -STEP_COST)
     assert env.thief_carrying_painting
     assert np.flatnonzero(info["action_mask"][Agent.HACKER]).tolist() == [H.STAY]
 

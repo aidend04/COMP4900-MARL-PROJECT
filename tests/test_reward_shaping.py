@@ -41,6 +41,7 @@ from limits import ALGORITHM_GAMMA
 from heist_env.actions import CommunicatorAction as C
 from heist_env.actions import HackerAction as H
 from heist_env.actions import ThiefAction as T
+from heist_env.alarms import PAINTING_ALARM
 from heist_env.benchmark import random_actions
 
 ALGORITHM_CONFIGS = Path(__file__).resolve().parents[1] / "configs" / "algorithm"
@@ -96,6 +97,7 @@ def place(
     guard=GUARD_PARK,
     carrying=False,
     thief_exited=False,
+    painting_held=False,
 ):
     """
     Set up a scene on the unwrapped environment, then recompute the stored
@@ -106,12 +108,16 @@ def place(
         thief, hacker, guard: (row, col) of each.
         carrying: Whether the thief carries the painting.
         thief_exited: Whether the thief has used EXIT after the steal.
+        painting_held: Whether the hacker holds the painting's alarm, which
+            STEAL needs. Set directly, wherever the hacker stands.
     """
     env.thief_position = thief
     env.hacker_position = hacker
     env.guard.position = guard
     env.thief_carrying_painting = carrying
     env.thief_exited = thief_exited
+    if painting_held:
+        env.alarms.hack(PAINTING_ALARM)
     env.potential = env._potential()
 
 
@@ -294,6 +300,7 @@ def test_the_routes_at_the_steal(make_env, k, gamma):
         (T.STEAL, H.STAY, C.SILENT),
         thief=PAINTING,
         hacker=TWO_BELOW_ENTRANCE,
+        painting_held=True,
     )
 
     thief_route = ENTRANCE_TO_PAINTING + EXIT_STEP
@@ -514,6 +521,7 @@ def test_stealing_pays_the_steal_reward_once(make_env, env_kwargs):
         env_kwargs,
         [(T.STEAL, H.STAY, C.SILENT), (T.STAY, H.STAY, C.SILENT)],
         thief=PAINTING,
+        painting_held=True,
     )
 
     assert differences == pytest.approx([env_kwargs["rewards"]["steal"], 0])
@@ -526,7 +534,7 @@ def test_metrics_report_the_steal(make_env):
     """
     env = make_env(map="baseline")
     env.reset(seed=0)
-    place(env.unwrapped, thief=PAINTING, guard=(5, 6))
+    place(env.unwrapped, thief=PAINTING, guard=(5, 6), painting_held=True)
 
     _, _, terminated, _, info = env.step([T.STEAL, H.STAY, C.SILENT])
 

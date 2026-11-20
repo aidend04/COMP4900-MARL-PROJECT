@@ -58,7 +58,7 @@ Every alarm watches a square zone that walls can cut. Only the thief can set an 
   - The check gives the same answer in both directions, because both lines are always checked.
 - **Zone** = the (2r+1) x (2r+1) square around the alarm, minus cells that fail the line-of-sight check, cells that are not walkable (walls and padding are never in a zone), and the entrance (a safe cell, so the agents never start inside a zone). Zones never overlap, so HACK and TRIP always act on exactly one alarm. r = 1 when both map sides are 12 or less; r = 2 for wider maps.
 - A map has 1 to `N_max` + 1 alarms: the painting's alarm, plus 0 to `N_max` hall alarms.
-- The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. To steal without an alert, the hacker must hold this alarm disabled while the thief is in its zone.
+- The painting's alarm sits **on the painting cell**, so its zone is centred on the painting. The thief can only steal while the hacker holds this alarm disabled (see Action rules and masks), so every steal needs the hacker, even with no alarm penalty.
 - **Alarms in the grid**: the `ALARM` cell type marks hall alarms only. The painting's cell stays `PAINTING`, and the painting's alarm is kept only in the alarm list. To find every alarm, read the alarm list; never search the grid for `ALARM` cells, because that misses the painting's alarm. The alarm list puts the painting's alarm first, then the hall alarms.
 - Only the thief sets off an alarm. The hacker is invisible to alarms.
 - The thief entering an Armed zone sends one alert to the guard. No second alert until the thief leaves the zone and comes back. If the alarm re-arms (RELEASE) while the thief is inside, it alerts at once. A thief who is inside a zone during its Alert (on the step of a hacker TRIP) still counts as a thief alert, but the guard is not notified a second time. After that it counts as already alerted: no new alert when the zone is Armed again, until the thief leaves and comes back. Each such alert costs -0.125.
@@ -101,7 +101,7 @@ Three learning agents each pick exactly one action per step, and sending a messa
 Action rules and masks:
 
 - A move goes one cell. Moving into a wall or padding cell leaves the agent where it is (this is **not** masked). Both ground agents may stand on the same cell.
-- STEAL: thief only, only on the painting cell, only while not carrying.
+- STEAL: thief only, only on the painting cell, only while not carrying, and only while the hacker holds the painting's alarm disabled. The hold is read at the start of stage 4, before the hacker's own HACK or RELEASE, so it is the hold the mask showed: a HACK on the steal step comes one step too late, and a RELEASE on it comes after the steal. This keeps the hacker needed in the no-alarm-penalty ablation, where setting off the painting's alarm would otherwise cost nothing. A STEAL sent against the mask does nothing.
 - EXIT: only on the exit cell, and only once the painting has been stolen, for both ground agents. An agent that follows its mask can therefore never exit early. The hacker has no carrying flag in its observation, so on the exit cell this mask is how it finds out the painting was stolen.
 - HACK to start holding: hacker only, only inside an alarm zone.
 - While holding, the hacker's only actions are HACK (keep holding) and RELEASE. It cannot move or transmit.

@@ -20,7 +20,7 @@ from heist_env.actions import (
     ExitOutcome,
 )
 from heist_env.agents import Agent, GROUND_AGENTS
-from heist_env.alarms import Alarms, alarm_radius
+from heist_env.alarms import PAINTING_ALARM, Alarms, alarm_radius
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.guard import Guard, caught_agents, spawn_guard
 from heist_env.grid_map import bfs_distances, load_baseline_map, load_map, GridMap
@@ -458,6 +458,7 @@ class HeistEnv(gym.Env):
             hacker_position=self.hacker_position,
             carrying=self.thief_carrying_painting,
             holding=self.alarms.held is not None,
+            painting_alarm_held=self.alarms.held == PAINTING_ALARM,
             thief_exited=self.thief_exited,
             hacker_exited=self.hacker_exited,
             painting_position=self.grid_map.painting,
@@ -785,6 +786,7 @@ class HeistEnv(gym.Env):
                 self.thief_position,
                 self.grid_map.painting,
                 self.thief_carrying_painting,
+                painting_alarm_held=self.alarms.held == PAINTING_ALARM,
             )
 
         # Handle HACK action for the hacker
@@ -1077,7 +1079,7 @@ class HeistEnv(gym.Env):
         if thief_inside:
             return 0
 
-        if held == 0:  # Painting's alarm
+        if held == PAINTING_ALARM:
             return int(self.thief_carrying_painting)
         else:
             return int(self.hold_used)

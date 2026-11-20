@@ -28,6 +28,11 @@ class AlarmState(IntEnum):
     DISABLED = 2
 
 
+# The painting's alarm is always first in the alarm list (grid_map.alarms), so
+# Alarms.held == PAINTING_ALARM means the hacker holds the painting's alarm.
+PAINTING_ALARM = 0
+
+
 def alarm_radius(
     map_width: int,
     map_height: int,
