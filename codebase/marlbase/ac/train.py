@@ -174,7 +174,9 @@ def _collect_trajectories(
 
         if done.any():
             for i, d in enumerate(done):
-                if d:
+                # Heist change 10.14: do not include info for an environment that
+                # has already finished
+                if d and running[i]:
                     assert (
                         "final_info" in info
                         and info["final_info"][i] is not None
