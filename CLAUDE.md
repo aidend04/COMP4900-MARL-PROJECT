@@ -340,7 +340,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
 | Discount gamma (`algorithm.gamma` in `configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`) | 0.999 (the codebase's default is 0.99) | Also the reward-shaping discount, passed to the environment |
 | Seeds per configuration | 5 | Fixed |
-| Evaluation episodes per seed per map | 500 | Fixed |
+| Evaluation episodes per seed per map (`episodes` in `configs/eval/heist.yaml`) | 500 | Fixed |
 | t-value for a 95% CI with 5 seeds | 2.776 | Fixed |
 
 ## Framework
@@ -358,7 +358,7 @@ Changes we make inside the codebase:
 | 10.1 | `get_value`: the critic takes its own agent's history plus the true state, not all agents' observations joined |
 | 10.2 | A GRU switch per agent instead of one switch for all actors |
 | 10.3 | Turn off the time-limit wrapper through the env key `time_limit_wrapper` (off for Heist, on by default for other environments); the environment ends at `T_max` |
-| 10.4 | An `eval.py` option to load the hand-crafted evaluation maps |
+| 10.4 | The evaluation script, `heist_env/evaluate.py` (`python -m heist_env.evaluate <run folder> ...`), outside `codebase/`: it plays a run's checkpoint on every map in `configs/eval/heist.yaml` (the 6 evaluation maps, then `baseline`; 500 episodes each, episode i with seed `base_seed` + i) and writes one row per episode to `episodes.csv`. Each map's environment is `configs/env/heist.yaml` with only the run's own `ablation_keys` copied from its `config.yaml`, never the last curriculum stage's settings, and without the `HeistMetrics` wrapper, so the hold list is kept |
 | 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
 | 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
 | 10.7 | `record_episodes` (A2C and QMIX) saves videos at the environment's `render_fps` instead of the recorder's default 30 |
