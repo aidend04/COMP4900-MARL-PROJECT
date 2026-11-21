@@ -161,7 +161,9 @@ rewards:
 # (algorithm.gamma, passed in through pass_gamma above), with
 #   Phi = -shaping_scale * (route left) / (route at the start),
 # where the route is the BFS steps the thief and hacker still have to walk, plus
-# one each for the EXIT action (see HeistEnv._potential). Dividing by the starting route makes the whole route
+# one each for the EXIT action, plus one before the steal while the hacker does
+# not hold the painting's alarm (see HeistEnv._potential and _team_route).
+# Dividing by the starting route makes the whole route
 # worth shaping_scale on every map, so Phi runs from -shaping_scale to 0. Phi is
 # not reset to 0 at the end, so a loss keeps the penalty for its unfinished
 # route: over an episode the discounted bonus sums to

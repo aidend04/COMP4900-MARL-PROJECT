@@ -124,8 +124,9 @@ def place(
 
 def route_without_hold(unwrapped):
     """
-    The team's route from the trusted per-agent _route, without any
-    finished-hold step: what the route was before this change.
+    The team's route from the trusted per-agent _route, without the
+    finished-hold step or the hold-start step: the two agents' walking and
+    EXIT steps only.
 
     Parameters:
         unwrapped: The HeistEnv.
@@ -321,7 +322,9 @@ def test_finished_hold_step(make_env, map_name, scene, expected):
 def test_team_route_adds_the_finished_hold_step(make_env, finished):
     """
     Test that the team's route is the two agents' routes plus the
-    finished-hold step: one more only while a finished hold is held.
+    finished-hold step: one more only while a finished hold is held. The
+    hacker holds the painting's alarm in both cases, so no hold-start step is
+    owed.
     """
     _, unwrapped = make(make_env, BASELINE)
     place(
@@ -471,21 +474,15 @@ def test_hacking_with_nothing_to_do_costs_at_once(make_env, env_kwargs):
     assert hack < 0
 
 
-@pytest.mark.parametrize(
-    "map_name, scene",
-    [
-        # Painting's alarm before the steal.
-        (BASELINE, dict(thief=ABOVE_PAINTING_ZONE, hacker=IN_PAINTING_ZONE)),
-        # Hall alarm before the thief has crossed.
-        (HALL_MAP, dict(thief=ABOVE_HALL_ZONE, hacker=HACKER_IN_HALL_ZONE)),
-    ],
-)
-def test_starting_a_useful_hold_costs_nothing(make_env, map_name, scene):
+def test_starting_a_useful_hall_hold_costs_nothing(make_env):
     """
-    Test that a HACK the thief still needs pays the same F as standing still.
+    Test that a HACK of a hall alarm before the thief has crossed its zone
+    pays the same F as standing still. (Starting the painting's hold before
+    the steal pays a step: see test_hold_start_shaping.py.)
     """
-    (hack,) = shaping_terms(make_env, map_name, scene, [H.HACK])
-    (stay,) = shaping_terms(make_env, map_name, scene, [H.STAY])
+    scene = dict(thief=ABOVE_HALL_ZONE, hacker=HACKER_IN_HALL_ZONE)
+    (hack,) = shaping_terms(make_env, HALL_MAP, scene, [H.HACK])
+    (stay,) = shaping_terms(make_env, HALL_MAP, scene, [H.STAY])
 
     assert hack == pytest.approx(stay)
 

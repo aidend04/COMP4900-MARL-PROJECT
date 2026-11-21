@@ -6,7 +6,10 @@ Each step adds F = gamma * Phi(s') - Phi(s) to every agent's reward, where
 gamma is the algorithm's discount, which the codebase passes to the
 environment (change 10.10),
 with Phi = -shaping_scale * (team's route left) / (team's route at the start).
-A route is the BFS steps left plus one for the EXIT action. Each step of route
+A route is the BFS steps left plus one for the EXIT action, and before the
+steal the team's route has one more step while the hacker does not hold the
+painting's alarm (the hold-start step, see test_hold_start_shaping.py). Each
+step of route
 is worth k = shaping_scale / (route at the start), so the whole route is worth
 shaping_scale on every map. Phi is not reset to 0 when the episode ends: a
 loss keeps the penalty for its unfinished route, and a win ends with both
@@ -56,11 +59,13 @@ GUARD_PARK = (1, 8)
 
 # BFS steps from the entrance to the painting on the baseline map. Each ground
 # agent's route from the entrance is there and back, then the EXIT action:
-# 2 * 11 + 1 = 23, and the team's is both agents' together: 46.
+# 2 * 11 + 1 = 23. The team's is both agents' together plus the hold-start
+# step, the HACK on the painting's alarm that the steal needs: 47.
 ENTRANCE_TO_PAINTING = 11
 EXIT_STEP = 1
+HOLD_START_STEP = 1
 START_ROUTE = 2 * ENTRANCE_TO_PAINTING + EXIT_STEP
-TEAM_START_ROUTE = 2 * START_ROUTE
+TEAM_START_ROUTE = 2 * START_ROUTE + HOLD_START_STEP
 
 STEP_COST = 0.001
 
@@ -77,7 +82,7 @@ def scale(env_kwargs):
 def k(scale):
     """
     Fixture for what one step of route is worth on the baseline map:
-    shaping_scale / 46, the team's route at the start.
+    shaping_scale / 47, the team's route at the start.
     """
     return scale / TEAM_START_ROUTE
 
@@ -152,8 +157,8 @@ def test_start_potential_is_both_routes_there_and_back(make_env, scale):
     """
     Test that after reset each ground agent's route is entrance -> painting ->
     exit, then EXIT (2 * 11 + 1 = 23 steps on the baseline map), the team's
-    starting route is both together (46), and the stored potential is
-    -shaping_scale.
+    starting route is both together plus the hold-start step (47), and the
+    stored potential is -shaping_scale.
     """
     env = make_env(map="baseline").unwrapped
     env.reset(seed=0)
@@ -168,13 +173,15 @@ def test_the_whole_route_is_worth_shaping_scale_on_every_map(make_env, scale, se
     """
     Test that on random training maps of different sizes the starting route
     is 4 times the entrance -> painting distance (both agents, there and back)
-    plus each agent's EXIT step, and the starting potential is -shaping_scale
-    whatever the route's length.
+    plus each agent's EXIT step and the hold-start step, and the starting
+    potential is -shaping_scale whatever the route's length.
     """
     env = make_env(map=None).unwrapped
     env.reset(seed=seed)
 
-    assert env.start_route == 4 * env.painting_to_exit + 2 * EXIT_STEP
+    assert env.start_route == (
+        4 * env.painting_to_exit + 2 * EXIT_STEP + HOLD_START_STEP
+    )
     assert env.potential == pytest.approx(-scale)
 
 
@@ -193,14 +200,16 @@ def test_hacker_route_runs_to_the_painting_then_the_exit(make_env, k):
     """
     Test that before the steal the hacker's route is its distance to the
     painting plus painting -> exit plus the EXIT step (9 + 11 + 1 from two
-    cells below the entrance), and after the steal its distance to the exit
-    plus the EXIT step (2 + 1).
+    cells below the entrance), with the hold-start step on top while the
+    painting's alarm is not held, and after the steal its distance to the
+    exit plus the EXIT step (2 + 1).
     """
     env = make_env(map="baseline").unwrapped
     env.reset(seed=0)
 
     place(env, thief=ENTRANCE, hacker=TWO_BELOW_ENTRANCE, carrying=False)
-    assert env.potential == pytest.approx(-k * (START_ROUTE + 9 + 11 + EXIT_STEP))
+    hacker_route = 9 + 11 + EXIT_STEP + HOLD_START_STEP
+    assert env.potential == pytest.approx(-k * (START_ROUTE + hacker_route))
 
     # The thief carries the painting on the exit cell: only its EXIT step is
     # left.
@@ -248,12 +257,12 @@ def test_an_exited_thief_counts_zero(make_env, k):
 def test_a_step_toward_the_painting_earns_a_bonus(make_env, k, gamma):
     """
     Test that the thief stepping from the entrance toward the painting, with
-    the hacker staying on the entrance (route 23), gets
-    F = gamma * Phi(routes 22 + 23) - Phi(routes 23 + 23) > 0.
+    the hacker staying on the entrance (route 23, plus the hold-start step),
+    gets F = gamma * Phi(routes 22 + 24) - Phi(routes 23 + 24) > 0.
     """
     f = bonus(make_env, (T.DOWN, H.STAY, C.SILENT))
 
-    assert f == pytest.approx(gamma * -k * (22 + 23) + k * (23 + 23))
+    assert f == pytest.approx(gamma * -k * (22 + 24) + k * (23 + 24))
     assert f > 0
 
 
@@ -267,7 +276,7 @@ def test_the_hacker_stepping_toward_the_painting_earns_a_bonus(make_env):
 
 def test_standing_still_earns_less_than_moving_toward(make_env, scale, gamma):
     """
-    Test that staying put at the start gives F = (1 - gamma) * k * 46 =
+    Test that staying put at the start gives F = (1 - gamma) * k * 47 =
     (1 - gamma) * shaping_scale, smaller than a step toward the painting.
     """
     still = bonus(make_env, (T.STAY, H.STAY, C.SILENT))
@@ -284,7 +293,7 @@ def test_a_step_away_from_the_painting_costs(make_env, k, gamma):
     """
     f = bonus(make_env, (T.UP, H.STAY, C.SILENT), thief=BELOW_ENTRANCE)
 
-    assert f == pytest.approx(gamma * -k * (23 + 23) + k * (22 + 23))
+    assert f == pytest.approx(gamma * -k * (23 + 24) + k * (22 + 24))
     assert f < 0
 
 
@@ -293,7 +302,8 @@ def test_the_routes_at_the_steal(make_env, k, gamma):
     Test the routes on the step of the steal. The thief's stays the same:
     painting -> exit -> EXIT is 0 + 11 + 1 before and 11 + 1 after. The
     hacker's, two cells below the entrance, falls from 9 + 11 + 1 to 2 + 1,
-    since it now goes straight to the exit.
+    since it now goes straight to the exit. The painting's alarm is held, as
+    the steal needs, so no hold-start step is owed before or after.
     """
     f = bonus(
         make_env,
@@ -312,8 +322,8 @@ def test_the_routes_at_the_steal(make_env, k, gamma):
 def test_a_loss_keeps_its_unfinished_route(make_env, scale, gamma):
     """
     Test that a step ending the episode in a loss (here a catch at the
-    entrance) does not refund the potential: Phi(s') still holds both routes
-    of 23, so F is the same as standing still, not +shaping_scale.
+    entrance) does not refund the potential: Phi(s') still holds the whole
+    starting route, so F is the same as standing still, not +shaping_scale.
     """
     f = bonus(make_env, (T.STAY, H.STAY, C.SILENT), guard=BELOW_ENTRANCE)
 
@@ -357,8 +367,8 @@ def test_the_hackers_exit_earns_a_steps_bonus(make_env, k):
 def test_an_early_exit_earns_no_bonus(make_env, scale, gamma):
     """
     Test that EXIT before the steal, which ends the episode as an early exit,
-    does not count as the route's last step: both routes stay at 23, so F is
-    the same as standing still.
+    does not count as the route's last step: the team's route stays at 47,
+    so F is the same as standing still.
     """
     f = bonus(make_env, (T.STAY, H.EXIT, C.SILENT))
 
@@ -397,10 +407,10 @@ def test_shaping_off_leaves_the_reward_unchanged(make_env):
 def test_the_worked_example(make_env):
     """
     Test the numbers with shaping_scale = 1 and gamma = 1, step cost
-    included, both agents starting on the entrance (routes 23 + 23, so each
-    step of route is worth 1 / 46) and the hacker staying put: a thief step
-    toward the painting nets -0.001 + 1 / 46 = +0.0207, and standing still
-    nets -0.001.
+    included, both agents starting on the entrance (routes 23 + 23 plus the
+    hold-start step, so each step of route is worth 1 / 47) and the hacker
+    staying put: a thief step toward the painting nets -0.001 + 1 / 47 =
+    +0.0203, and standing still nets -0.001.
     """
     rewards = {}
     for name, thief_action in (("toward", T.DOWN), ("still", T.STAY)):
@@ -410,7 +420,7 @@ def test_the_worked_example(make_env):
         _, step_rewards, *_ = env.step([thief_action, H.STAY, C.SILENT])
         rewards[name] = step_rewards[0]
 
-    assert rewards["toward"] == pytest.approx(-0.001 + 1 / 46)
+    assert rewards["toward"] == pytest.approx(-0.001 + 1 / 47)
     assert rewards["still"] == pytest.approx(-0.001)
 
 

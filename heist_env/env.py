@@ -1033,20 +1033,53 @@ class HeistEnv(gym.Env):
         until the steal, then straight to the exit, and end with the EXIT
         action itself. The hacker is paid for each step toward the painting's
         alarm zone, but no more in total than for waiting on the exit: what
-        it earns walking there, it would otherwise get at the steal. For the
-        thief, who is on the painting when it steals, the route stays
-        continuous at the steal. For the hacker it can only fall at the steal,
-        never rise, since d(x, exit) <= d(x, painting) + d(painting, exit). An
-        agent that has exited counts 0.
+        it earns walking there, it would otherwise get at the steal. Before
+        the steal the hacker also owes the HACK on the painting's alarm
+        (_hold_start_step), so the route at the start of an episode is
+        4 * d(entrance, painting) + 3. For the thief, who is on the painting
+        when it steals, the route stays continuous at the steal. For the
+        hacker it can only fall at the steal, never rise, since
+        d(x, exit) <= d(x, painting) + d(painting, exit). An agent that has
+        exited counts 0.
 
         Returns:
             The thief's route left plus the hacker's, plus one while the
             hacker holds an alarm the thief no longer needs
-            (_finished_hold_step).
+            (_finished_hold_step), plus one before the steal while the
+            hacker does not hold the painting's alarm (_hold_start_step).
         """
         thief_route = self._route(self.thief_position, self.thief_exited)
         hacker_route = self._route(self.hacker_position, self.hacker_exited)
-        return thief_route + hacker_route + self._finished_hold_step()
+        return (
+            thief_route
+            + hacker_route
+            + self._finished_hold_step()
+            + self._hold_start_step()
+        )
+
+    def _hold_start_step(self) -> int:
+        """
+        One more step on the hacker's route before the steal while it does
+        not hold the painting's alarm: the HACK it still has to make, since
+        STEAL needs that hold.
+
+        The step is owed when both are true:
+            - The thief does not carry the painting.
+            - The hacker is not holding the painting's alarm (it holds
+              nothing, or it holds a hall alarm).
+
+        Because the step is paid through the potential, the HACK that starts
+        the hold earns one step's bonus and a RELEASE before the steal takes
+        it back, so a HACK/RELEASE loop earns no more than standing still.
+        After the steal the step is gone for good, so it is paid once at
+        most.
+
+        Returns:
+            1 while the step is owed, else 0.
+        """
+        if self.thief_carrying_painting:
+            return 0
+        return int(self.alarms.held != PAINTING_ALARM)
 
     def _finished_hold_step(self) -> int:
         """
