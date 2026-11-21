@@ -244,6 +244,55 @@ def record_episodes(env, model, n_timesteps, path, device):
     recorder.save(path)
 
 
+def load_checkpoint(model, load_path, device):
+    """
+    Heist change 10.15: load a saved checkpoint's weights into a model that
+    has just been built, so a run can start from an earlier run's model (each
+    curriculum stage starts from the stage before it).
+
+    The file is one that main saves: torch.save(model.state_dict(), ...), so
+    it holds the actors, the critics and the target critics, and nothing else.
+    The optimiser is not in it, so the new run's optimiser starts fresh, and
+    the run's step and update counts start at 0.
+
+    The path must be absolute. Hydra changes into the run's output folder
+    before main runs, so a relative path would be looked up there, not where
+    the command was typed.
+
+    The model must have the same layers and sizes as the one that was saved.
+    load_state_dict checks this (strict by default) and raises on a missing
+    key or a size mismatch, which stops the run rather than training a model
+    that was only partly loaded.
+
+    Parameters:
+        model: The model main has just built (A2CNetwork or PPONetwork).
+        load_path: The checkpoint file's absolute path, a str or a Path.
+        device: The device the model is on (cfg.model.device), so a
+            checkpoint saved on "cuda" also loads on "cpu".
+
+    Raises:
+        ValueError: If load_path is not absolute.
+        FileNotFoundError: If there is no file at load_path.
+        RuntimeError: From load_state_dict, if the checkpoint does not fit
+            the model.
+    """
+    path = Path(load_path)
+    if not path.is_absolute():
+        raise ValueError(
+            f"load_path {load_path} is not absolute. Hydra runs from the "
+            "run's output folder, so give the checkpoint's full path."
+        )
+    if not path.is_file():
+        raise FileNotFoundError(f"load_path {load_path} is not a file.")
+
+    # Strict by default: a checkpoint that does not fit the model raises.
+    # The weights are copied into the tensors the optimiser already holds, so
+    # the optimiser needs no rebuild.
+    state_dict = torch.load(path, map_location=device, weights_only=True)
+    model.load_state_dict(state_dict)
+    print(f"Loaded checkpoint from {load_path}.")
+
+
 def main(envs, eval_env, logger, time_limit, **cfg):
     cfg = DictConfig(cfg)
 
@@ -260,6 +309,14 @@ def main(envs, eval_env, logger, time_limit, **cfg):
         cfg,
         state_space=state_space,
     )
+
+    # Heist change 10.15: start from a saved checkpoint when the config
+    # names one. null (the default) trains from scratch. get, so a config
+    # built without the key also trains from scratch.
+    load_path = cfg.get("load_path")
+    if load_path is not None:
+        load_checkpoint(model, load_path, cfg.model.device)
+
     logger.watch(model)
 
     parallel_envs = envs.observation_space[0].shape[0]
