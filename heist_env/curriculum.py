@@ -63,6 +63,7 @@ TOP_LEVEL_KEYS = {
     "seeds",
     "on_cap",
     "gate_window",
+    "gate_min_steps",
     "last_stage_gets_rest",
     "common",
     "stages",
@@ -80,11 +81,13 @@ DRIVER_KEYS = (
     "hydra.run.dir",
 )
 
-# A gate bound's operator -> the key Gate (codebase utils/gate.py) takes.
-OPERATORS = {">=": "at_least", "<=": "at_most"}
+# A gate condition holds a metric and exactly one of these bounds, the keys
+# Gate (codebase utils/gate.py) takes.
+BOUND_KEYS = ("at_least", "at_most")
 
-# The prefix a gate key's last part starts with: heist/mean_win is the CSV's
-# name for the mean of the episode metric heist/win.
+# What results.csv puts before an episode metric's last part: heist/mean_win
+# is the CSV's mean of heist/win. A gate names the episode metric, so a metric
+# starting this way is the CSV's name by mistake and the run would stop on it.
 MEAN_PREFIX = "mean_"
 
 ON_CAP_CHOICES = ("continue", "stop")
@@ -112,14 +115,15 @@ class Stage:
         max_steps: The stage's step cap before the budget is applied, or None
             (allowed only for the last stage, with last_stage_gets_rest).
         overrides: Hydra override key -> value, on top of the common ones.
-        gate: Gate key -> bound as written in the file ("heist/mean_win" ->
-            ">= 0.95"), or None for no gate.
+        gate: The stop_when conditions, in the file's order, each
+            {"metric": "heist/win", "at_least": 0.95} (or "at_most"), with
+            the bound a float; or None for no gate.
     """
 
     name: str
     max_steps: Optional[int]
     overrides: dict[str, Any]
-    gate: Optional[dict[str, str]]
+    gate: Optional[list[dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -133,7 +137,10 @@ class Curriculum:
         seeds: The seeds to train, in order.
         on_cap: "continue" (a stage that reaches its cap without passing
             its gate hands its model on) or "stop" (the seed ends there).
-        gate_window: Environment steps each gate averages over.
+        gate_window: Environment steps each gate averages over
+            (stop_when.window).
+        gate_min_steps: Environment steps before which no gate can pass
+            (stop_when.min_steps).
         last_stage_gets_rest: Whether the last stage's cap is the whole
             budget left (its max_steps, if any, is ignored).
         common: Hydra override key -> value for every stage.
@@ -145,6 +152,7 @@ class Curriculum:
     seeds: list[int]
     on_cap: str
     gate_window: int
+    gate_min_steps: int
     last_stage_gets_rest: bool
     common: dict[str, Any]
     stages: list[Stage]
@@ -165,12 +173,12 @@ def load_curriculum(path: Path) -> Curriculum:
             key, no stages, a stage without a name or with a key outside
             STAGE_KEYS, two stages with one name, on_cap not in
             ON_CAP_CHOICES, total_steps, gate_window or a max_steps not above
-            0, a stage other than the last without max_steps (or the last
-            without one while last_stage_gets_rest is false), the max_steps
-            of every stage but the last adding up to total_steps or more (the
-            last stage could get no steps), common or a stage's overrides not
-            a mapping or setting a DRIVER_KEYS key, or a gate parse_gate
-            refuses.
+            0, gate_min_steps below 0, a stage other than the last without
+            max_steps (or the last without one while last_stage_gets_rest is
+            false), the max_steps of every stage but the last adding up to
+            total_steps or more (the last stage could get no steps), common or
+            a stage's overrides not a mapping or setting a DRIVER_KEYS key, or
+            a gate _check_gate refuses.
     """
     with open(path, encoding="utf-8") as file:
         data = yaml.safe_load(file)
@@ -190,11 +198,15 @@ def load_curriculum(path: Path) -> Curriculum:
     # 2. The plain settings.
     total_steps = _whole_number(data["total_steps"], "total_steps")
     gate_window = _whole_number(data["gate_window"], "gate_window")
+    gate_min_steps = _whole_number(data["gate_min_steps"], "gate_min_steps")
     if total_steps <= 0:
         raise ValueError("total_steps must be above 0")
 
     if gate_window <= 0:
         raise ValueError("gate_window must be above 0")
+
+    if gate_min_steps < 0:
+        raise ValueError("gate_min_steps must be 0 or more")
 
     if data["on_cap"] not in ON_CAP_CHOICES:
         raise ValueError(f"on_cap must be one of {ON_CAP_CHOICES}")
@@ -234,8 +246,7 @@ def load_curriculum(path: Path) -> Curriculum:
         overrides = entry.get("overrides") or {}
         _check_overrides(overrides, f"stage {name}")
 
-        gate = entry.get("gate")
-        parse_gate(gate, gate_window)  # only to raise early on a bad gate
+        gate = _check_gate(entry.get("gate"), f"stage {name}")
 
         stages.append(Stage(name, max_steps, overrides, gate))
 
@@ -265,6 +276,7 @@ def load_curriculum(path: Path) -> Curriculum:
         seeds=data["seeds"],
         on_cap=data["on_cap"],
         gate_window=gate_window,
+        gate_min_steps=gate_min_steps,
         last_stage_gets_rest=last_stage_gets_rest,
         common=common,
         stages=stages,
@@ -315,68 +327,117 @@ def _check_overrides(overrides: Any, where: str) -> None:
             raise ValueError(f"{where} sets {key}, which the driver sets itself")
 
 
-def parse_gate(gate: Optional[dict[str, str]], window: int) -> Optional[dict[str, Any]]:
+def _check_gate(gate: Any, where: str) -> Optional[list[dict[str, Any]]]:
     """
-    Turn a stage's gate, as the curriculum file writes it, into the
-    algorithm.stop_when value the run's Gate reads (codebase utils/gate.py).
+    Check a stage's gate before anything runs, so a bad one fails at load
+    rather than when its stage starts, maybe many hours into a seed (and a
+    fix to the file would then block the resume).
 
-    {"heist/mean_win": ">= 0.95", "heist/mean_alarm_trips": "<= 0.1"} with a
-    window of 1,000,000 becomes
-        {"window": 1000000, "min_steps": 0, "conditions": [
-            {"metric": "heist/win", "at_least": 0.95},
-            {"metric": "heist/alarm_trips", "at_most": 0.1}]}
-
-    min_steps is 0 because Gate already waits for a full window.
+    A gate is a list of stop_when conditions (codebase utils/gate.py), each
+    a metric and exactly one bound:
+        [{"metric": "heist/win", "at_least": 0.95},
+         {"metric": "heist/alarm_trips", "at_most": 0.1}]
 
     Parameters:
-        gate: Gate key -> bound, or None.
-        window: The curriculum's gate_window.
+        gate: The stage's gate as YAML read it.
+        where: Which stage it is, for the error message.
 
     Returns:
-        dict or None: The stop_when value, or None when gate is None.
+        list or None: The conditions in the file's order, each a new dict
+        with "metric" first and the bound as a float; None when gate is None.
 
     Raises:
-        ValueError: If gate is an empty dict, a key's last part does not
-            start with MEAN_PREFIX, or a bound is not an operator from
-            OPERATORS followed by a number. The message names the key.
+        ValueError: If gate is not a non-empty list, a condition is not a
+            mapping, has a key other than "metric" and BOUND_KEYS, has no
+            metric, has a metric whose last part starts with MEAN_PREFIX (the
+            CSV's name), does not have exactly one bound, or has a bound that
+            is not a number. The message names the stage and the metric.
     """
-
     if gate is None:
         return None
 
-    if not gate:
-        raise ValueError("gate cannot be an empty dict")
+    if not isinstance(gate, list) or not gate:
+        raise ValueError(
+            f"{where}: gate must be a list of conditions such as "
+            f"[{{metric: heist/win, at_least: 0.9}}], or null, not {gate!r}"
+        )
 
     conditions = []
-    for key, bound in gate.items():
-        # "heist/mean_win" -> head "heist/", last "mean_win" -> "heist/win".
-        head, slash, last = key.rpartition("/")
-        if not last.startswith(MEAN_PREFIX):
+    for condition in gate:
+        if not isinstance(condition, dict):
             raise ValueError(
-                f"gate key {key} must end with {MEAN_PREFIX}..., "
-                "as results.csv names it"
+                f"{where}: each gate condition must be a mapping, not {condition!r}"
             )
-        metric = head + slash + last[len(MEAN_PREFIX) :]
 
-        # A bare number (heist/mean_win: 0.95) has no operator, and YAML
-        # reads it as a float rather than a string.
-        if not isinstance(bound, str):
+        unknown = set(condition) - {"metric", *BOUND_KEYS}
+        if unknown:
             raise ValueError(
-                f"gate key {key} needs an operator and a number in quotes, "
-                f'such as ">= 0.95", not {bound!r}'
+                f"{where}: a gate condition has unknown keys {sorted(unknown)}"
             )
-        bound = bound.strip()
-        operator = bound[:2]
-        if operator not in OPERATORS:
-            raise ValueError(f"gate key {key} has unknown operator {operator}")
-        try:
-            value = float(bound[2:])
-        except ValueError as e:
-            raise ValueError(f"gate key {key} has non-numeric bound {bound}") from e
 
-        conditions.append({"metric": metric, OPERATORS[operator]: value})
+        metric = condition.get("metric")
+        if not isinstance(metric, str) or not metric:
+            raise ValueError(
+                f"{where}: every gate condition needs a metric, not {condition!r}"
+            )
 
-    return {"window": window, "min_steps": 0, "conditions": conditions}
+        # "heist/mean_win" -> head "heist/", last "mean_win": the CSV's name
+        # for heist/win, which no episode holds.
+        head, slash, last = metric.rpartition("/")
+        if last.startswith(MEAN_PREFIX):
+            episode_metric = head + slash + last[len(MEAN_PREFIX) :]
+            raise ValueError(
+                f"{where}: gate metric {metric} is the name results.csv logs; "
+                f"name the episode metric, {episode_metric}"
+            )
+
+        bounds = [key for key in BOUND_KEYS if key in condition]
+        if len(bounds) != 1:
+            raise ValueError(
+                f"{where}: gate metric {metric} needs exactly one of {BOUND_KEYS}"
+            )
+
+        bound = condition[bounds[0]]
+        # bool before the number check: isinstance(True, int) is True.
+        if isinstance(bound, bool) or not isinstance(bound, (int, float)):
+            raise ValueError(
+                f"{where}: gate metric {metric}: {bounds[0]} must be a number, "
+                f"not {bound!r}"
+            )
+
+        conditions.append({"metric": metric, bounds[0]: float(bound)})
+
+    return conditions
+
+
+def stop_when(curriculum: Curriculum, stage: Stage) -> Optional[dict[str, Any]]:
+    """
+    The algorithm.stop_when value one stage runs with (codebase
+    utils/gate.py): the curriculum's window and min_steps around the stage's
+    conditions.
+
+    With gate_window 1e6, gate_min_steps 1e6 and the hold stage's gate:
+        {"window": 1000000, "min_steps": 1000000, "conditions": [
+            {"metric": "heist/win", "at_least": 0.95},
+            {"metric": "heist/holds", "at_least": 0.8},
+            {"metric": "heist/alarm_trips", "at_most": 0.1}]}
+
+    Parameters:
+        curriculum: The curriculum.
+        stage: One of its stages.
+
+    Returns:
+        dict or None: The stop_when value, or None when the stage has no
+        gate.
+    """
+    if stage.gate is None:
+        return None
+
+    return {
+        "window": curriculum.gate_window,
+        "min_steps": curriculum.gate_min_steps,
+        "conditions": [dict(condition) for condition in stage.gate],
+    }
 
 
 def format_override(key: str, value: Any) -> str:
@@ -461,7 +522,7 @@ def step_cap(curriculum: Curriculum, index: int, steps_used: int) -> int:
     the cap is then 0, never negative.
 
     With the default file and every earlier stage at its cap, the last stage
-    gets 9e7 - 8.5e7 = 5e6 steps.
+    gets 1.1e8 - 1.05e8 = 5e6 steps.
 
     Parameters:
         curriculum: The curriculum.
@@ -537,7 +598,7 @@ def build_command(
         seed=<seed>
         <stage_overrides, in order>
         algorithm.total_steps=<cap>
-        algorithm.stop_when=<parse_gate of the stage's gate, or null>
+        algorithm.stop_when=<stop_when of the stage, or null>
         algorithm.load_path=<load_path, or null>
         hydra.run.dir=<run_dir, with forward slashes>
 
@@ -569,11 +630,11 @@ def build_command(
         format_override(k, v) for k, v in stage_overrides(curriculum, stage).items()
     ]
 
-    stop_when = parse_gate(stage.gate, curriculum.gate_window)
+    gate = stop_when(curriculum, stage)
     folder = run_dir(curriculum, algorithm, seed, index).as_posix()
     command += [
         format_override("algorithm.total_steps", cap),
-        format_override("algorithm.stop_when", stop_when),
+        format_override("algorithm.stop_when", gate),
         format_override("algorithm.load_path", load_path),
         format_override("hydra.run.dir", folder),
     ]
