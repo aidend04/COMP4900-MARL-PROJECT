@@ -126,6 +126,9 @@ class A2CNetwork(nn.Module):
         self.optimizer = optimizer(self.parameters(), lr=lr)
         self.target_update_interval_or_tau = cfg.target_update_interval_or_tau
 
+        self.updates = 0
+        self.last_target_update = 0
+
         self.standardise_returns = cfg.standardise_returns
         if self.standardise_returns:
             self.ret_ms = RunningMeanStd(shape=(self.n_agents,), device=device)
@@ -248,6 +251,33 @@ class A2CNetwork(nn.Module):
         for target_param, source_param in zip(target.parameters(), source.parameters()):
             target_param.data.copy_((1 - t) * target_param.data + t * source_param.data)
 
+    def update_target(self):
+        """
+        Heist change 10.13: count this update and refresh the target critics
+        on the update schedule, not the environment-step schedule.
+
+        target_update_interval_or_tau above 1 is a number of updates: the
+        targets are copied from the critics (soft_update(1.0)) once every that
+        many updates, whatever the rollouts' lengths and the number of parallel
+        environments. Below 1 it is tau: the targets move that share of the way
+        toward the critics on every update. Exactly 1 does nothing, as before.
+
+        Call it once at the end of each update, after the optimiser step. A
+        PPO update counts once, however many epochs it runs.
+        """
+        self.updates += 1
+
+        if (
+            self.target_update_interval_or_tau > 1.0
+            and (self.updates - self.last_target_update)
+            >= self.target_update_interval_or_tau
+        ):
+            self.soft_update(1.0)
+            self.last_target_update = self.updates
+
+        elif self.target_update_interval_or_tau < 1.0:
+            self.soft_update(self.target_update_interval_or_tau)
+
     def update(self, batch, step):
         # Heist change 10.1: batch.states holds the true state at every step,
         # (steps + 1, envs, state_dim) like batch.obss, or None when the
@@ -299,13 +329,10 @@ class A2CNetwork(nn.Module):
         loss = actor_loss + self.value_loss_coef * value_loss
         grad_norm, update_norm = self.optimiser_step(loss)
 
-        if (
-            self.target_update_interval_or_tau > 1.0
-            and step % self.target_update_interval_or_tau == 0
-        ):
-            self.soft_update(1.0)
-        elif self.target_update_interval_or_tau < 1.0:
-            self.soft_update(self.target_update_interval_or_tau)
+        # Heist change 10.13: update the target critics on the update schedule,
+        # not the environment-step schedule. See self.update_target().
+        # Similar to QNetwork.update_target
+        self.update_target()
 
         return {
             "loss": loss.item(),
@@ -422,13 +449,9 @@ class PPONetwork(A2CNetwork):
                 ((entropy * batch.filled).sum() / batch.filled.sum()).item()
             )
 
-        # update target network after last epoch
-        if (
-            self.target_update_interval_or_tau > 1.0
-            and step % self.target_update_interval_or_tau == 0
-        ):
-            self.soft_update(1.0)
-        elif self.target_update_interval_or_tau < 1.0:
-            self.soft_update(self.target_update_interval_or_tau)
+        # Heist change 10.13: update the target critics on the update schedule,
+        # not the environment-step schedule. See self.update_target().
+        # Similar to QNetwork.update_target
+        self.update_target()
 
         return {key: sum(values) / len(values) for key, values in metrics.items()}
