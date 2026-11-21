@@ -161,8 +161,12 @@ folder:
   path must be absolute, because Hydra runs from the run's output folder. The
   new run must use the same algorithm and network settings, and its step count
   starts at 0.
+- Every run ends by saving its last model to `checkpoints/model_s<step>.pt` and
+  writing `gate.json` to its folder (change 10.16). To stop a run once it is
+  good enough, set `algorithm.stop_when` (`window`, `min_steps` and
+  `conditions`; see the comment in the codebase's `configs/default.yaml`).
 - The folder starts with the run's start time, so runs sort in the order they
-  ran. It holds `config.yaml`, `results.csv`, `run.log`, `checkpoints/` and
+  ran. It holds `config.yaml`, `results.csv`, `run.log`, `gate.json`, `checkpoints/` and
   `videos/`. `outputs/` is not in Git.
 - Run one training job at a time. Two at once start 96 worker processes and
   run out of Windows paging file (`WinError 1455`).

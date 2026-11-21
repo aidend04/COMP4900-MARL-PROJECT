@@ -1,4 +1,5 @@
 from collections import namedtuple
+import json
 from pathlib import Path
 
 from einops import rearrange
@@ -8,6 +9,7 @@ import hydra
 from omegaconf import DictConfig
 import torch
 
+from marlbase.utils.gate import Gate
 from marlbase.utils.video import VideoRecorder
 
 # Heist change 10.1: states holds the true state at every step, or None when
@@ -293,6 +295,48 @@ def load_checkpoint(model, load_path, device):
     print(f"Loaded checkpoint from {load_path}.")
 
 
+def finish_run(model, step, gate):
+    """
+    Heist change 10.16: end a run by saving its last model and writing
+    gate.json, whether the run stopped at its gate or reached total_steps.
+
+    The model goes to checkpoints/model_s<step>.pt, the name eval.py looks
+    for, so the run's newest checkpoint is always its last step. Without
+    this a run that stopped between two save_interval marks would only have
+    the earlier one.
+
+    gate.json, in the run's output folder, is what the curriculum driver
+    reads to decide what the next stage loads:
+        steps: the environment steps the run used (an int).
+        passed: true or false with a gate (gate.passed(step)); null without
+            one.
+        means: the gate's means over its last window (gate.means(step)), or
+            null without a gate or with no episode in the window.
+        checkpoint: the saved file's path, relative to the run's folder.
+
+    Both paths are relative: Hydra has already changed into the run's output
+    folder.
+
+    Parameters:
+        model: The trained model.
+        step: The run's environment-step count.
+        gate: The run's Gate, or None when stop_when is null.
+    """
+    # Save the last model under the name eval.py looks for.
+    checkpoint = f"checkpoints/model_s{step}.pt"
+    Path("checkpoints").mkdir(exist_ok=True)
+    torch.save(model.state_dict(), checkpoint)
+
+    data = {
+        "steps": int(step),
+        "passed": gate.passed(step) if gate is not None else None,
+        "means": gate.means(step) if gate is not None else None,
+        "checkpoint": checkpoint,
+    }
+    with open("gate.json", "w") as f:
+        json.dump(data, f, indent=2)
+
+
 def main(envs, eval_env, logger, time_limit, **cfg):
     cfg = DictConfig(cfg)
 
@@ -317,6 +361,14 @@ def main(envs, eval_env, logger, time_limit, **cfg):
     if load_path is not None:
         load_checkpoint(model, load_path, cfg.model.device)
 
+    # Heist change 10.16: a gate that stops the run once it is good enough.
+    # null (the default) runs to total_steps.
+    stop_when = cfg.get("stop_when")
+    if stop_when is not None:
+        gate = Gate(stop_when.window, stop_when.min_steps, stop_when.conditions)
+    else:
+        gate = None
+
     logger.watch(model)
 
     parallel_envs = envs.observation_space[0].shape[0]
@@ -336,6 +388,10 @@ def main(envs, eval_env, logger, time_limit, **cfg):
             cfg.model.device,
             cfg.use_proper_termination,
         )
+
+        # Heist change 10.16: keep this rollout's finished episodes for the
+        # gate, before the update's metrics are appended to the same list.
+        episodes = list(infos)
 
         metrics = model.update(batch, step)
         infos.append(metrics)
@@ -361,5 +417,16 @@ def main(envs, eval_env, logger, time_limit, **cfg):
 
         updates += 1
         step += t * parallel_envs
+
+        # Heist change 10.16: stop once the gate passes. This comes after
+        # step is advanced, so the gate sees the steps this rollout used.
+        if gate is not None:
+            gate.add(step, episodes)
+            if gate.passed(step):
+                break
+
+    # Heist change 10.16: every run, gate or not, saves its last model and
+    # writes gate.json.
+    finish_run(model, step, gate)
 
     envs.close()
