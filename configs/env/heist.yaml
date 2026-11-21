@@ -83,6 +83,15 @@ painting_min_distance: 10
 # Tunable: 0 to 3.
 n_max_hall_alarms: 2
 
+# A lower limit on hall alarms for random training maps: each map gets 0 to
+# this many. null means no cap, so n_max_hall_alarms is the limit. A
+# curriculum stage sets it (0, then 1) to train with fewer hall alarms while
+# n_max_hall_alarms stays the same. Lowering n_max_hall_alarms itself would
+# shorten the critics' true state (3 values per alarm), and a checkpoint from
+# that stage would not load in the next one. Map files ignore it.
+# Tunable: null, or 0 to n_max_hall_alarms. null for every final run.
+hall_alarm_cap: null
+
 # --- Alarms --------------------------------------------------------------------
 
 # Zone radius r: a zone is the (2r+1) x (2r+1) square around the alarm, cut by

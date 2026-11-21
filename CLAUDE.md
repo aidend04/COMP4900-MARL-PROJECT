@@ -20,7 +20,7 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
 - A BFS path must exist entrance -> painting -> exit (entrance). A map that fails is regenerated.
 - Every walkable cell must be reachable from the entrance: walls may not cut off a pocket, which no agent could enter and the guard could never patrol. A map that fails is rejected (a random map is regenerated).
 - One painting, on a reachable floor cell, at a shortest-path distance of at least 10 from the entrance (tunable in steps of 1).
-- **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random. No two alarm zones may share a cell (the painting's alarm included); a map that breaks this is regenerated. `check_zones_disjoint` in `heist_env/alarms.py` checks it.
+- **Training maps** are generated at random from a seed every episode; the same seed gives the same map. Each gets 0 to `N_max` hall alarms, placed at random. A curriculum stage can lower that limit for its own run with `hall_alarm_cap` (see Configuration values); map files ignore the cap. No two alarm zones may share a cell (the painting's alarm included); a map that breaks this is regenerated. `check_zones_disjoint` in `heist_env/alarms.py` checks it.
 - **Baseline map**: a fixed 10x10 file with no hall alarms. The guard starts on the floor cell farthest from both the entrance and the painting: of the floor cells reachable from the entrance, the one with the largest min(BFS steps to the entrance, BFS steps to the painting). Ties go to the larger sum of the two distances, then the lowest row, then the lowest column, so a map always gives the same start.
 - **Evaluation maps**: 6 hand-crafted files in `heist_env/maps/`, never used in training: one per variant (0 hall alarms; 1 avoidable; 1 not avoidable; 2 avoidable; 2 not avoidable), plus a second 1-not-avoidable map wider than 12 cells, so its alarm has the large zone (r = 2). Each must satisfy the BFS-path rule. "Avoidable" means some path from the entrance to the painting never enters that alarm's zone. Each is selected by its file name (see Map selection):
   - `eval_no_alarms`: 0 hall alarms (12x12, r = 1).
@@ -310,6 +310,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Largest grid (`max_map_size`) | 16 wide x 12 high; (16, 12) as (width, height) | Fixed |
 | Hall alarms per training map | 0 to `N_max` | — |
 | `N_max` (`n_max_hall_alarms`) | 2 | 0 to 3 |
+| Hall-alarm cap (`hall_alarm_cap`) | `null` (no cap): random maps get 0 to `N_max` hall alarms | `null`, or 0 to `N_max`: random maps get 0 to this many. For a curriculum stage only. `N_max` stays the same, so the true state keeps its length and a checkpoint from the stage loads in the next one. Map files ignore it |
 | `D_min` (`guard_spawn_min_distance`) | 6 | 4 to 8 |
 | Painting minimum distance from entrance (`painting_min_distance`) | 10 | Steps of 1 |
 | Largest wall share of a random map's interior (`max_wall_density`) | 0.2 | 0.0 to 0.5 |

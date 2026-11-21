@@ -70,6 +70,7 @@ class HeistEnv(gym.Env):
         map_generation_attempts: int,
         painting_min_distance: int,
         n_max_hall_alarms: int,
+        hall_alarm_cap: Optional[int],
         alarm_radius_small: int,
         alarm_radius_large: int,
         alarm_radius_max_side: int,
@@ -111,6 +112,11 @@ class HeistEnv(gym.Env):
         self.painting_min_distance = painting_min_distance
 
         self.n_max_hall_alarms = n_max_hall_alarms
+
+        # A lower limit on hall alarms for random maps, or None. Only
+        # generate_map reads it: the true state's size and the map files'
+        # limit still come from n_max_hall_alarms.
+        self.hall_alarm_cap = hall_alarm_cap
 
         self.alarm_radius_small = alarm_radius_small
         self.alarm_radius_large = alarm_radius_large
@@ -274,6 +280,7 @@ class HeistEnv(gym.Env):
                 min_map_size=self.min_map_size,
                 max_map_size=self.max_map_size,
                 n_max_hall_alarms=self.n_max_hall_alarms,
+                hall_alarm_cap=self.hall_alarm_cap,
                 guard_spawn_min_distance=self.guard_spawn_min_distance,
                 alarm_radius_small=self.alarm_radius_small,
                 alarm_radius_large=self.alarm_radius_large,
