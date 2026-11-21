@@ -51,8 +51,9 @@ def test_an_a2c_update_reports_both_sizes(heist_spaces, algorithm):
     """
     Test that an IA2C or MAA2C update returns grad_norm and update_norm, and
     that update_norm is the distance the optimiser step moved the parameters.
-    The step number is 1 so that the target critics are not refreshed in this
-    update; a refresh is a copy, not part of the optimiser step.
+    A single update never refreshes the target critics (the first refresh
+    comes after update 200, change 10.13), and a refresh is a copy, not part
+    of the optimiser step, so update_norm covers the optimiser step only.
     """
     network = build(heist_spaces, algorithm)
     before = trained_parameters(network)
