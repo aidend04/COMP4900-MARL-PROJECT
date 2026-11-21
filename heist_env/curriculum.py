@@ -31,13 +31,14 @@ gate.json, checkpoints/.
 
 import argparse
 import dataclasses
+import json
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
-import json
+
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,20 @@ OUTPUT_ROOT = Path("outputs") / "curriculum"
 
 MANIFEST_NAME = "manifest.json"
 GATE_NAME = "gate.json"
+
+# The keys a curriculum file and each of its stages may hold. A typo such as
+# "gates" would otherwise be dropped without a word.
+TOP_LEVEL_KEYS = {
+    "name",
+    "total_steps",
+    "seeds",
+    "on_cap",
+    "gate_window",
+    "last_stage_gets_rest",
+    "common",
+    "stages",
+}
+STAGE_KEYS = {"name", "max_steps", "overrides", "gate"}
 
 # The overrides the driver sets itself. A common or stage override of one of
 # these is an error, since Hydra refuses a key given twice and the driver's
@@ -147,30 +162,25 @@ def load_curriculum(path: Path) -> Curriculum:
 
     Raises:
         ValueError: If the file breaks a rule: a missing or unknown top-level
-            key, no stages, two stages with one name, on_cap not in
-            ON_CAP_CHOICES, total_steps or gate_window not above 0, a stage
-            other than the last without max_steps (or the last without one
-            while last_stage_gets_rest is false), the max_steps of every
-            stage but the last adding up to total_steps or more (the last
-            stage could get no steps), a DRIVER_KEYS key in common or a
-            stage's overrides, or a gate parse_gate refuses.
+            key, no stages, a stage without a name or with a key outside
+            STAGE_KEYS, two stages with one name, on_cap not in
+            ON_CAP_CHOICES, total_steps, gate_window or a max_steps not above
+            0, a stage other than the last without max_steps (or the last
+            without one while last_stage_gets_rest is false), the max_steps
+            of every stage but the last adding up to total_steps or more (the
+            last stage could get no steps), common or a stage's overrides not
+            a mapping or setting a DRIVER_KEYS key, or a gate parse_gate
+            refuses.
     """
     with open(path, encoding="utf-8") as file:
         data = yaml.safe_load(file)
 
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must hold a mapping of curriculum settings")
+
     # 1. The top-level keys, exactly.
-    expected = {
-        "name",
-        "total_steps",
-        "seeds",
-        "on_cap",
-        "gate_window",
-        "last_stage_gets_rest",
-        "common",
-        "stages",
-    }
-    missing = expected - set(data)
-    unknown = set(data) - expected
+    missing = TOP_LEVEL_KEYS - set(data)
+    unknown = set(data) - TOP_LEVEL_KEYS
     if missing:
         raise ValueError(f"missing top-level keys: {sorted(missing)}")
 
@@ -194,7 +204,7 @@ def load_curriculum(path: Path) -> Curriculum:
         raise ValueError("last_stage_gets_rest must be true or false")
 
     common = data["common"] or {}
-    _check_no_driver_keys(common, "common")
+    _check_overrides(common, "common")
 
     # 3. The stages.
     if not data["stages"]:
@@ -203,7 +213,13 @@ def load_curriculum(path: Path) -> Curriculum:
     stages = []
 
     for entry in data["stages"]:
+        if not isinstance(entry, dict) or "name" not in entry:
+            raise ValueError(f"every stage needs a name, got {entry!r}")
         name = entry["name"]
+
+        unknown = set(entry) - STAGE_KEYS
+        if unknown:
+            raise ValueError(f"stage {name} has unknown keys: {sorted(unknown)}")
 
         if any(stage.name == name for stage in stages):
             raise ValueError(f"two stages are named {name}")
@@ -212,9 +228,11 @@ def load_curriculum(path: Path) -> Curriculum:
 
         if max_steps is not None:
             max_steps = _whole_number(max_steps, f"stage {name}: max_steps")
+            if max_steps <= 0:
+                raise ValueError(f"stage {name}: max_steps must be above 0")
 
         overrides = entry.get("overrides") or {}
-        _check_no_driver_keys(overrides, f"stage {name}")
+        _check_overrides(overrides, f"stage {name}")
 
         gate = entry.get("gate")
         parse_gate(gate, gate_window)  # only to raise early on a bad gate
@@ -258,6 +276,13 @@ def _whole_number(value: Any, label: str) -> int:
     Turn a step count into an int. YAML reads 9.0e+7 as a float, so 1.5e+7 is
     fine and 1.5 is not.
 
+    Parameters:
+        value: The value as YAML read it.
+        label: What the value is, for the error message.
+
+    Returns:
+        int: The value as an int.
+
     Raises:
         ValueError: If value is not a whole number. The message names label.
     """
@@ -268,10 +293,23 @@ def _whole_number(value: Any, label: str) -> int:
     return int(value)
 
 
-def _check_no_driver_keys(overrides: dict[str, Any], where: str) -> None:
+def _check_overrides(overrides: Any, where: str) -> None:
     """
-    Raise if overrides sets a key the driver sets itself (DRIVER_KEYS).
+    Check a block of overrides (common, or a stage's) before anything runs:
+    stage_overrides needs a mapping, and the driver's own keys are its alone.
+
+    Parameters:
+        overrides: The block as YAML read it.
+        where: Which block it is, for the error message.
+
+    Raises:
+        ValueError: If overrides is not a mapping, or sets a key the driver
+            sets itself (DRIVER_KEYS).
     """
+    if not isinstance(overrides, dict):
+        raise ValueError(
+            f"{where} overrides must be a mapping of key: value, " f"not {overrides!r}"
+        )
     for key in overrides:
         if key in DRIVER_KEYS:
             raise ValueError(f"{where} sets {key}, which the driver sets itself")
@@ -309,30 +347,36 @@ def parse_gate(gate: Optional[dict[str, str]], window: int) -> Optional[dict[str
     if not gate:
         raise ValueError("gate cannot be an empty dict")
 
+    conditions = []
     for key, bound in gate.items():
-        if not key.split("/")[-1].startswith(MEAN_PREFIX):
-            raise ValueError(f"gate key {key} must end with {MEAN_PREFIX}...")
-        operator = bound.strip()[:2]
+        # "heist/mean_win" -> head "heist/", last "mean_win" -> "heist/win".
+        head, slash, last = key.rpartition("/")
+        if not last.startswith(MEAN_PREFIX):
+            raise ValueError(
+                f"gate key {key} must end with {MEAN_PREFIX}..., "
+                "as results.csv names it"
+            )
+        metric = head + slash + last[len(MEAN_PREFIX) :]
+
+        # A bare number (heist/mean_win: 0.95) has no operator, and YAML
+        # reads it as a float rather than a string.
+        if not isinstance(bound, str):
+            raise ValueError(
+                f"gate key {key} needs an operator and a number in quotes, "
+                f'such as ">= 0.95", not {bound!r}'
+            )
+        bound = bound.strip()
+        operator = bound[:2]
         if operator not in OPERATORS:
             raise ValueError(f"gate key {key} has unknown operator {operator}")
         try:
-            float(bound.strip()[2:])
+            value = float(bound[2:])
         except ValueError as e:
             raise ValueError(f"gate key {key} has non-numeric bound {bound}") from e
 
-    return {
-        "window": window,
-        "min_steps": 0,
-        "conditions": [
-            {
-                "metric": key.rsplit("/", 1)[0]
-                + "/"
-                + key.rsplit("/", 1)[1][len(MEAN_PREFIX) :],
-                OPERATORS[bound.strip()[:2]]: float(bound.strip()[2:]),
-            }
-            for key, bound in gate.items()
-        ],
-    }
+        conditions.append({"metric": metric, OPERATORS[operator]: value})
+
+    return {"window": window, "min_steps": 0, "conditions": conditions}
 
 
 def format_override(key: str, value: Any) -> str:
@@ -349,18 +393,41 @@ def format_override(key: str, value: Any) -> str:
         "env.rewards.alarm_triggered=-0.125", and for a dict or list Hydra's
         own syntax with no spaces:
         "algorithm.stop_when={window:1000000,min_steps:0,conditions:[{metric:heist/win,at_least:0.95}]}".
+
+    Raises:
+        ValueError: If value, or a value inside it, is of another type.
+    """
+    return f"{key}={_format_value(value, key)}"
+
+
+def _format_value(value: Any, key: str) -> str:
+    """
+    Write one value the way Hydra reads it back, calling itself on each item
+    of a dict or list.
+
+    Parameters:
+        value: A bool, None, int, float, str, dict or list.
+        key: The override's key, for the error message.
+
+    Returns:
+        str: The value in Hydra's override syntax, with no spaces.
+
+    Raises:
+        ValueError: If value, or a value inside it, is of another type.
     """
     match value:
+        # bool before int: isinstance(True, int) is True.
         case bool():
-            return f"{key}={'true' if value else 'false'}"
+            return "true" if value else "false"
         case None:
-            return f"{key}=null"
+            return "null"
         case int() | float() | str():
-            return f"{key}={value}"
+            return str(value)
         case dict():
-            return f"{key}={{{','.join(f'{k}:{format_override('', v)[1:]}' for k, v in value.items())}}}"
+            items = (f"{k}:{_format_value(v, key)}" for k, v in value.items())
+            return "{" + ",".join(items) + "}"
         case list():
-            return f"{key}=[{','.join(format_override('', v)[1:] for v in value)}]"
+            return "[" + ",".join(_format_value(v, key) for v in value) + "]"
         case _:
             raise ValueError(f"unsupported value type for {key}: {type(value)}")
 
@@ -378,9 +445,9 @@ def stage_overrides(curriculum: Curriculum, stage: Stage) -> dict[str, Any]:
         dict: Override key -> value, each key once, the common keys first in
         the file's order, then the stage's new keys.
     """
-    keys = list(curriculum.common.keys()) + list(stage.overrides.keys())
-    values = list(curriculum.common.values()) + list(stage.overrides.values())
-    return dict(zip(keys, values))
+    # A stage key that is also common keeps the common key's place and takes
+    # the stage's value.
+    return {**curriculum.common, **stage.overrides}
 
 
 def step_cap(curriculum: Curriculum, index: int, steps_used: int) -> int:
@@ -497,15 +564,18 @@ def build_command(
         f"+algorithm={algorithm}",
         f"seed={seed}",
     ]
+    stage = curriculum.stages[index]
     command += [
-        format_override(k, v)
-        for k, v in stage_overrides(curriculum, curriculum.stages[index]).items()
+        format_override(k, v) for k, v in stage_overrides(curriculum, stage).items()
     ]
+
+    stop_when = parse_gate(stage.gate, curriculum.gate_window)
+    folder = run_dir(curriculum, algorithm, seed, index).as_posix()
     command += [
-        f"algorithm.total_steps={cap}",
-        f"algorithm.stop_when={format_override('', parse_gate(curriculum.stages[index].gate, curriculum.gate_window))[1:]}",
-        f"algorithm.load_path={load_path if load_path is not None else 'null'}",
-        f"hydra.run.dir={run_dir(curriculum, algorithm, seed, index).as_posix()}",
+        format_override("algorithm.total_steps", cap),
+        format_override("algorithm.stop_when", stop_when),
+        format_override("algorithm.load_path", load_path),
+        format_override("hydra.run.dir", folder),
     ]
     return command
 
@@ -567,12 +637,14 @@ def read_gate(root: Path, folder: Path) -> dict[str, Any]:
     """
 
     gate_path = root / folder / GATE_NAME
-    with open(gate_path, "r") as f:
+    with open(gate_path, encoding="utf-8") as f:
         gate_data = json.load(f)
 
     checkpoint_path = (root / folder / gate_data["checkpoint"]).resolve()
     if not checkpoint_path.exists():
-        raise FileNotFoundError("Checkpoint does not exist")
+        raise FileNotFoundError(
+            f"{gate_path} names a checkpoint that does not exist: {checkpoint_path}"
+        )
 
     return {
         "steps_used": gate_data["steps"],
@@ -692,7 +764,8 @@ def run_seed(
 
     Raises:
         ValueError: If the manifest's stages do not match the file's first
-            stages by name (the file changed under a run: use a new name).
+            stages by name, or its config differs from the file's settings
+            (the file changed under a run: use a new name).
         subprocess.CalledProcessError: From the runner, if a run fails. The
             manifest keeps every stage before it, so a rerun resumes.
         FileNotFoundError: From read_gate, if a run wrote no gate.json.
@@ -718,6 +791,17 @@ def run_seed(
             f"the manifest's stages {done_names} are not the first stages of "
             f"the file {file_names}: the file changed under a run, so give "
             "the curriculum a new name"
+        )
+
+    # The manifest is what the report cites, so its config must be the one
+    # every stage ran with. A resume after any edit to the file (an override,
+    # a gate, the budget) would otherwise run under settings the manifest
+    # does not show.
+    if manifest["config"] != dataclasses.asdict(curriculum):
+        raise ValueError(
+            f"the curriculum file's settings differ from the ones in "
+            f"{manifest_path}, which this seed started with: the file changed "
+            "under a run, so give the curriculum a new name"
         )
 
     # Recomputed on every pass, never trusted from the old manifest.

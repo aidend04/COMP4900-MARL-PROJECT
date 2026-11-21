@@ -312,6 +312,14 @@ def test_default_file_commands_are_valid_hydra_overrides():
         (changed_stage(0, gate={"heist/mean_win": ">= lots"}), "heist/mean_win"),
         (changed_stage(0, gate={"heist/win": ">= 0.9"}), "heist/win"),
         (changed_stage(0, gate={}), "gate"),
+        # Review fixes: each of these got past load_curriculum before.
+        (changed_stage(0, gates={"heist/mean_win": ">= 0.9"}), "gates"),
+        (changed_stage(0, max_steps=0), "max_steps"),
+        (changed_stage(0, max_steps=-1.0e6), "max_steps"),
+        (changed_stage(0, gate={"heist/mean_win": 0.95}), "heist/mean_win"),
+        (changed_stage(1, overrides=["env.guard=false"]), "second"),
+        (changed(common=["env.guard=false"]), "common"),
+        (changed_stage(0, name=None), "name"),
     ],
 )
 def test_bad_file_raises(tmp_path, data, match):
@@ -321,6 +329,26 @@ def test_bad_file_raises(tmp_path, data, match):
     """
     with pytest.raises(ValueError, match=match):
         cur.load_curriculum(write_curriculum(tmp_path, data))
+
+
+def test_file_that_is_not_a_mapping_raises(tmp_path):
+    """
+    An empty file, or one holding a list, raises ValueError rather than a
+    TypeError from deep inside the checks.
+    """
+    for text in ("", "- name: first\n"):
+        path = tmp_path / "bad.yaml"
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="mapping"):
+            cur.load_curriculum(path)
+
+
+def test_gate_key_without_a_slash_keeps_its_name():
+    """
+    parse_gate on its own turns mean_win into win, with no stray slash.
+    """
+    stop_when = cur.parse_gate({"mean_win": ">= 0.9"}, 10)
+    assert stop_when["conditions"] == [{"metric": "win", "at_least": 0.9}]
 
 
 def test_last_stage_needs_max_steps_without_the_rest(tmp_path):
@@ -830,6 +858,36 @@ def test_changed_file_under_a_run_raises(two_stage, tmp_path):
             runner=FakeRunner(tmp_path),
             out=lambda line: None,
         )
+
+
+def test_changed_settings_under_a_run_raise(two_stage, tmp_path):
+    """
+    A resume after an edit that keeps every stage name (here the common alarm
+    penalty) raises, rather than running the next stage under settings the
+    manifest's config does not show. The manifest is left as it was.
+    """
+    runner = FakeRunner(tmp_path, fail={"2_second"})
+    with pytest.raises(subprocess.CalledProcessError):
+        cur.run_seed(
+            two_stage, ALGORITHM, 7, root=tmp_path, runner=runner, out=lambda line: None
+        )
+    before = manifest_path(tmp_path, two_stage).read_text(encoding="utf-8")
+
+    edited = json.loads(json.dumps(TWO_STAGE))
+    edited["common"]["env.rewards.alarm_triggered"] = 0
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, edited, "b.yaml"))
+    runner = FakeRunner(tmp_path)
+    with pytest.raises(ValueError, match="settings differ"):
+        cur.run_seed(
+            curriculum,
+            ALGORITHM,
+            7,
+            root=tmp_path,
+            runner=runner,
+            out=lambda line: None,
+        )
+    assert runner.commands == []
+    assert manifest_path(tmp_path, two_stage).read_text(encoding="utf-8") == before
 
 
 def test_manifest_round_trip(tmp_path):
