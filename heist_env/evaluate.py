@@ -1,7 +1,8 @@
 """
 The evaluation script (roadmap step 1.7, change 10.4): play one run's
-checkpoint on every map of configs/eval/heist.yaml and write one row per
-episode to a CSV.
+checkpoint on every map of configs/eval/heist.yaml, and write one row per
+episode to one CSV (--out) and one row of metrics per map to another
+(--summary).
 
 For each map it builds the environment from configs/env/heist.yaml, with the
 map set and the run's own ablation switch (the config's ablation_keys, copied
@@ -27,8 +28,13 @@ Each row is one episode (COLUMNS): which run, algorithm, training seed and
 checkpoint step; the map, the episode's index and seed; the return (agent 0's
 summed rewards, the same for every agent), the steps it lasted and its outcome;
 every metric flatten_metrics gives, without the "heist/" prefix; and the hold
-list as JSON. Win rate per map is the mean of the win column, and any metric
-can be split by any other.
+list as JSON. Any metric can be split by any other.
+
+Each summary row is one run, checkpoint and map (SUMMARY_COLUMNS, from
+summarize_rows): the mean of every episode column (mean_win is the win rate)
+and the ratios heist_env/metrics.py describes (steps to win, drop rates, mean
+hold length, unshaped return). The 6 evaluation maps give 6 rows per
+checkpoint; the primary result is the mean of mean_win over the 5 seeds.
 
 Only actor-critic runs (IA2C, MAA2C, IPPO, MAPPO: ac/train.py) can be
 evaluated. QMIX's checkpoints are a different model.
@@ -118,6 +124,26 @@ METRIC_COLUMNS = (
     "steal",
 )
 COLUMNS = RUN_COLUMNS + METRIC_COLUMNS + ("hold_lengths",)
+
+# One summary row's columns, in order: one row per run, checkpoint and map
+# (summarize_rows). mean_<column> is the mean of that episode column over the
+# map's episodes, so mean_win is the win rate. The last six are the ratios
+# heist_env/metrics.py describes, empty when the denominator is 0 (no win, no
+# message sent, no hold).
+SUMMARY_COLUMNS = (
+    ("run", "algorithm", "seed", "checkpoint_step", "map", "episodes")
+    + tuple(f"mean_{name}" for name in ("return", "steps") + METRIC_COLUMNS)
+    + (
+        "unshaped_return",  # mean_return - mean_shaping
+        "steps_to_win",  # mean_win_steps / mean_win
+        "thief_drop_rate",  # mean_thief_dropped / mean_thief_sent
+        "hacker_drop_rate",
+        "communicator_drop_rate",
+        "mean_hold_length",  # mean_hold_steps / mean_holds
+    )
+)
+
+DEFAULT_SUMMARY = Path("outputs") / "eval" / "maps.csv"
 
 
 @dataclass(frozen=True)
@@ -209,41 +235,68 @@ def load_eval_config(path: Path = DEFAULT_CONFIG) -> EvalConfig:
     missing = CONFIG_KEYS - eval_config_dict.keys()
     unknown = eval_config_dict.keys() - CONFIG_KEYS
     if missing:
-        raise ValueError(f"Missing keys in config: {', '.join(missing)}")
+        raise ValueError(f"Missing keys in config: {', '.join(sorted(missing))}")
     if unknown:
-        raise ValueError(f"Unknown keys in config: {', '.join(unknown)}")
+        raise ValueError(f"Unknown keys in config: {', '.join(sorted(unknown))}")
 
+    config = EvalConfig(
+        maps=eval_config_dict["maps"],
+        episodes=eval_config_dict["episodes"],
+        base_seed=eval_config_dict["base_seed"],
+        ablation_keys=eval_config_dict["ablation_keys"],
+        device=eval_config_dict["device"],
+    )
+    _check_config(config)
+
+    return dataclasses.replace(
+        config, maps=list(config.maps), ablation_keys=list(config.ablation_keys)
+    )
+
+
+def _check_config(config: EvalConfig) -> None:
+    """
+    Check an evaluation config's values, from the file or with the command
+    line's --maps and --episodes in place of the file's.
+
+    Parameters:
+        config: The config to check.
+
+    Raises:
+        ValueError: As load_eval_config describes.
+    """
     # check maps
-    if not isinstance(eval_config_dict["maps"], list):
+    if not isinstance(config.maps, list):
         raise ValueError("maps must be a list.")
-    if not eval_config_dict["maps"]:
+    if not config.maps:
         raise ValueError("maps must not be empty.")
-    if len(eval_config_dict["maps"]) != len(set(eval_config_dict["maps"])):
-        raise ValueError("maps must not contain duplicate names.")
-    for name in eval_config_dict["maps"]:
+    for name in config.maps:
         if not isinstance(name, str):
             raise ValueError(f"Map name must be a string: {name}")
         map_file = MAPS_DIR / f"{name}.txt"
         if not map_file.is_file():
             raise ValueError(f"Map file does not exist: {map_file}")
+    if len(config.maps) != len(set(config.maps)):
+        raise ValueError("maps must not contain duplicate names.")
 
-    # check episodes and base_seed
+    # check episodes and base_seed. bool is a subclass of int, so refuse it.
     if (
-        not isinstance(eval_config_dict["episodes"], int)
-        or eval_config_dict["episodes"] < 1
+        isinstance(config.episodes, bool)
+        or not isinstance(config.episodes, int)
+        or config.episodes < 1
     ):
         raise ValueError("episodes must be an integer >= 1.")
     if (
-        not isinstance(eval_config_dict["base_seed"], int)
-        or eval_config_dict["base_seed"] < 0
+        isinstance(config.base_seed, bool)
+        or not isinstance(config.base_seed, int)
+        or config.base_seed < 0
     ):
         raise ValueError("base_seed must be an integer >= 0.")
 
     # check ablation_keys
-    if not isinstance(eval_config_dict["ablation_keys"], list):
+    if not isinstance(config.ablation_keys, list):
         raise ValueError("ablation_keys must be a list.")
     env_config = yaml.safe_load(ENV_CONFIG.read_text(encoding="utf-8"))
-    for key in eval_config_dict["ablation_keys"]:
+    for key in config.ablation_keys:
         if not isinstance(key, str):
             raise ValueError(f"Ablation key must be a string: {key}")
         try:
@@ -251,17 +304,9 @@ def load_eval_config(path: Path = DEFAULT_CONFIG) -> EvalConfig:
         except KeyError:
             raise ValueError(f"Ablation key not found in env config: {key}")
 
-    # 5. device: a string.
-    if not isinstance(eval_config_dict["device"], str):
+    # check device
+    if not isinstance(config.device, str):
         raise ValueError("device must be a string.")
-
-    return EvalConfig(
-        maps=list(eval_config_dict["maps"]),
-        episodes=eval_config_dict["episodes"],
-        base_seed=eval_config_dict["base_seed"],
-        ablation_keys=list(eval_config_dict["ablation_keys"]),
-        device=eval_config_dict["device"],
-    )
 
 
 def _get_dotted(config: Mapping[str, Any], key: str) -> Any:
@@ -281,11 +326,11 @@ def _get_dotted(config: Mapping[str, Any], key: str) -> Any:
     parts = key.split(".")
     current = config
     for part in parts:
-        if not isinstance(current, dict):
+        # "in", not get(): a key whose value is None (map, hall_alarm_cap) is
+        # still there.
+        if not isinstance(current, Mapping) or part not in current:
             raise KeyError(key)
-        current = current.get(part)
-        if current is None:
-            raise KeyError(key)
+        current = current[part]
     return current
 
 
@@ -420,15 +465,21 @@ def eval_env_config(
 
     # get the codebase defaults and update with heist.yaml
     config = yaml.safe_load(CODEBASE_DEFAULTS.read_text(encoding="utf-8"))["env"]
+    # _target_ is for Hydra only; gym.make would pass it to HeistEnv.
+    config.pop("_target_")
     config.update(yaml.safe_load(ENV_CONFIG.read_text(encoding="utf-8")))
 
     if isinstance(run_env, DictConfig):
         run_env = OmegaConf.to_container(run_env)
 
     for key in ablation_keys:
-        if key not in run_env:
-            raise ValueError(f"Run config is missing ablation key: {key}")
-        value = _get_dotted(run_env, key)
+        # _get_dotted, not "in": a dotted key is inside a block.
+        try:
+            value = _get_dotted(run_env, key)
+        except KeyError:
+            raise ValueError(
+                f"Run config is missing ablation key: {key} (the run predates it)"
+            )
         if isinstance(value, dict):
             value = copy.deepcopy(value)
         _set_dotted(config, key, value)
@@ -477,19 +528,25 @@ def build_model(run: Run, env: gym.Env, device: str) -> torch.nn.Module:
             the model.
     """
 
-    # Copy the algorithm block to a plain dict, so we can change the device
-    # and the model's _target_ to marlbase.*.
-    algorithm = OmegaConf.to_container(run.config.algorithm, resolve=True)
-    algorithm["model"]["device"] = device
-    algorithm["model"]["_target_"] = MARLBASE_PREFIX + algorithm["model"]["_target_"]
+    # Copy the algorithm block, so we can change the device and the model's
+    # _target_ to marlbase.* without changing run.config. Back to a
+    # DictConfig, because the model reads cfg.gamma and the rest as
+    # attributes.
+    algorithm = OmegaConf.create(
+        OmegaConf.to_container(run.config.algorithm, resolve=True)
+    )
+    algorithm.model.device = device
+    algorithm.model._target_ = MARLBASE_PREFIX + algorithm.model._target_
 
-    # get the state space from the environment's reset info, for the model's init
+    # get the state space from the environment's reset info, for the model's
+    # init
     _, info = env.reset()
     state_space = state_space_from_info(info)
 
-    # create the model with the environment's observation and action spaces, the algorithm config, and the state space
+    # create the model with the environment's observation and action spaces,
+    # the algorithm config, and the state space
     model = hydra.utils.instantiate(
-        algorithm["model"],
+        algorithm.model,
         env.observation_space,
         env.action_space,
         algorithm,
@@ -526,23 +583,30 @@ def play_episode(
     torch.manual_seed(seed)
     obss, info = env.reset(seed=seed)
     hiddens = model.init_actor_hiddens(1)
+    episode_return = 0.0
+    steps = 0
 
-    while True:
-        mask = torch.tensor(
-            np.stack(info["action_mask"], dtype=np.float32), device=device
-        )
-        obs_tensors = [torch.tensor(obs, device=device).unsqueeze(0) for obs in obss]
-        actions, hiddens = model.act(obs_tensors, hiddens, mask)
-        obss, rewards, terminateds, truncateds, infos = env.step(
-            [a.item() for a in actions]
-        )
-        episode_return += rewards[0]
-        steps += 1
-        if terminateds[0] or truncateds[0]:
-            break
-    # 3. The last info holds "metrics" (no HeistMetrics wrapper). Return
-    #    EpisodeResult(float(return), steps, info["metrics"]).
-    return EpisodeResult(episode_return, steps, infos[0]["metrics"])
+    with torch.no_grad():
+        while True:
+            # This step's masks: info is replaced by every env.step below.
+            mask = torch.tensor(
+                np.stack(info["action_mask"], dtype=np.float32), device=device
+            )
+            obs_tensors = [
+                torch.tensor(obs, dtype=torch.float32, device=device).unsqueeze(0)
+                for obs in obss
+            ]
+            actions, hiddens = model.act(obs_tensors, hiddens, mask)
+            obss, rewards, terminated, truncated, info = env.step(
+                [a.item() for a in actions]
+            )
+            episode_return += rewards[0]
+            steps += 1
+            if terminated or truncated:
+                break
+
+    # The last info holds "metrics" (no HeistMetrics wrapper).
+    return EpisodeResult(float(episode_return), steps, info["metrics"])
 
 
 def episode_row(
@@ -564,21 +628,28 @@ def episode_row(
         hold list as JSON ("[3, 5]", "[]" with no hold).
     """
 
-    outcome = result.metrics.get("outcome", "unknown")
+    # Indexing, not get(): a missing metric is a bug, not an empty cell.
+    outcome = result.metrics["outcome"]
 
     flattened_metrics = {
         key[len(PREFIX) :]: value
         for key, value in flatten_metrics(result.metrics).items()
     }
 
-    hold_lengths = json.dumps(result.metrics.get("hold_lengths", []))
+    hold_lengths = json.dumps(result.metrics["hold_lengths"])
 
+    # In COLUMNS order. seed is the run's training seed; the episode's own
+    # seed is episode_seed.
     return {
         "run": run.name,
+        "algorithm": run.algorithm,
+        "seed": run.seed,
         "checkpoint_step": run.checkpoint_step,
         "map": map_name,
         "episode": episode,
-        "seed": seed,
+        "episode_seed": seed,
+        "return": result.episode_return,
+        "steps": result.steps,
         "outcome": outcome,
         **flattened_metrics,
         "hold_lengths": hold_lengths,
@@ -611,43 +682,108 @@ def evaluate_run(
     """
     rows = []
     gamma = run.config.algorithm.gamma
-    # 2. For each map: env = make_eval_env(eval_env_config(run.config.env,
-    #    config.ablation_keys, map_name), gamma). Build the model on the
-    #    first map only (build_model).
+    model = None
+
     for map_name in config.maps:
         env_config = eval_env_config(run.config.env, config.ablation_keys, map_name)
         env = make_eval_env(env_config, gamma)
-        model = build_model(run, env, config.device)
-    # 3. For each episode: seed = config.base_seed + episode; play_episode;
-    #    append episode_row.
-    for episode in range(config.episodes):
-        seed = config.base_seed + episode
-        result = play_episode(env, model, seed, config.device)
-        row = episode_row(run, map_name, episode, seed, result)
-        rows.append(row)
-    # 4. env.close() after each map, then print the map's line.
-    env.close()
-    win_rate = np.mean([row["win"] for row in rows if row["map"] == map_name])
-    out(
-        f"{run.name} step {run.checkpoint_step}: {map_name}: win rate {win_rate:.3f} over {config.episodes} episodes"
-    )
+
+        # Every map has the same spaces, so one model serves them all.
+        if model is None:
+            model = build_model(run, env, config.device)
+
+        map_rows = []
+        for episode in range(config.episodes):
+            seed = config.base_seed + episode
+            result = play_episode(env, model, seed, config.device)
+            map_rows.append(episode_row(run, map_name, episode, seed, result))
+        env.close()
+
+        win_rate = np.mean([row["win"] for row in map_rows])
+        out(
+            f"{run.name} step {run.checkpoint_step}: {map_name}: win rate "
+            f"{win_rate:.3f} over {config.episodes} episodes"
+        )
+        rows.extend(map_rows)
+
     return rows
 
 
-def write_rows(path: Path, rows: Sequence[Mapping[str, Any]], append: bool) -> None:
+def _ratio(numerator: float, denominator: float) -> Optional[float]:
     """
-    Write rows to a CSV with the COLUMNS header.
+    numerator / denominator, or None (an empty CSV cell) when the
+    denominator is 0.
+    """
+    return numerator / denominator if denominator else None
+
+
+def summarize_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """
+    One row of metrics per run, checkpoint and map: the card's per-map
+    result, worked out from the episode rows.
+
+    Parameters:
+        rows: Episode rows (episode_row), for example from evaluate_run.
+
+    Returns:
+        list[dict]: Exactly the SUMMARY_COLUMNS keys, one per (run,
+        checkpoint_step, map) in the order each first appears in rows.
+    """
+    # Group the episodes by run, checkpoint and map, keeping their order.
+    groups: dict[tuple, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        key = (row["run"], row["checkpoint_step"], row["map"])
+        groups.setdefault(key, []).append(row)
+
+    summaries = []
+    for episodes in groups.values():
+        first = episodes[0]
+        summary = {
+            "run": first["run"],
+            "algorithm": first["algorithm"],
+            "seed": first["seed"],
+            "checkpoint_step": first["checkpoint_step"],
+            "map": first["map"],
+            "episodes": len(episodes),
+        }
+        mean = {}
+        for name in ("return", "steps") + METRIC_COLUMNS:
+            mean[name] = float(np.mean([episode[name] for episode in episodes]))
+            summary[f"mean_{name}"] = mean[name]
+
+        summary["unshaped_return"] = mean["return"] - mean["shaping"]
+        summary["steps_to_win"] = _ratio(mean["win_steps"], mean["win"])
+        for agent in ("thief", "hacker", "communicator"):
+            summary[f"{agent}_drop_rate"] = _ratio(
+                mean[f"{agent}_dropped"], mean[f"{agent}_sent"]
+            )
+        summary["mean_hold_length"] = _ratio(mean["hold_steps"], mean["holds"])
+        summaries.append(summary)
+
+    return summaries
+
+
+def write_rows(
+    path: Path,
+    rows: Sequence[Mapping[str, Any]],
+    append: bool,
+    columns: Sequence[str] = COLUMNS,
+) -> None:
+    """
+    Write rows to a CSV with the columns as its header.
 
     Parameters:
         path: The CSV file. Its folder is made if missing.
-        rows: From evaluate_run.
+        rows: From evaluate_run (or summarize_rows, with SUMMARY_COLUMNS).
         append: False starts a new file with the header (replacing any old
             file); True adds the rows to the end of an existing file, with no
             header.
+        columns: The header, in order: COLUMNS for episode rows,
+            SUMMARY_COLUMNS for summary rows.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a" if append else "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=COLUMNS)
+        writer = csv.DictWriter(f, fieldnames=columns)
         if not append:
             writer.writeheader()
         writer.writerows(rows)
@@ -687,6 +823,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="CSV to write (default: outputs/eval/episodes.csv); replaced",
     )
     parser.add_argument(
+        "--summary",
+        type=Path,
+        default=DEFAULT_SUMMARY,
+        help="per-map summary CSV, one row per run and map "
+        "(default: outputs/eval/maps.csv); replaced",
+    )
+    parser.add_argument(
         "--step",
         type=int,
         help="checkpoint step (default: each run's newest checkpoint)",
@@ -706,9 +849,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """
-    Evaluate runs from the command line, into one CSV.
+    Evaluate runs from the command line, into one episode CSV (--out) and one
+    summary CSV (--summary).
 
-    The CSV is started fresh, and each run's rows are added as soon as that
+    Both CSVs are started fresh, and each run's rows are added as soon as that
     run is done, so a crash keeps the runs before it.
 
     Parameters:
@@ -724,16 +868,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     config = load_eval_config(args.config)
 
+    # --maps and --episodes replace the file's, and are checked the same way.
     if args.maps is not None:
-        config = dataclasses.replace(config, maps=args.maps)
+        config = dataclasses.replace(config, maps=list(args.maps))
     if args.episodes is not None:
         config = dataclasses.replace(config, episodes=args.episodes)
+    _check_config(config)
 
+    # Load every run first, so a typo in the last folder fails before any play.
     runs = [load_run(folder, args.step) for folder in args.runs]
 
     for index, run in enumerate(runs):
         rows = evaluate_run(run, config)
         write_rows(args.out, rows, append=index > 0)
+        write_rows(
+            args.summary,
+            summarize_rows(rows),
+            append=index > 0,
+            columns=SUMMARY_COLUMNS,
+        )
 
     return 0
 

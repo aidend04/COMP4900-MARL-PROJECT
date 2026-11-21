@@ -2,13 +2,17 @@
 Tests for the evaluation script (heist_env/evaluate.py, roadmap step 1.7,
 change 10.4).
 
-Done when: one checkpoint and 7 map names give 3,500 rows, and the same seed
-gives the same rows again. The real run is
-test_one_checkpoint_and_seven_maps_give_3500_rows_twice. It plays 7,000
-episodes (about 13 minutes, since an untrained policy plays most episodes to
-T_max), so it runs only with HEIST_EVAL_DONE_WHEN=1 set. A fast version with a
-stand-in policy, test_seven_maps_of_500_give_3500_rows_in_order, checks the
-same count, order and seeds on every run. The rest cover the config file, the
+Done when (the TickTick card): one checkpoint gives 6 rows, one per
+evaluation map, and a rerun with the same seed gives the same rows. That is
+test_one_checkpoint_on_the_six_evaluation_maps_gives_six_rows_twice (5
+episodes per map, every run) and test_six_evaluation_maps_of_500_give_six_rows
+(500 episodes). Done when (the session brief): one checkpoint and 7 map names
+give 3,500 episode rows, and the same seed gives the same rows again. That is
+test_one_checkpoint_and_seven_maps_give_3500_rows_twice, with a fast stand-in
+version, test_seven_maps_of_500_give_3500_rows_in_order, on every run. The two
+500-episode tests play 6,000 and 7,000 episodes (11 and 13 minutes, since an
+untrained policy plays most episodes to T_max), so they run only with
+HEIST_EVAL_DONE_WHEN=1 set. The rest cover the config file, the
 run folder, the environment each map is played in (the spec's, with only the
 run's ablation switch), the model, the rows and the CSV.
 
@@ -17,6 +21,7 @@ skipped where those are missing, so the rest of the suite runs without them.
 """
 
 import csv
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -245,6 +250,15 @@ def test_config_accepts_a_dotted_ablation_key(tmp_path):
     assert ev.load_eval_config(path).ablation_keys == ["rewards.alarm_triggered"]
 
 
+def test_config_accepts_an_ablation_key_whose_value_is_null(tmp_path):
+    """
+    A key whose value in configs/env/heist.yaml is null (hall_alarm_cap, map)
+    is still a key of it.
+    """
+    path = write_config(tmp_path / "eval.yaml", ablation_keys=["hall_alarm_cap"])
+    assert ev.load_eval_config(path).ablation_keys == ["hall_alarm_cap"]
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -303,6 +317,15 @@ def test_get_dotted_raises_key_error_for_a_missing_key(key):
     """
     with pytest.raises(KeyError):
         ev._get_dotted({"step_cost": 0.001, "rewards": {"win": 1}}, key)
+
+
+def test_get_dotted_reads_a_null_value():
+    """
+    A key that is there with the value None is read, not taken as missing.
+    """
+    config = {"map": None, "rewards": {"steal": None}}
+    assert ev._get_dotted(config, "map") is None
+    assert ev._get_dotted(config, "rewards.steal") is None
 
 
 def test_set_dotted_sets_one_key_in_place():
@@ -432,7 +455,7 @@ def stage_env(**changes):
     A run's env block as the last stage of a curriculum saved it: the spec's
     with STAGE_SETTINGS and the given changes.
     """
-    return run_config(**STAGE_SETTINGS, **changes).env
+    return run_config(**{**STAGE_SETTINGS, **changes}).env
 
 
 def test_eval_env_config_is_the_spec_not_the_run():
@@ -504,6 +527,15 @@ def test_eval_env_config_copies_only_the_dotted_key():
     run_env = stage_env(**{"rewards.alarm_triggered": 0, "rewards.steal": 0})
     config = ev.eval_env_config(run_env, ["rewards.alarm_triggered"], "baseline")
     assert config["rewards"] == dict(SPEC_ENV["rewards"], alarm_triggered=0)
+
+
+def test_eval_env_config_copies_a_null_value():
+    """
+    A run's null value is copied like any other, not taken as missing.
+    """
+    run_env = stage_env(hall_alarm_cap=None)
+    config = ev.eval_env_config(run_env, ["hall_alarm_cap"], "baseline")
+    assert config["hall_alarm_cap"] is None
 
 
 def test_eval_env_config_returns_plain_values():
@@ -748,6 +780,45 @@ def test_play_episode_acts_with_the_policy_and_the_masks(eval_env, model, monkey
     assert all(tuple(mask.shape) == (3, 12) for mask in masks)
 
 
+def test_play_episode_uses_each_step_new_masks(eval_env, model, monkeypatch):
+    """
+    The masks given to model.act at each step are the ones the last reset or
+    step returned, not the reset's for the whole episode. A stale mask lets
+    the agents take masked actions. On every odd step the spy returns masks
+    that allow only STAY (SILENT for the communicator), which differ from the
+    real ones, so a stale mask can't pass unseen.
+    """
+    stay_only = np.zeros((3, 12), dtype=bool)
+    stay_only[0, 4] = stay_only[1, 4] = stay_only[2, 0] = True
+    returned = []
+    given = []
+    reset, step, act = eval_env.reset, eval_env.step, model.act
+
+    def spy_reset(**kwargs):
+        obss, info = reset(**kwargs)
+        returned.append(np.stack(info["action_mask"]).astype(np.float32))
+        return obss, info
+
+    def spy_step(actions):
+        obss, rewards, terminated, truncated, info = step(actions)
+        if len(returned) % 2 == 1:
+            info = dict(info, action_mask=list(stay_only))
+        returned.append(np.stack(info["action_mask"]).astype(np.float32))
+        return obss, rewards, terminated, truncated, info
+
+    def spy_act(obss, hiddens, action_mask=None):
+        given.append(action_mask.cpu().numpy())
+        return act(obss, hiddens, action_mask)
+
+    monkeypatch.setattr(eval_env, "reset", spy_reset)
+    monkeypatch.setattr(eval_env, "step", spy_step)
+    monkeypatch.setattr(model, "act", spy_act)
+    ev.play_episode(eval_env, model, 5, "cpu")
+    assert len(given) == len(returned) - 1 >= 2
+    for k, mask in enumerate(given):
+        np.testing.assert_array_equal(mask, returned[k], err_msg=f"step {k}")
+
+
 # --- Rows ------------------------------------------------------------------------
 
 
@@ -969,35 +1040,203 @@ def test_write_rows_appends_without_a_header_and_replaces_otherwise(tmp_path):
     assert len(read_csv(path)[1]) == 1
 
 
+def episode_rows(map_name, outcomes, run=None):
+    """
+    Episode rows on one map from SAMPLE_METRICS, one per outcome ("win" or
+    "caught"), with returns 0, 1, 2, ... and hold lists [i] (none for i = 0).
+    """
+    rows = []
+    for i, outcome in enumerate(outcomes):
+        metrics = dict(SAMPLE_METRICS, outcome=outcome, hold_lengths=[i] if i else [])
+        if outcome != "win":
+            metrics.update(caught=True, steps_to_win=None)
+        result = EpisodeResult(episode_return=float(i), steps=10 + i, metrics=metrics)
+        rows.append(ev.episode_row(run or sample_run(), map_name, i, i, result))
+    return rows
+
+
+def test_summarize_rows_gives_one_row_per_map_in_order():
+    """
+    One summary row per map, in the order the maps first appear, with exactly
+    SUMMARY_COLUMNS and the episode count.
+    """
+    rows = episode_rows("eval_no_alarms", ["win"] * 3) + episode_rows(
+        "baseline", ["caught"] * 2
+    )
+    summaries = ev.summarize_rows(rows)
+    assert [s["map"] for s in summaries] == ["eval_no_alarms", "baseline"]
+    assert [s["episodes"] for s in summaries] == [3, 2]
+    for summary in summaries:
+        assert list(summary) == list(ev.SUMMARY_COLUMNS)
+        assert summary["run"] == sample_run().name
+        assert summary["algorithm"] == "heist_maa2c"
+        assert summary["seed"] == 2
+        assert summary["checkpoint_step"] == 90000
+
+
+def test_summarize_rows_means_and_ratios():
+    """
+    The means are over the map's episodes, and the ratios follow
+    heist_env/metrics.py: 1 win in 4 gives win rate 0.25 and steps to win 57.
+    """
+    rows = episode_rows("baseline", ["win", "caught", "caught", "caught"])
+    (summary,) = ev.summarize_rows(rows)
+    assert summary["mean_win"] == 0.25
+    assert summary["mean_caught"] == 0.75
+    assert summary["mean_return"] == pytest.approx(1.5)
+    assert summary["mean_steps"] == pytest.approx(11.5)
+    assert summary["steps_to_win"] == pytest.approx(57)
+    assert summary["unshaped_return"] == pytest.approx(1.5 - 0.75)
+    assert summary["thief_drop_rate"] == pytest.approx(1 / 4)
+    assert summary["hacker_drop_rate"] == 0.0
+    # Holds of 1, 2 and 3 steps (episode 0 has none): 6 steps over 3 holds.
+    assert summary["mean_hold_length"] == pytest.approx(2.0)
+
+
+def test_summarize_rows_leaves_a_ratio_empty_with_nothing_to_divide_by():
+    """
+    No win, no message sent or no hold gives None (an empty cell), not a
+    division by zero.
+    """
+    metrics = dict(
+        SAMPLE_METRICS,
+        outcome="timeout",
+        timeout=True,
+        steps_to_win=None,
+        messages_sent=[0, 0, 0],
+        messages_dropped=[0, 0, 0],
+        hold_lengths=[],
+    )
+    result = EpisodeResult(episode_return=-1.0, steps=432, metrics=metrics)
+    row = ev.episode_row(sample_run(), "baseline", 0, 0, result)
+    (summary,) = ev.summarize_rows([row])
+    assert summary["steps_to_win"] is None
+    assert summary["thief_drop_rate"] is None
+    assert summary["mean_hold_length"] is None
+
+
+def test_summarize_rows_splits_runs_and_checkpoints():
+    """
+    Two runs on the same map are two summary rows.
+    """
+    other = dataclasses.replace(sample_run(), name="other", checkpoint_step=5)
+    rows = episode_rows("baseline", ["win"]) + episode_rows(
+        "baseline", ["caught"], run=other
+    )
+    summaries = ev.summarize_rows(rows)
+    assert [(s["run"], s["mean_win"]) for s in summaries] == [
+        (sample_run().name, 1.0),
+        ("other", 0.0),
+    ]
+
+
+def test_write_rows_writes_summary_rows(tmp_path):
+    """
+    write_rows with SUMMARY_COLUMNS writes the summary header, and an empty
+    ratio as an empty cell.
+    """
+    rows = ev.summarize_rows(episode_rows("baseline", ["caught"]))
+    path = tmp_path / "maps.csv"
+    ev.write_rows(path, rows, append=False, columns=ev.SUMMARY_COLUMNS)
+    header, read = read_csv(path)
+    assert header == list(ev.SUMMARY_COLUMNS)
+    assert read[0]["steps_to_win"] == ""
+    assert read[0]["mean_win"] == "0.0"
+
+
 # --- The command line ------------------------------------------------------------
+
+
+def outputs(folder):
+    """
+    The --out and --summary arguments for CSVs in folder, so no test writes
+    to the repo's outputs/.
+    """
+    return [
+        "--out",
+        str(folder / "episodes.csv"),
+        "--summary",
+        str(folder / "maps.csv"),
+    ]
 
 
 def test_main_writes_one_csv_for_several_runs(make_run, tmp_path):
     """
-    Two runs on two maps of 2 episodes give 8 rows under one header, the
-    first run's rows first.
+    Two runs on two maps of 2 episodes give 8 episode rows under one header,
+    the first run's rows first, and 4 summary rows.
     """
     first = make_run(name="a", seed=1)
     second = make_run(name="b", seed=2, algorithm="heist_maa2c")
-    out = tmp_path / "out" / "episodes.csv"
+    out = tmp_path / "out"
     argv = [str(first), str(second), "--maps", "baseline", "eval_no_alarms"]
-    assert ev.main(argv + ["--episodes", "2", "--out", str(out)]) == 0
-    header, rows = read_csv(out)
+    assert ev.main(argv + ["--episodes", "2"] + outputs(out)) == 0
+    header, rows = read_csv(out / "episodes.csv")
     assert header == list(ev.COLUMNS)
     assert len(rows) == 8
     assert [row["seed"] for row in rows] == ["1"] * 4 + ["2"] * 4
     assert [row["algorithm"] for row in rows[4:]] == ["heist_maa2c"] * 4
+    header, summaries = read_csv(out / "maps.csv")
+    assert header == list(ev.SUMMARY_COLUMNS)
+    assert [(s["seed"], s["map"]) for s in summaries] == [
+        ("1", "baseline"),
+        ("1", "eval_no_alarms"),
+        ("2", "baseline"),
+        ("2", "eval_no_alarms"),
+    ]
+
+
+def test_main_summary_matches_the_episode_rows(make_run, tmp_path):
+    """
+    Each summary row's win rate and mean return are the means of that map's
+    episode rows in episodes.csv.
+    """
+    folder = make_run()
+    argv = [str(folder), "--maps", "baseline", "eval_no_alarms", "--episodes", "4"]
+    ev.main(argv + outputs(tmp_path))
+    _, rows = read_csv(tmp_path / "episodes.csv")
+    _, summaries = read_csv(tmp_path / "maps.csv")
+    for summary in summaries:
+        episodes = [row for row in rows if row["map"] == summary["map"]]
+        assert int(summary["episodes"]) == len(episodes) == 4
+        wins = [float(row["win"]) for row in episodes]
+        returns = [float(row["return"]) for row in episodes]
+        assert float(summary["mean_win"]) == pytest.approx(np.mean(wins))
+        assert float(summary["mean_return"]) == pytest.approx(np.mean(returns))
+
+
+def test_one_checkpoint_on_the_six_evaluation_maps_gives_six_rows_twice(
+    make_run, tmp_path
+):
+    """
+    The TickTick card's done-when, with 5 episodes per map so it runs every
+    time: one checkpoint on the 6 evaluation maps gives 6 summary rows, one
+    per map, and a rerun with the same seed gives the same rows (and the same
+    episode rows) byte for byte. test_six_evaluation_maps_of_500_give_six_rows
+    is the same at 500 episodes.
+    """
+    folder = make_run()
+    argv = [str(folder), "--maps", *SEVEN_MAPS[:6], "--episodes", "5"]
+    ev.main(argv + outputs(tmp_path / "one"))
+    ev.main(argv + outputs(tmp_path / "two"))
+    header, summaries = read_csv(tmp_path / "one" / "maps.csv")
+    assert header == list(ev.SUMMARY_COLUMNS)
+    assert [s["map"] for s in summaries] == SEVEN_MAPS[:6]
+    for name in ("maps.csv", "episodes.csv"):
+        one = (tmp_path / "one" / name).read_bytes()
+        assert one == (tmp_path / "two" / name).read_bytes(), name
 
 
 def test_main_same_seed_same_file(make_run, tmp_path):
     """
-    Running the same command twice gives the same file, byte for byte.
+    Running the same command twice gives the same files, byte for byte.
     """
     folder = make_run()
     argv = [str(folder), "--maps", "eval_one_alarm_unavoidable", "--episodes", "3"]
-    ev.main(argv + ["--out", str(tmp_path / "one.csv")])
-    ev.main(argv + ["--out", str(tmp_path / "two.csv")])
-    assert (tmp_path / "one.csv").read_bytes() == (tmp_path / "two.csv").read_bytes()
+    ev.main(argv + outputs(tmp_path / "one"))
+    ev.main(argv + outputs(tmp_path / "two"))
+    for name in ("episodes.csv", "maps.csv"):
+        one = (tmp_path / "one" / name).read_bytes()
+        assert one == (tmp_path / "two" / name).read_bytes(), name
 
 
 def test_main_picks_the_given_step(make_run, tmp_path):
@@ -1005,21 +1244,10 @@ def test_main_picks_the_given_step(make_run, tmp_path):
     --step evaluates that checkpoint rather than the newest.
     """
     folder = make_run(steps=(100, 200))
-    out = tmp_path / "episodes.csv"
-    ev.main(
-        [
-            str(folder),
-            "--maps",
-            "baseline",
-            "--episodes",
-            "1",
-            "--step",
-            "100",
-            "--out",
-            str(out),
-        ]
-    )
-    assert read_csv(out)[1][0]["checkpoint_step"] == "100"
+    argv = [str(folder), "--maps", "baseline", "--episodes", "1", "--step", "100"]
+    ev.main(argv + outputs(tmp_path))
+    assert read_csv(tmp_path / "episodes.csv")[1][0]["checkpoint_step"] == "100"
+    assert read_csv(tmp_path / "maps.csv")[1][0]["checkpoint_step"] == "100"
 
 
 @pytest.mark.parametrize(
@@ -1036,7 +1264,7 @@ def test_main_checks_command_line_overrides(make_run, tmp_path, extra):
     """
     folder = make_run()
     with pytest.raises(ValueError):
-        ev.main([str(folder), "--out", str(tmp_path / "x.csv")] + extra)
+        ev.main([str(folder)] + outputs(tmp_path) + extra)
 
 
 def test_main_checks_every_run_before_playing(make_run, tmp_path, monkeypatch):
@@ -1047,11 +1275,34 @@ def test_main_checks_every_run_before_playing(make_run, tmp_path, monkeypatch):
     played = []
     monkeypatch.setattr(ev, "play_episode", lambda *args: played.append(args))
     good = make_run()
-    out = tmp_path / "episodes.csv"
     with pytest.raises(FileNotFoundError):
-        ev.main([str(good), str(tmp_path / "no_such_run"), "--out", str(out)])
+        ev.main([str(good), str(tmp_path / "no_such_run")] + outputs(tmp_path))
     assert played == []
-    assert not out.exists()
+    assert not (tmp_path / "episodes.csv").exists()
+    assert not (tmp_path / "maps.csv").exists()
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    not os.environ.get("HEIST_EVAL_DONE_WHEN"),
+    reason="6,000 real episodes (about 11 minutes): set HEIST_EVAL_DONE_WHEN=1",
+)
+def test_six_evaluation_maps_of_500_give_six_rows(make_run, tmp_path):
+    """
+    The TickTick card's done-when in full: one checkpoint on the 6 evaluation
+    maps, 500 episodes each, gives 6 summary rows, and a rerun with the same
+    seed gives the same rows.
+    """
+    folder = make_run()
+    argv = [str(folder), "--maps", *SEVEN_MAPS[:6], "--episodes", "500"]
+    ev.main(argv + outputs(tmp_path / "one"))
+    ev.main(argv + outputs(tmp_path / "two"))
+    _, summaries = read_csv(tmp_path / "one" / "maps.csv")
+    assert [s["map"] for s in summaries] == SEVEN_MAPS[:6]
+    assert {s["episodes"] for s in summaries} == {"500"}
+    for name in ("maps.csv", "episodes.csv"):
+        one = (tmp_path / "one" / name).read_bytes()
+        assert one == (tmp_path / "two" / name).read_bytes(), name
 
 
 @pytest.mark.slow
@@ -1061,15 +1312,20 @@ def test_main_checks_every_run_before_playing(make_run, tmp_path, monkeypatch):
 )
 def test_one_checkpoint_and_seven_maps_give_3500_rows_twice(make_run, tmp_path):
     """
-    The card's done-when: one checkpoint and 7 map names give 3,500 rows,
-    and the same seed gives the same rows again.
+    The brief's done-when: one checkpoint and 7 map names of 500 episodes
+    give 3,500 episode rows (and 7 summary rows), and the same seed gives
+    the same rows again.
     """
     folder = make_run()
     argv = [str(folder), "--maps", *SEVEN_MAPS, "--episodes", "500"]
-    ev.main(argv + ["--out", str(tmp_path / "one.csv")])
-    header, rows = read_csv(tmp_path / "one.csv")
+    ev.main(argv + outputs(tmp_path / "one"))
+    header, rows = read_csv(tmp_path / "one" / "episodes.csv")
     assert header == list(ev.COLUMNS)
     assert len(rows) == 3500
     assert [row["map"] for row in rows[::500]] == SEVEN_MAPS
-    ev.main(argv + ["--out", str(tmp_path / "two.csv")])
-    assert (tmp_path / "one.csv").read_bytes() == (tmp_path / "two.csv").read_bytes()
+    _, summaries = read_csv(tmp_path / "one" / "maps.csv")
+    assert [s["map"] for s in summaries] == SEVEN_MAPS
+    ev.main(argv + outputs(tmp_path / "two"))
+    for name in ("episodes.csv", "maps.csv"):
+        one = (tmp_path / "one" / name).read_bytes()
+        assert one == (tmp_path / "two" / name).read_bytes(), name

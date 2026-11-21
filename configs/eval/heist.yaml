@@ -10,7 +10,8 @@
 # config.yaml: that holds the last curriculum stage's settings (guard off,
 # guard_sight_radius 0, hall_alarm_cap and so on), not the spec's.
 #
-# Every episode is one row of episodes.csv (see heist_env/evaluate.py).
+# Every episode is one row of episodes.csv, and every map one row of maps.csv
+# (see heist_env/evaluate.py).
 
 # Map names, files in heist_env/maps/ without ".txt", played in this order.
 # The 6 evaluation maps (CLAUDE.md, "Evaluation maps"), then the baseline map,
