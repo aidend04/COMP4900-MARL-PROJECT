@@ -24,6 +24,10 @@ algorithm:
   eval_episodes: 100
   video_interval: False
   video_frames: 500
+  # Heist change 10.15: the absolute path of a checkpoint (a model_s*.pt file
+  # a run saved) to load into the model before training starts. null trains
+  # from scratch. Read by ac/train.py only (IA2C, MAA2C, IPPO, MAPPO).
+  load_path: null
 
 env:
   _target_: utils.envs.make_env

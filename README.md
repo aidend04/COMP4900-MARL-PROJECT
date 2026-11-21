@@ -156,6 +156,11 @@ folder:
   .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 env.guard=false 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_noguard_seed${seed}'
   ```
 
+- To start a run from a checkpoint an earlier run saved, add
+  `algorithm.load_path=<full path to a model_s*.pt file>` (change 10.15). The
+  path must be absolute, because Hydra runs from the run's output folder. The
+  new run must use the same algorithm and network settings, and its step count
+  starts at 0.
 - The folder starts with the run's start time, so runs sort in the order they
   ran. It holds `config.yaml`, `results.csv`, `run.log`, `checkpoints/` and
   `videos/`. `outputs/` is not in Git.
