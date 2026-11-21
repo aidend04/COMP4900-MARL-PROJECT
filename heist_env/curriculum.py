@@ -30,14 +30,15 @@ gate.json, checkpoints/.
 """
 
 import argparse
+import dataclasses
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
-
-import yaml  # noqa: F401  (load_curriculum, load_manifest)
+import json
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -154,24 +155,126 @@ def load_curriculum(path: Path) -> Curriculum:
             stage could get no steps), a DRIVER_KEYS key in common or a
             stage's overrides, or a gate parse_gate refuses.
     """
-    # TODO (Ethan, 1.6):
-    # 1. yaml.safe_load the file (encoding="utf-8"). Check the top-level keys
-    #    are exactly name, total_steps, seeds, on_cap, gate_window,
-    #    last_stage_gets_rest, common, stages: a typo such as "gate_windw"
-    #    would otherwise be dropped without a word.
-    # 2. YAML reads 9.0e+7 as a float. Turn total_steps, gate_window and each
-    #    max_steps into an int, after checking it is a whole number (int(x)
-    #    == x), so 1.5e+7 is fine and 1.5 is not.
-    # 3. Build one Stage per entry. overrides defaults to {} and gate to None
-    #    when the key is missing. Check names are unique.
-    # 4. Check each rule in the Raises list. For the budget rule, sum
-    #    max_steps over stages[:-1] and compare with total_steps.
-    # 5. Call parse_gate on every stage's gate, only to raise early on a bad
-    #    one (the Stage keeps the gate as written).
-    # 6. Check no key in common or any stage's overrides is in DRIVER_KEYS.
-    # Gotcha: bool is a subclass of int, so check the type of
-    # last_stage_gets_rest with isinstance(x, bool), not int.
-    raise NotImplementedError
+    with open(path, encoding="utf-8") as file:
+        data = yaml.safe_load(file)
+
+    # 1. The top-level keys, exactly.
+    expected = {
+        "name",
+        "total_steps",
+        "seeds",
+        "on_cap",
+        "gate_window",
+        "last_stage_gets_rest",
+        "common",
+        "stages",
+    }
+    missing = expected - set(data)
+    unknown = set(data) - expected
+    if missing:
+        raise ValueError(f"missing top-level keys: {sorted(missing)}")
+
+    if unknown:
+        raise ValueError(f"unknown top-level keys: {sorted(unknown)}")
+
+    # 2. The plain settings.
+    total_steps = _whole_number(data["total_steps"], "total_steps")
+    gate_window = _whole_number(data["gate_window"], "gate_window")
+    if total_steps <= 0:
+        raise ValueError("total_steps must be above 0")
+
+    if gate_window <= 0:
+        raise ValueError("gate_window must be above 0")
+
+    if data["on_cap"] not in ON_CAP_CHOICES:
+        raise ValueError(f"on_cap must be one of {ON_CAP_CHOICES}")
+    last_stage_gets_rest = data["last_stage_gets_rest"]
+
+    if not isinstance(last_stage_gets_rest, bool):
+        raise ValueError("last_stage_gets_rest must be true or false")
+
+    common = data["common"] or {}
+    _check_no_driver_keys(common, "common")
+
+    # 3. The stages.
+    if not data["stages"]:
+        raise ValueError("the file needs at least one stage")
+
+    stages = []
+
+    for entry in data["stages"]:
+        name = entry["name"]
+
+        if any(stage.name == name for stage in stages):
+            raise ValueError(f"two stages are named {name}")
+
+        max_steps = entry.get("max_steps")
+
+        if max_steps is not None:
+            max_steps = _whole_number(max_steps, f"stage {name}: max_steps")
+
+        overrides = entry.get("overrides") or {}
+        _check_no_driver_keys(overrides, f"stage {name}")
+
+        gate = entry.get("gate")
+        parse_gate(gate, gate_window)  # only to raise early on a bad gate
+
+        stages.append(Stage(name, max_steps, overrides, gate))
+
+    # 4. Every stage but the last needs max_steps, and so does the last one
+    # unless it gets the rest of the budget.
+    for stage in stages[:-1]:
+        if stage.max_steps is None:
+            raise ValueError(f"stage {stage.name} needs max_steps")
+
+    if stages[-1].max_steps is None and not last_stage_gets_rest:
+        raise ValueError(
+            f"stage {stages[-1].name} needs max_steps, "
+            "since last_stage_gets_rest is false"
+        )
+
+    # 5. The budget must leave the last stage some steps.
+    steps_before_last = sum(stage.max_steps for stage in stages[:-1])
+    if steps_before_last >= total_steps:
+        raise ValueError(
+            f"the stages before the last use {steps_before_last} steps, "
+            f"which leaves nothing of total_steps ({total_steps})"
+        )
+
+    return Curriculum(
+        name=data["name"],
+        total_steps=total_steps,
+        seeds=data["seeds"],
+        on_cap=data["on_cap"],
+        gate_window=gate_window,
+        last_stage_gets_rest=last_stage_gets_rest,
+        common=common,
+        stages=stages,
+    )
+
+
+def _whole_number(value: Any, label: str) -> int:
+    """
+    Turn a step count into an int. YAML reads 9.0e+7 as a float, so 1.5e+7 is
+    fine and 1.5 is not.
+
+    Raises:
+        ValueError: If value is not a whole number. The message names label.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a number, not {value!r}")
+    if int(value) != value:
+        raise ValueError(f"{label} must be a whole number, not {value}")
+    return int(value)
+
+
+def _check_no_driver_keys(overrides: dict[str, Any], where: str) -> None:
+    """
+    Raise if overrides sets a key the driver sets itself (DRIVER_KEYS).
+    """
+    for key in overrides:
+        if key in DRIVER_KEYS:
+            raise ValueError(f"{where} sets {key}, which the driver sets itself")
 
 
 def parse_gate(gate: Optional[dict[str, str]], window: int) -> Optional[dict[str, Any]]:
@@ -199,18 +302,37 @@ def parse_gate(gate: Optional[dict[str, str]], window: int) -> Optional[dict[str
             start with MEAN_PREFIX, or a bound is not an operator from
             OPERATORS followed by a number. The message names the key.
     """
-    # TODO (Ethan, 1.6):
-    # 1. None -> None. {} -> ValueError (write null for no gate).
-    # 2. For each key, split off the last "/" part. It must start with
-    #    MEAN_PREFIX; drop the prefix to get the metric
-    #    ("heist/mean_win" -> "heist/win").
-    # 3. Each bound is an operator and a number, with or without a space
-    #    between: ">= 0.95" and ">=0.95" both work. Strip, take the first two
-    #    characters as the operator, look it up in OPERATORS, and float() the
-    #    rest. A failed float() is a ValueError already; re-raise it with the
-    #    stage's key in the message.
-    # 4. Keep the conditions in the file's order (dicts keep insertion order).
-    raise NotImplementedError
+
+    if gate is None:
+        return None
+
+    if not gate:
+        raise ValueError("gate cannot be an empty dict")
+
+    for key, bound in gate.items():
+        if not key.split("/")[-1].startswith(MEAN_PREFIX):
+            raise ValueError(f"gate key {key} must end with {MEAN_PREFIX}...")
+        operator = bound.strip()[:2]
+        if operator not in OPERATORS:
+            raise ValueError(f"gate key {key} has unknown operator {operator}")
+        try:
+            float(bound.strip()[2:])
+        except ValueError as e:
+            raise ValueError(f"gate key {key} has non-numeric bound {bound}") from e
+
+    return {
+        "window": window,
+        "min_steps": 0,
+        "conditions": [
+            {
+                "metric": key.rsplit("/", 1)[0]
+                + "/"
+                + key.rsplit("/", 1)[1][len(MEAN_PREFIX) :],
+                OPERATORS[bound.strip()[:2]]: float(bound.strip()[2:]),
+            }
+            for key, bound in gate.items()
+        ],
+    }
 
 
 def format_override(key: str, value: Any) -> str:
@@ -228,16 +350,19 @@ def format_override(key: str, value: Any) -> str:
         own syntax with no spaces:
         "algorithm.stop_when={window:1000000,min_steps:0,conditions:[{metric:heist/win,at_least:0.95}]}".
     """
-    # TODO (Ethan, 1.6):
-    # 1. Write a helper that formats one value: True/False -> "true"/"false",
-    #    None -> "null", int and float -> str(value), str -> the string,
-    #    dict -> "{k:v,...}" and list -> "[v,...]" by calling itself on
-    #    each item.
-    # 2. Return f"{key}={helper(value)}".
-    # Gotcha: check bool before int, since isinstance(True, int) is True.
-    # Hydra parses heist/win and C:/Users/... without quotes (checked with
-    # its OverridesParser), so strings need no quoting.
-    raise NotImplementedError
+    match value:
+        case bool():
+            return f"{key}={'true' if value else 'false'}"
+        case None:
+            return f"{key}=null"
+        case int() | float() | str():
+            return f"{key}={value}"
+        case dict():
+            return f"{key}={{{','.join(f'{k}:{format_override('', v)[1:]}' for k, v in value.items())}}}"
+        case list():
+            return f"{key}=[{','.join(format_override('', v)[1:] for v in value)}]"
+        case _:
+            raise ValueError(f"unsupported value type for {key}: {type(value)}")
 
 
 def stage_overrides(curriculum: Curriculum, stage: Stage) -> dict[str, Any]:
@@ -253,9 +378,9 @@ def stage_overrides(curriculum: Curriculum, stage: Stage) -> dict[str, Any]:
         dict: Override key -> value, each key once, the common keys first in
         the file's order, then the stage's new keys.
     """
-    # TODO (Ethan, 1.6): one line. Each key must appear only once, since
-    # Hydra refuses a key given twice on the command line.
-    raise NotImplementedError
+    keys = list(curriculum.common.keys()) + list(stage.overrides.keys())
+    values = list(curriculum.common.values()) + list(stage.overrides.values())
+    return dict(zip(keys, values))
 
 
 def step_cap(curriculum: Curriculum, index: int, steps_used: int) -> int:
@@ -279,12 +404,16 @@ def step_cap(curriculum: Curriculum, index: int, steps_used: int) -> int:
     Returns:
         int: The cap, 0 or more. 0 means the budget is spent.
     """
-    # TODO (Ethan, 1.6):
-    # 1. left = max(curriculum.total_steps - steps_used, 0).
-    # 2. The last stage with last_stage_gets_rest -> left.
-    # 3. Otherwise min(stage.max_steps, left). load_curriculum has made sure
-    #    max_steps is set in that case.
-    raise NotImplementedError
+    if index < 0 or index >= len(curriculum.stages):
+        raise ValueError(
+            f"index {index} is out of range for {len(curriculum.stages)} stages"
+        )
+
+    left = max(curriculum.total_steps - steps_used, 0)
+    stage = curriculum.stages[index]
+    if index == len(curriculum.stages) - 1 and curriculum.last_stage_gets_rest:
+        return left
+    return min(stage.max_steps, left)
 
 
 def run_dir(curriculum: Curriculum, algorithm: str, seed: int, index: int) -> Path:
@@ -302,8 +431,10 @@ def run_dir(curriculum: Curriculum, algorithm: str, seed: int, index: int) -> Pa
         OUTPUT_ROOT / name / algorithm / f"seed{seed}" / f"{index + 1}_{stage}".
         seed_dir is this path's parent.
     """
-    # TODO (Ethan, 1.6): one line, using seed_dir.
-    raise NotImplementedError
+    return (
+        seed_dir(curriculum, algorithm, seed)
+        / f"{index + 1}_{curriculum.stages[index].name}"
+    )
 
 
 def seed_dir(curriculum: Curriculum, algorithm: str, seed: int) -> Path:
@@ -319,8 +450,7 @@ def seed_dir(curriculum: Curriculum, algorithm: str, seed: int) -> Path:
         Path: OUTPUT_ROOT / name / algorithm / f"seed{seed}", relative to the
         folder the commands run in.
     """
-    # TODO (Ethan, 1.6): one line.
-    raise NotImplementedError
+    return OUTPUT_ROOT / curriculum.name / algorithm / f"seed{seed}"
 
 
 def build_command(
@@ -358,14 +488,26 @@ def build_command(
         list[str]: The command, one argument per item, ready for
         subprocess.run without a shell.
     """
-    # TODO (Ethan, 1.6):
-    # 1. Start with [python, RUN_PY, "--config-dir", CONFIG_DIR, "+env=heist",
-    #    f"+algorithm={algorithm}"], then seed.
-    # 2. Add format_override for each stage_overrides item, then the four
-    #    driver keys in the order above.
-    # 3. Use run_dir(...).as_posix() so the command reads the same on
-    #    Windows and Linux.
-    raise NotImplementedError
+    command = [
+        python,
+        RUN_PY,
+        "--config-dir",
+        CONFIG_DIR,
+        "+env=heist",
+        f"+algorithm={algorithm}",
+        f"seed={seed}",
+    ]
+    command += [
+        format_override(k, v)
+        for k, v in stage_overrides(curriculum, curriculum.stages[index]).items()
+    ]
+    command += [
+        f"algorithm.total_steps={cap}",
+        f"algorithm.stop_when={format_override('', parse_gate(curriculum.stages[index].gate, curriculum.gate_window))[1:]}",
+        f"algorithm.load_path={load_path if load_path is not None else 'null'}",
+        f"hydra.run.dir={run_dir(curriculum, algorithm, seed, index).as_posix()}",
+    ]
+    return command
 
 
 def git_commit(cwd: Path) -> dict[str, Any]:
@@ -383,11 +525,26 @@ def git_commit(cwd: Path) -> dict[str, Any]:
     Raises:
         subprocess.CalledProcessError: If git fails (not a repo).
     """
-    # TODO (Ethan, 1.6):
-    # 1. subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd,
-    #    capture_output=True, text=True, check=True).stdout.strip().
-    # 2. dirty = the output of ["git", "status", "--porcelain"] is not empty.
-    raise NotImplementedError
+    response = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    dirty = (
+        subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        != ""
+    )
+
+    return {"commit": response, "dirty": dirty}
 
 
 def read_gate(root: Path, folder: Path) -> dict[str, Any]:
@@ -408,13 +565,21 @@ def read_gate(root: Path, folder: Path) -> dict[str, Any]:
         FileNotFoundError: If the run wrote no gate.json, or the checkpoint
             it names does not exist.
     """
-    # TODO (Ethan, 1.6):
-    # 1. json.load root / folder / GATE_NAME (add `import json` up top).
-    # 2. gate.json's checkpoint is relative to the run's folder (Hydra had
-    #    changed into it). Make it absolute: (root / folder / checkpoint)
-    #    .resolve(), check it exists, and use .as_posix(), the form
-    #    load_path takes.
-    raise NotImplementedError
+
+    gate_path = root / folder / GATE_NAME
+    with open(gate_path, "r") as f:
+        gate_data = json.load(f)
+
+    checkpoint_path = (root / folder / gate_data["checkpoint"]).resolve()
+    if not checkpoint_path.exists():
+        raise FileNotFoundError("Checkpoint does not exist")
+
+    return {
+        "steps_used": gate_data["steps"],
+        "passed": gate_data["passed"],
+        "means": gate_data["means"],
+        "checkpoint": checkpoint_path.as_posix(),
+    }
 
 
 def load_manifest(path: Path) -> Optional[dict[str, Any]]:
@@ -427,8 +592,12 @@ def load_manifest(path: Path) -> Optional[dict[str, Any]]:
     Returns:
         dict or None: The manifest (layout in run_seed).
     """
-    # TODO (Ethan, 1.6): two lines; json.load with encoding="utf-8".
-    raise NotImplementedError
+    manifest = None
+    if path.exists():
+        with open(path, encoding="utf-8") as file:
+            manifest = json.load(file)
+
+    return manifest
 
 
 def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
@@ -443,9 +612,10 @@ def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
         path: The manifest's path. Its folder is made if missing.
         manifest: The manifest.
     """
-    # TODO (Ethan, 1.6): mkdir(parents=True, exist_ok=True), json.dump with
-    # indent=2, then os.replace.
-    raise NotImplementedError
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".json.tmp"), "w", encoding="utf-8") as file:
+        json.dump(manifest, file, indent=2)
+    path.with_suffix(".json.tmp").replace(path)
 
 
 def run_command(command: list[str], cwd: Path) -> None:
@@ -527,26 +697,120 @@ def run_seed(
             manifest keeps every stage before it, so a rerun resumes.
         FileNotFoundError: From read_gate, if a run wrote no gate.json.
     """
-    # TODO (Ethan, 1.6):
-    # 1. manifest_path = root / seed_dir(...) / MANIFEST_NAME. load_manifest;
-    #    if None, start a new one with status STATUS_RUNNING and no stages.
-    #    Check its stages' names match the first stages of the file.
-    # 2. Loop over the stages with their index, keeping steps_used (sum of
-    #    the stages so far) and load_path (the last stage's checkpoint, None
-    #    at the start).
-    # 3. For a stage the manifest holds: print the finished line, add its
-    #    steps_used, set load_path, then apply the on_cap rule (a resumed
-    #    seed that had stopped stays stopped).
-    # 4. Otherwise: cap via step_cap (0 -> status budget_spent, stop the
-    #    loop); build_command; print the two lines; then dry run or real run
-    #    as in the list above. Real run: take git_commit(root) first, then
-    #    runner(command, root), then read_gate, append the entry and
-    #    write_manifest.
-    # 5. After the loop, set status to done unless it was set to
-    #    stopped_at_cap or budget_spent; write the manifest unless dry_run.
-    # Gotcha: status must be recomputed on every pass (not trusted from the
-    # old manifest), so a rerun after a crash ends as done.
-    raise NotImplementedError
+    manifest_path = root / seed_dir(curriculum, algorithm, seed) / MANIFEST_NAME
+    manifest = load_manifest(manifest_path)
+    if manifest is None:
+        manifest = {
+            "curriculum": curriculum.name,
+            "config": dataclasses.asdict(curriculum),
+            "algorithm": algorithm,
+            "seed": seed,
+            "status": STATUS_RUNNING,
+            "stages": [],
+        }
+
+    # The stages the manifest holds must be the file's first stages.
+    entries = manifest["stages"]
+    done_names = [entry["stage"] for entry in entries]
+    file_names = [stage.name for stage in curriculum.stages]
+    if done_names != file_names[: len(done_names)]:
+        raise ValueError(
+            f"the manifest's stages {done_names} are not the first stages of "
+            f"the file {file_names}: the file changed under a run, so give "
+            "the curriculum a new name"
+        )
+
+    # Recomputed on every pass, never trusted from the old manifest.
+    manifest["status"] = STATUS_RUNNING
+    status = STATUS_DONE
+    steps_used = 0
+    load_path = None
+
+    # For each stage, either skip it (the manifest already holds it) or run it
+    for index, stage in enumerate(curriculum.stages):
+        folder = run_dir(curriculum, algorithm, seed, index)
+        label = f"# seed {seed}, stage {folder.name}"
+
+        if index < len(entries):
+            # Finished on an earlier pass: skip it.
+            entry = entries[index]
+            out(
+                f"{label}: finished, {entry['steps_used']} steps, "
+                f"passed {entry['passed']}"
+            )
+        else:
+            # get the stage's step cap, which may be 0 if the budget is spent
+            cap = step_cap(curriculum, index, steps_used)
+            if cap == 0:
+                status = STATUS_BUDGET_SPENT
+                break
+
+            # Build the command and run it (or dry-run).
+            command = build_command(curriculum, algorithm, seed, index, cap, load_path)
+            out(f"{label}, cap {cap} steps")
+            out(subprocess.list2cmdline(command))
+
+            if dry_run:
+                # Nothing runs: pretend the stage used its whole cap.
+                entry = {
+                    "stage": stage.name,
+                    "folder": folder.as_posix(),
+                    "step_cap": cap,
+                    "steps_used": cap,
+                    "passed": None,
+                    "means": None,
+                    "checkpoint": DRY_RUN_CHECKPOINT.format(folder=folder.name),
+                    "git": None,
+                }
+                entries.append(entry)
+            else:
+                move_aside(root / folder)
+                git = git_commit(root)
+                runner(command, root)
+                gate = read_gate(root, folder)
+                entry = {
+                    "stage": stage.name,
+                    "folder": folder.as_posix(),
+                    "step_cap": cap,
+                    "steps_used": gate["steps_used"],
+                    "passed": gate["passed"],
+                    "means": gate["means"],
+                    "checkpoint": gate["checkpoint"],
+                    "git": git,
+                }
+                entries.append(entry)
+                write_manifest(manifest_path, manifest)
+
+        steps_used += entry["steps_used"]
+        load_path = entry["checkpoint"]
+
+        # A failed gate ends the seed only with on_cap stop. passed None (no
+        # gate) never does.
+        if entry["passed"] is False and curriculum.on_cap == "stop":
+            status = STATUS_STOPPED_AT_CAP
+            break
+
+    manifest["status"] = status
+    if not dry_run:
+        write_manifest(manifest_path, manifest)
+    return manifest
+
+
+def move_aside(folder: Path) -> None:
+    """
+    Rename a leftover folder from a run that did not finish to
+    <folder>_incomplete<n> (n from 1, the first free name), so it is never
+    deleted. Does nothing when the folder does not exist.
+
+    Parameters:
+        folder: The stage's folder.
+    """
+    if not folder.exists():
+        return
+    n = 1
+    while folder.with_name(f"{folder.name}_incomplete{n}").exists():
+        n += 1
+    folder.rename(folder.with_name(f"{folder.name}_incomplete{n}"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -599,10 +863,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     Returns:
         int: 0, the exit code.
     """
-    # TODO (Ethan, 1.6): build_parser().parse_args(argv), load_curriculum,
-    # then run_seed for each seed (args.seeds, or the file's), passing
-    # dry_run. Return 0.
-    raise NotImplementedError
+    args = build_parser().parse_args(argv)
+    curriculum = load_curriculum(args.config)
+    seeds = args.seeds if args.seeds is not None else curriculum.seeds
+    for seed in seeds:
+        run_seed(curriculum, args.algorithm, seed, dry_run=args.dry_run)
+    return 0
 
 
 if __name__ == "__main__":
