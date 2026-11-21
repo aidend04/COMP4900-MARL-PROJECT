@@ -139,12 +139,15 @@ def steal(
     thief_position: tuple[int, int],
     painting_position: tuple[int, int],
     carrying: bool,
+    painting_alarm_held: bool,
 ) -> bool:
     """
     Return whether the thief carries the painting after STEAL (card "Stealing").
 
-    STEAL works only for the thief, only on the painting cell, and only while it
-    is not already carrying. The hacker has no STEAL action.
+    STEAL works only for the thief, only on the painting cell, only while it
+    is not already carrying, and only while the hacker holds the painting's
+    alarm disabled. The hacker has no STEAL action. A STEAL that breaks a rule
+    (sent against the mask) does nothing.
 
     Call this only when the thief chose STEAL this step; the caller stores the
     result as the thief's carrying flag.
@@ -153,11 +156,13 @@ def steal(
         thief_position: (row, col) of the thief.
         painting_position: (row, col) of the painting.
         carrying: Whether the thief already carries the painting.
+        painting_alarm_held: Whether the hacker holds the painting's alarm
+            disabled at the start of stage 4 (Alarms.held == PAINTING_ALARM).
 
     Returns:
         True if the thief carries the painting after this step.
     """
-    return carrying or thief_position == painting_position
+    return carrying or (thief_position == painting_position and painting_alarm_held)
 
 
 class ExitOutcome(Enum):

@@ -845,16 +845,16 @@ def test_true_state_layout_order():
     )
     assert QUEUE_SLOT == ("x", "y", "present")
     assert STATE_MESSAGE_SLOTS == 4
-    assert STATE_SCALARS == ("carrying", "holding", "tau", "guard_pace")
+    assert STATE_SCALARS == ("carrying", "holding", "tau", "guard_pace", "hold_used")
 
 
 @pytest.mark.parametrize(
-    "n_max, size", [(2, 2369), (0, 2304 + 3 + 52 + 4), (3, 2304 + 12 + 52 + 4)]
+    "n_max, size", [(2, 2370), (0, 2304 + 3 + 52 + 5), (3, 2304 + 12 + 52 + 5)]
 )
 def test_true_state_size_follows_the_config(n_max, size):
     """
     Test the vector length: 12 frame grids, one queue slot per possible alarm
-    (N_max + 1), 4 message slots of 13, and 4 scalars. 2,369 with the default
+    (N_max + 1), 4 message slots of 13, and 5 scalars. 2,370 with the default
     config.
     """
     assert true_state_size(FRAME, n_max) == size
@@ -1055,18 +1055,29 @@ def test_n_max_sets_the_number_of_queue_slots(sample):
 
 @pytest.mark.parametrize("carrying", [False, True])
 @pytest.mark.parametrize("held", [False, True])
-def test_scalars_are_carrying_holding_tau_pace(sample, carrying, held):
+@pytest.mark.parametrize("hold_used", [False, True])
+def test_scalars_are_carrying_holding_tau_pace_hold_used(
+    sample, carrying, held, hold_used
+):
     """
     Test the scalars: carrying, then holding read from the alarms (1 while
-    the hacker holds one), then tau, then the guard's pace.
+    the hacker holds one), then tau, then the guard's pace, then hold_used.
     """
     _, alarms = sample
     if held:
         alarms.hack(1)
 
-    vector = state(sample, carrying=carrying, tau=0.25, guard_pace=0.5)
+    vector = state(
+        sample, carrying=carrying, tau=0.25, guard_pace=0.5, hold_used=hold_used
+    )
 
-    assert vector[SLOTS_END:].tolist() == [float(carrying), float(held), 0.25, 0.5]
+    assert vector[SLOTS_END:].tolist() == [
+        float(carrying),
+        float(held),
+        0.25,
+        0.5,
+        float(hold_used),
+    ]
 
 
 def test_guard_pace_defaults_to_a_patrolling_guard(sample):

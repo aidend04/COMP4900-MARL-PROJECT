@@ -20,7 +20,7 @@ from heist_env.actions import (
     ExitOutcome,
 )
 from heist_env.agents import Agent, GROUND_AGENTS
-from heist_env.alarms import Alarms, alarm_radius
+from heist_env.alarms import PAINTING_ALARM, Alarms, alarm_radius
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.guard import Guard, caught_agents, spawn_guard
 from heist_env.grid_map import bfs_distances, load_baseline_map, load_map, GridMap
@@ -389,9 +389,14 @@ class HeistEnv(gym.Env):
         - Each line holds NONE with no position.
         - Each metric counter is 0.
         - Reward shaping's distance maps and the starting potential.
+        - No hold is in use (hold_used is False).
         """
 
         self.thief_carrying_painting = False
+
+        # Whether the thief has been inside the held alarm's zone during the
+        # current hold. Reward shaping reads it (see _update_hold_used).
+        self.hold_used = False
 
         self.thief_exited = False
         self.hacker_exited = False
@@ -453,6 +458,7 @@ class HeistEnv(gym.Env):
             hacker_position=self.hacker_position,
             carrying=self.thief_carrying_painting,
             holding=self.alarms.held is not None,
+            painting_alarm_held=self.alarms.held == PAINTING_ALARM,
             thief_exited=self.thief_exited,
             hacker_exited=self.hacker_exited,
             painting_position=self.grid_map.painting,
@@ -483,6 +489,7 @@ class HeistEnv(gym.Env):
             known_alarms=self.comm_map.known_alarms,
             guard_last_reported=self.comm_map.guard_last_reported,
             guard_pace=guard_pace,
+            hold_used=self.hold_used,
             # What each receiver gets this step: thief, hacker, then the
             # communicator's thief line and hacker line.
             lines=(self.thief_line, self.hacker_line, *self.communicator_lines),
@@ -572,7 +579,10 @@ class HeistEnv(gym.Env):
         # Reward shaping: F = gamma * Phi(s') - Phi(s). Phi is not reset to 0 when
         # the episode ends, so a loss keeps the penalty for the route it left
         # unfinished, and ending closer to the goal scores better. A win ends with
-        # both agents out, so its Phi is 0 anyway.
+        # both agents out, so its Phi is 0 anyway. hold_used is updated first, so
+        # the finished-hold step in Phi(s') sees this step's moves and HACK or
+        # RELEASE.
+        self._update_hold_used()
         next_potential = self._potential()
         shaping_bonus = self.gamma * next_potential - self.potential
         self.potential = next_potential
@@ -776,6 +786,7 @@ class HeistEnv(gym.Env):
                 self.thief_position,
                 self.grid_map.painting,
                 self.thief_carrying_painting,
+                painting_alarm_held=self.alarms.held == PAINTING_ALARM,
             )
 
         # Handle HACK action for the hacker
@@ -919,6 +930,7 @@ class HeistEnv(gym.Env):
             offset,
             self.max_map_size,
             self.ground_observation_window,
+            stolen=self.thief_carrying_painting,
         )
 
     def _make_hacker_observation(self) -> tuple:
@@ -941,6 +953,9 @@ class HeistEnv(gym.Env):
             offset,
             self.max_map_size,
             self.ground_observation_window,
+            # The hacker has no carrying flag: the painting cell going blank
+            # in its window is how it sees the steal.
+            stolen=self.thief_carrying_painting,
         )
 
     def _make_communicator_observation(self) -> tuple:
@@ -1025,11 +1040,77 @@ class HeistEnv(gym.Env):
         agent that has exited counts 0.
 
         Returns:
-            The thief's route left plus the hacker's.
+            The thief's route left plus the hacker's, plus one while the
+            hacker holds an alarm the thief no longer needs
+            (_finished_hold_step).
         """
         thief_route = self._route(self.thief_position, self.thief_exited)
         hacker_route = self._route(self.hacker_position, self.hacker_exited)
-        return thief_route + hacker_route
+        return thief_route + hacker_route + self._finished_hold_step()
+
+    def _finished_hold_step(self) -> int:
+        """
+        One more step on the hacker's route while it holds an alarm the thief
+        no longer needs: the RELEASE it still has to make.
+
+        The hold is finished when:
+            - Painting's alarm (index 0): the thief carries the painting and
+              is not inside that zone.
+            - Hall alarm: the thief has been inside that zone during this hold
+              (hold_used) and is not inside it now.
+
+        A thief that has exited is not inside any zone.
+
+        Because the step is paid through the potential, RELEASE earns it and
+        a new HACK takes it back, so a HACK/RELEASE loop earns no more than
+        standing still. Starting a hold costs nothing until the thief has
+        used the zone and left.
+
+        Returns:
+            1 while the hacker holds a finished hold, else 0.
+        """
+        held = self.alarms.held
+        if held is None:
+            return 0
+
+        thief_inside = (
+            not self.thief_exited and self.alarms.zone_at(self.thief_position) == held
+        )
+        if thief_inside:
+            return 0
+
+        if held == PAINTING_ALARM:
+            return int(self.thief_carrying_painting)
+        else:
+            return int(self.hold_used)
+
+    def _update_hold_used(self) -> None:
+        """
+        Update hold_used: whether the thief has been inside the held alarm's
+        zone during this hold. step calls it after stage 4, before the
+        potential, so it sees this step's moves and its HACK or RELEASE.
+
+        Rules:
+            - No hold (alarms.held is None): False. A RELEASE clears it, so
+              the next hold starts unused.
+            - The thief has not exited and stands inside the held zone: True.
+            - Otherwise it keeps its value, so it stays True after the thief
+              steps out.
+
+        Only _finished_hold_step's hall-alarm rule reads it. It is in the true
+        state because it changes later rewards and the grids can't show it.
+        """
+        held = self.alarms.held
+        if held is None:
+            self.hold_used = False
+            return
+
+        thief_inside = (
+            not self.thief_exited and self.alarms.zone_at(self.thief_position) == held
+        )
+        # Outside the zone it keeps its value, so it stays True once used.
+        if thief_inside:
+            self.hold_used = True
 
     def _route(self, position: tuple[int, int], exited: bool) -> int:
         """

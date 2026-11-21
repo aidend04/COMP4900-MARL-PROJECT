@@ -20,6 +20,7 @@ def action_masks(
     hacker_position: tuple[int, int],
     carrying: bool,
     holding: bool,
+    painting_alarm_held: bool,
     thief_exited: bool,
     hacker_exited: bool,
     painting_position: tuple[int, int],
@@ -34,7 +35,9 @@ def action_masks(
 
     Rules (see "Action rules and masks" in CLAUDE.md):
         - Moves are always valid; moving into a wall or padding is not masked.
-        - STEAL: thief only, on the painting cell, while not carrying.
+        - STEAL: thief only, on the painting cell, while not carrying, and
+          only while the hacker holds the painting's alarm disabled. So the
+          team needs the hacker to steal, even with no alarm penalty.
         - EXIT: on the entrance/exit cell, and only once the painting has
           been stolen, for both ground agents. So no agent that follows its
           mask can exit early. The hacker cannot see the carrying flag, but
@@ -59,6 +62,8 @@ def action_masks(
             after the thief exits, so it also means "the painting has been
             stolen" for the hacker's EXIT.
         holding: Whether the hacker is holding an alarm disabled.
+        painting_alarm_held: Whether the alarm it holds is the painting's
+            (Alarms.held == PAINTING_ALARM).
         thief_exited: Whether the thief has exited after the steal.
         hacker_exited: Whether the hacker has exited after the steal.
         painting_position: (row, col) of the painting.
@@ -73,6 +78,7 @@ def action_masks(
         _thief_mask(
             thief_position,
             carrying,
+            painting_alarm_held,
             thief_exited,
             painting_position,
             entrance_exit_cell,
@@ -131,6 +137,7 @@ def pad_masks(
 def _thief_mask(
     position: tuple[int, int],
     carrying: bool,
+    painting_alarm_held: bool,
     exited: bool,
     painting_position: tuple[int, int],
     entrance_exit_cell: tuple[int, int],
@@ -147,7 +154,11 @@ def _thief_mask(
     for action in MOVES:
         mask[action] = True
 
-    mask[ThiefAction.STEAL] = position == painting_position and not carrying
+    # STEAL needs the hacker to hold the painting's alarm, so the hacker is
+    # needed even when setting off an alarm costs nothing.
+    mask[ThiefAction.STEAL] = (
+        position == painting_position and not carrying and painting_alarm_held
+    )
 
     # EXIT only after the steal, so the thief can never exit early.
     mask[ThiefAction.EXIT] = position == entrance_exit_cell and carrying

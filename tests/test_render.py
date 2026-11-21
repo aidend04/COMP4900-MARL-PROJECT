@@ -5,7 +5,7 @@ from limits import GEN_KWARGS, LIMITS
 from PIL import Image, ImageColor, ImageDraw
 from sample_map import ENTRANCE, HALL_ALARM, MAP, PAINTING
 
-from heist_env.alarms import Alarms, AlarmState
+from heist_env.alarms import PAINTING_ALARM, Alarms, AlarmState
 from heist_env.comm_map import CHANNELS, CommunicatorMap
 from heist_env.frame import frame_offset, pad_to_frame, to_frame
 from heist_env.grid_map import parse_map
@@ -886,6 +886,7 @@ def test_render_shows_the_badge_after_a_steal(make_env):
 
     assert (badge_pixel(env.render(), cell) == rgb(FIGURES["thief"][1])).all()
 
+    env.alarms.hack(PAINTING_ALARM)  # STEAL needs the painting's alarm held
     env.step([5, 4, 0])  # thief STEAL, hacker STAY, communicator SILENT
 
     assert env.thief_carrying_painting

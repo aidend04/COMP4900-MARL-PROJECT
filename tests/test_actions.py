@@ -15,7 +15,7 @@ from heist_env.actions import (
     steal,
 )
 from heist_env.agents import Agent
-from heist_env.alarms import Alarms, AlarmState
+from heist_env.alarms import PAINTING_ALARM, Alarms, AlarmState
 from heist_env.grid_map import parse_map
 from heist_env.masks import action_masks
 
@@ -221,25 +221,36 @@ def test_thief_and_hacker_move_the_same_way(name):
 
 def test_steal_on_the_painting_picks_it_up():
     """
-    Test that STEAL on the painting cell makes the thief carry the painting.
+    Test that STEAL on the painting cell, with the painting's alarm held,
+    makes the thief carry the painting.
     """
-    assert steal(PAINTING, PAINTING, carrying=False) is True
+    assert steal(PAINTING, PAINTING, carrying=False, painting_alarm_held=True) is True
+
+
+def test_steal_without_the_hold_does_nothing():
+    """
+    Test that STEAL on the painting cell does nothing while the hacker does not
+    hold the painting's alarm (an action sent against the mask).
+    """
+    assert steal(PAINTING, PAINTING, carrying=False, painting_alarm_held=False) is False
 
 
 def test_steal_off_the_painting_does_nothing():
     """
     Test that STEAL anywhere else leaves the thief not carrying.
     """
-    assert steal((8, 7), PAINTING, carrying=False) is False
+    assert steal((8, 7), PAINTING, carrying=False, painting_alarm_held=True) is False
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["held", "not-held"])
 @pytest.mark.parametrize("position", [PAINTING, (4, 4)], ids=["on", "off"])
-def test_carrying_stays_true(position):
+def test_carrying_stays_true(position, held):
     """
     Test that a thief already carrying the painting keeps carrying it, on or off
-    the painting cell: steal() can only turn carrying on, never off.
+    the painting cell and with or without the hold: steal() can only turn
+    carrying on, never off.
     """
-    assert steal(position, PAINTING, carrying=True) is True
+    assert steal(position, PAINTING, carrying=True, painting_alarm_held=held) is True
 
 
 # EXIT
@@ -447,6 +458,7 @@ def hacker_mask(alarms, hacker_position):
         hacker_position=hacker_position,
         carrying=False,
         holding=alarms.held is not None,
+        painting_alarm_held=alarms.held == PAINTING_ALARM,
         thief_exited=False,
         hacker_exited=False,
         painting_position=PAINTING,

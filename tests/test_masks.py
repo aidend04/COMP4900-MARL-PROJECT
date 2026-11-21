@@ -22,6 +22,7 @@ DEFAULTS = dict(
     hacker_position=(8, 2),
     carrying=False,
     holding=False,
+    painting_alarm_held=False,
     thief_exited=False,
     hacker_exited=False,
     painting_position=PAINTING,
@@ -65,10 +66,6 @@ def test_masks_have_one_entry_per_action_in_agent_order():
     """
     result = masks()
 
-    # TODO: action_masks() returns each agent's own length, as CLAUDE.md
-    # specifies. The card "Action masks reach the actors" decides where the
-    # masks get padded to 12 for the codebase; if that lands in action_masks(),
-    # update this test.
     assert [m.shape for m in result] == [(10,), (12,), (10,)]
     assert all(m.dtype == bool for m in result)
     assert len(result[Agent.HACKER]) == len(HackerAction)
@@ -98,16 +95,40 @@ def test_default_situation():
     assert communicator.all()
 
 
+# The hacker holding the painting's alarm, which STEAL needs.
+PAINTING_HELD = dict(holding=True, painting_alarm_held=True)
+
+
 def test_steal_only_for_the_thief_on_the_painting_while_not_carrying():
     """
-    Test that STEAL is valid only when the thief is on the painting cell and is
-    not already carrying it.
+    Test that STEAL is valid only when the thief is on the painting cell, is
+    not already carrying it, and the hacker holds the painting's alarm.
     """
-    assert not masks()[Agent.THIEF][ThiefAction.STEAL]
-    assert masks(thief_position=PAINTING)[Agent.THIEF][ThiefAction.STEAL]
-    assert not masks(thief_position=PAINTING, carrying=True)[Agent.THIEF][
+    assert not masks(**PAINTING_HELD)[Agent.THIEF][ThiefAction.STEAL]
+    assert masks(thief_position=PAINTING, **PAINTING_HELD)[Agent.THIEF][
         ThiefAction.STEAL
     ]
+    assert not masks(thief_position=PAINTING, carrying=True, **PAINTING_HELD)[
+        Agent.THIEF
+    ][ThiefAction.STEAL]
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [
+        dict(holding=False, painting_alarm_held=False),
+        dict(holding=True, painting_alarm_held=False),
+    ],
+    ids=["no-hold", "hall-alarm-held"],
+)
+def test_steal_needs_the_painting_alarm_held(hold):
+    """
+    Test that STEAL is masked on the painting cell unless the hacker holds the
+    painting's alarm: with no hold, or with a hall alarm held instead.
+    """
+    thief = masks(thief_position=PAINTING, **hold)[Agent.THIEF]
+
+    assert not thief[ThiefAction.STEAL]
 
 
 def test_exit_only_on_the_exit_cell_after_the_steal():
@@ -255,7 +276,12 @@ def test_pad_masks_makes_every_mask_the_same_length():
 
 @pytest.mark.parametrize(
     "changes",
-    [{}, {"thief_position": PAINTING}, {"holding": True}, {"no_communication": True}],
+    [
+        {},
+        {"thief_position": PAINTING, **PAINTING_HELD},
+        {"holding": True},
+        {"no_communication": True},
+    ],
     ids=["default", "thief-on-painting", "holding", "no-communication"],
 )
 def test_pad_masks_keeps_every_real_entry_and_pads_with_false(changes):
