@@ -35,6 +35,7 @@ TWO_STAGE = {
     "seeds": [7],
     "on_cap": "continue",
     "gate_window": 1.0e5,
+    "gate_min_steps": 2.0e5,
     "last_stage_gets_rest": True,
     "common": {"env.rewards.alarm_triggered": -0.125},
     "stages": [
@@ -42,7 +43,7 @@ TWO_STAGE = {
             "name": "first",
             "max_steps": 1.0e6,
             "overrides": {"env.map": "baseline", "env.guard": False},
-            "gate": {"heist/mean_win": ">= 0.95"},
+            "gate": [{"metric": "heist/win", "at_least": 0.95}],
         },
         {
             "name": "second",
@@ -67,7 +68,7 @@ FIRST_COMMAND = PREFIX + [
     "env.map=baseline",
     "env.guard=false",
     "algorithm.total_steps=1000000",
-    "algorithm.stop_when={window:100000,min_steps:0,"
+    "algorithm.stop_when={window:100000,min_steps:200000,"
     "conditions:[{metric:heist/win,at_least:0.95}]}",
     "algorithm.load_path=null",
     "hydra.run.dir=outputs/curriculum/two_stage_test/heist_maa2c/seed7/1_first",
@@ -107,6 +108,22 @@ def changed(**changes):
     data = json.loads(json.dumps(TWO_STAGE))
     data.update(changes)
     return data
+
+
+def removed(key):
+    """
+    A copy of TWO_STAGE without one top-level key.
+    """
+    data = json.loads(json.dumps(TWO_STAGE))
+    del data[key]
+    return data
+
+
+def gate_of(gate):
+    """
+    A copy of TWO_STAGE whose first stage has this gate.
+    """
+    return changed_stage(0, gate=gate)
 
 
 def changed_stage(index, **changes):
@@ -226,19 +243,22 @@ def command_lines(lines):
 
 def test_default_file_loads():
     """
-    configs/curriculum/heist.yaml loads with its eight stages in order and
+    configs/curriculum/heist.yaml loads with its nine stages in order and
     every step count an int.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert curriculum.name == "six_stage_v1"
-    assert curriculum.total_steps == 90_000_000
+    assert curriculum.name == "seven_stage_v2"
+    assert curriculum.total_steps == 110_000_000
     assert isinstance(curriculum.total_steps, int)
     assert curriculum.gate_window == 1_000_000
     assert isinstance(curriculum.gate_window, int)
+    assert curriculum.gate_min_steps == 1_000_000
+    assert isinstance(curriculum.gate_min_steps, int)
     assert curriculum.seeds == [1, 2, 3, 4, 5]
     assert curriculum.on_cap == "continue"
     assert curriculum.last_stage_gets_rest is True
     assert [stage.name for stage in curriculum.stages] == [
+        "steal_and_return",
         "hold",
         "random_maps",
         "one_hall_alarm",
@@ -248,28 +268,44 @@ def test_default_file_loads():
         "guard_spec",
         "full",
     ]
-    assert curriculum.stages[1].max_steps == 15_000_000
+    assert curriculum.stages[2].max_steps == 15_000_000
     assert all(isinstance(stage.max_steps, int) for stage in curriculum.stages[:-1])
     assert curriculum.stages[-1].max_steps is None
     assert curriculum.stages[-1].gate is None
     assert curriculum.common == {
         "env.rewards.alarm_triggered": -0.125,
-        "algorithm.entropy_coef": 0.001,
+        "algorithm.entropy_coef": 0.01,
     }
 
 
-def test_default_file_gates_all_parse():
+def test_default_file_gates_all_build():
     """
-    Every gate in the default file becomes a stop_when value, and each metric
-    is one HeistMetrics writes.
+    Every gate in the default file becomes a stop_when value with the file's
+    window and min_steps, and each metric is one a finished Heist episode
+    holds (heist_env/metrics.py).
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
     known = {"heist/win", "heist/holds", "heist/alarm_trips"}
     for stage in curriculum.stages[:-1]:
-        stop_when = cur.parse_gate(stage.gate, curriculum.gate_window)
-        assert stop_when["window"] == 1_000_000
-        for condition in stop_when["conditions"]:
+        gate = cur.stop_when(curriculum, stage)
+        assert gate["window"] == 1_000_000
+        assert gate["min_steps"] == 1_000_000
+        for condition in gate["conditions"]:
             assert condition["metric"] in known
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted((REPO_ROOT / "configs" / "curriculum").glob("*.yaml")),
+    ids=lambda path: path.name,
+)
+def test_every_curriculum_file_loads(path):
+    """
+    Every file in configs/curriculum/ loads, so none is left in an older
+    layout the driver no longer reads.
+    """
+    curriculum = cur.load_curriculum(path)
+    assert curriculum.stages
 
 
 def test_default_file_commands_are_valid_hydra_overrides():
@@ -297,6 +333,9 @@ def test_default_file_commands_are_valid_hydra_overrides():
         (changed(on_cap="skip"), "on_cap"),
         (changed(total_steps=0), "total_steps"),
         (changed(gate_window=0), "gate_window"),
+        (changed(gate_min_steps=-1), "gate_min_steps"),
+        (changed(gate_min_steps=1.5), "gate_min_steps"),
+        (removed("gate_min_steps"), "gate_min_steps"),
         (changed(total_steps=1.5), "total_steps"),
         (changed(stages=[]), "stage"),
         (changed(gate_windw=1.0e5), "gate_windw"),
@@ -308,15 +347,25 @@ def test_default_file_commands_are_valid_hydra_overrides():
         (changed_stage(0, max_steps=None), "max_steps"),
         (changed_stage(0, max_steps=3.0e6), "total_steps"),
         (changed_stage(1, name="first"), "first"),
-        (changed_stage(0, gate={"heist/mean_win": "> 0.9"}), "heist/mean_win"),
-        (changed_stage(0, gate={"heist/mean_win": ">= lots"}), "heist/mean_win"),
-        (changed_stage(0, gate={"heist/win": ">= 0.9"}), "heist/win"),
-        (changed_stage(0, gate={}), "gate"),
+        # Gates: a list of {metric, at_least | at_most}.
+        (gate_of({"heist/mean_win": ">= 0.9"}), "list of conditions"),  # old v1
+        (gate_of([]), "list of conditions"),
+        (gate_of(["heist/win >= 0.9"]), "mapping"),
+        (gate_of([{"at_least": 0.9}]), "needs a metric"),
+        (gate_of([{"metric": "", "at_least": 0.9}]), "needs a metric"),
+        (gate_of([{"metric": "heist/win"}]), "heist/win needs exactly one"),
+        (
+            gate_of([{"metric": "heist/win", "at_least": 0.5, "at_most": 0.9}]),
+            "heist/win needs exactly one",
+        ),
+        (gate_of([{"metric": "heist/win", "at_lest": 0.9}]), "at_lest"),
+        (gate_of([{"metric": "heist/win", "at_least": ">= 0.9"}]), "at_least"),
+        (gate_of([{"metric": "heist/win", "at_least": True}]), "at_least"),
+        (gate_of([{"metric": "heist/mean_win", "at_least": 0.9}]), "heist/win"),
         # Review fixes: each of these got past load_curriculum before.
-        (changed_stage(0, gates={"heist/mean_win": ">= 0.9"}), "gates"),
+        (changed_stage(0, gates=[{"metric": "heist/win", "at_least": 0.9}]), "gates"),
         (changed_stage(0, max_steps=0), "max_steps"),
         (changed_stage(0, max_steps=-1.0e6), "max_steps"),
-        (changed_stage(0, gate={"heist/mean_win": 0.95}), "heist/mean_win"),
         (changed_stage(1, overrides=["env.guard=false"]), "second"),
         (changed(common=["env.guard=false"]), "common"),
         (changed_stage(0, name=None), "name"),
@@ -343,12 +392,14 @@ def test_file_that_is_not_a_mapping_raises(tmp_path):
             cur.load_curriculum(path)
 
 
-def test_gate_key_without_a_slash_keeps_its_name():
+def test_csv_name_without_a_slash_is_refused(tmp_path):
     """
-    parse_gate on its own turns mean_win into win, with no stray slash.
+    A CSV name with no slash (mean_win) is refused too, and the message names
+    the episode metric with no stray slash.
     """
-    stop_when = cur.parse_gate({"mean_win": ">= 0.9"}, 10)
-    assert stop_when["conditions"] == [{"metric": "win", "at_least": 0.9}]
+    data = gate_of([{"metric": "mean_win", "at_least": 0.9}])
+    with pytest.raises(ValueError, match="episode metric, win$"):
+        cur.load_curriculum(write_curriculum(tmp_path, data))
 
 
 def test_last_stage_needs_max_steps_without_the_rest(tmp_path):
@@ -373,19 +424,17 @@ def test_missing_overrides_and_gate_default(tmp_path):
 # --- Gates ---------------------------------------------------------------------
 
 
-def test_parse_gate_translates_csv_names_and_operators():
+def test_stop_when_of_the_hold_stage():
     """
-    The hold stage's gate becomes three conditions on the episode metrics,
-    in the file's order, with the curriculum's window and min_steps 0.
+    The default file's hold stage gives three conditions in the file's order,
+    inside the file's window and min_steps.
     """
-    gate = {
-        "heist/mean_win": ">= 0.95",
-        "heist/mean_holds": ">= 0.8",
-        "heist/mean_alarm_trips": "<= 0.1",
-    }
-    assert cur.parse_gate(gate, 1_000_000) == {
+    curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
+    hold = curriculum.stages[1]
+    assert hold.name == "hold"
+    assert cur.stop_when(curriculum, hold) == {
         "window": 1_000_000,
-        "min_steps": 0,
+        "min_steps": 1_000_000,
         "conditions": [
             {"metric": "heist/win", "at_least": 0.95},
             {"metric": "heist/holds", "at_least": 0.8},
@@ -394,27 +443,46 @@ def test_parse_gate_translates_csv_names_and_operators():
     }
 
 
-def test_parse_gate_none_and_spacing():
+def test_stop_when_none_and_whole_number_bound(tmp_path):
     """
-    No gate stays None; a bound without a space and a whole number both read.
+    A stage with no gate gives None; a whole-number bound loads as a float,
+    with metric first in each condition.
     """
-    assert cur.parse_gate(None, 10) is None
-    stop_when = cur.parse_gate({"heist/mean_win": ">=1"}, 10)
-    assert stop_when["conditions"] == [{"metric": "heist/win", "at_least": 1.0}]
-    assert isinstance(stop_when["conditions"][0]["at_least"], float)
+    data = gate_of([{"at_least": 1, "metric": "heist/win"}])
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, data))
+    assert cur.stop_when(curriculum, curriculum.stages[1]) is None
+    conditions = cur.stop_when(curriculum, curriculum.stages[0])["conditions"]
+    assert conditions == [{"metric": "heist/win", "at_least": 1.0}]
+    assert isinstance(conditions[0]["at_least"], float)
+    assert list(conditions[0]) == ["metric", "at_least"]
 
 
-def test_parse_gate_matches_the_codebase_gate():
+def test_stop_when_gives_a_copy(two_stage):
     """
-    A parsed gate builds the codebase's Gate without error, so the run will
-    accept what the driver sends.
+    Changing a stop_when value leaves the stage's gate as it was, so the
+    manifest's config never picks up the change.
+    """
+    gate = cur.stop_when(two_stage, two_stage.stages[0])
+    gate["conditions"][0]["at_least"] = 0.0
+    assert two_stage.stages[0].gate == [{"metric": "heist/win", "at_least": 0.95}]
+
+
+def test_stop_when_matches_the_codebase_gate(tmp_path):
+    """
+    A stop_when value builds the codebase's Gate without error, so the run
+    will accept what the driver sends.
     """
     gate_module = pytest.importorskip("marlbase.utils.gate")
-    stop_when = cur.parse_gate(
-        {"heist/mean_win": ">= 0.9", "heist/mean_caught": "<= 0.1"}, 1000
+    data = gate_of(
+        [
+            {"metric": "heist/win", "at_least": 0.9},
+            {"metric": "heist/caught", "at_most": 0.1},
+        ]
     )
-    gate = gate_module.Gate(**stop_when)
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, data))
+    gate = gate_module.Gate(**cur.stop_when(curriculum, curriculum.stages[0]))
     assert gate.metrics == ["heist/win", "heist/caught"]
+    assert gate.min_steps == 200_000
 
 
 # --- Overrides -----------------------------------------------------------------
@@ -447,20 +515,22 @@ def test_format_override(key, value, expected):
 
 def test_stage_overrides_win_over_common():
     """
-    guard_blind sets entropy_coef 0.01 over the common 0.001, once, and keeps
-    the common alarm penalty.
+    steal_and_return sets the alarm penalty to 0 over the common -0.125, once,
+    in the common key's place, and keeps the common entropy_coef.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    overrides = cur.stage_overrides(curriculum, curriculum.stages[4])
+    overrides = cur.stage_overrides(curriculum, curriculum.stages[0])
     assert overrides == {
-        "env.rewards.alarm_triggered": -0.125,
+        "env.rewards.alarm_triggered": 0,
         "algorithm.entropy_coef": 0.01,
-        "env.guard_sight_radius": 0,
+        "env.map": "baseline",
+        "env.guard": False,
     }
     assert list(overrides) == [
         "env.rewards.alarm_triggered",
         "algorithm.entropy_coef",
-        "env.guard_sight_radius",
+        "env.map",
+        "env.guard",
     ]
 
 
@@ -472,8 +542,8 @@ def test_first_stage_cap_is_its_max_steps():
     With nothing used, a stage's cap is its own max_steps.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert cur.step_cap(curriculum, 0, 0) == 10_000_000
-    assert cur.step_cap(curriculum, 4, 0) == 20_000_000
+    assert cur.step_cap(curriculum, 1, 0) == 10_000_000
+    assert cur.step_cap(curriculum, 5, 0) == 20_000_000
 
 
 def test_last_stage_gets_the_rest():
@@ -483,9 +553,9 @@ def test_last_stage_gets_the_rest():
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
     caps = sum(stage.max_steps for stage in curriculum.stages[:-1])
-    assert caps == 85_000_000
-    assert cur.step_cap(curriculum, 7, caps) == 5_000_000
-    assert cur.step_cap(curriculum, 7, 30_000_000) == 60_000_000
+    assert caps == 105_000_000
+    assert cur.step_cap(curriculum, 8, caps) == 5_000_000
+    assert cur.step_cap(curriculum, 8, 30_000_000) == 80_000_000
 
 
 def test_budget_left_lowers_a_cap():
@@ -493,7 +563,7 @@ def test_budget_left_lowers_a_cap():
     A stage's cap is the budget left when that is below its max_steps.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert cur.step_cap(curriculum, 4, 75_000_000) == 15_000_000
+    assert cur.step_cap(curriculum, 5, 95_000_000) == 15_000_000
 
 
 def test_spent_budget_gives_zero_never_negative():
@@ -502,8 +572,8 @@ def test_spent_budget_gives_zero_never_negative():
     total_steps; the cap is then 0.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert cur.step_cap(curriculum, 6, 90_000_000) == 0
-    assert cur.step_cap(curriculum, 7, 90_020_736) == 0
+    assert cur.step_cap(curriculum, 7, 110_000_000) == 0
+    assert cur.step_cap(curriculum, 8, 110_020_736) == 0
 
 
 def test_last_stage_keeps_its_cap_without_the_rest(tmp_path):
@@ -952,11 +1022,15 @@ def test_real_two_stage_run_chains_the_stages():
         seeds=[1],
         on_cap="continue",
         gate_window=1000,
+        gate_min_steps=0,
         last_stage_gets_rest=True,
         common=tiny,
         stages=[
             Stage(
-                "first", 2000, {"env.map": "baseline"}, {"heist/mean_win": ">= 0.95"}
+                "first",
+                2000,
+                {"env.map": "baseline"},
+                [{"metric": "heist/win", "at_least": 0.95}],
             ),
             Stage("second", None, {"env.map": "baseline"}, None),
         ],
