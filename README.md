@@ -123,34 +123,37 @@ are a test (`tests/test_benchmark.py`, marked `slow`; skip them with
 ## Training run
 
 One Heist training run, from the repo root. The run length (30M environment
-steps), a checkpoint every 3M steps and a video every 3M steps are defaults in
-`configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`, so the command only
-names the algorithm, the map, the seed and the output folder:
+steps), a checkpoint every 3M steps, a video every 3M steps, the learning rate
+(1e-4) and gradient clipping (0.5) are defaults in
+`configs/algorithm/heist_ia2c.yaml`, `heist_maa2c.yaml` and `heist_mappo.yaml`,
+so the command only names the algorithm, the map, the seed and the output
+folder:
 
 ```powershell
 .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_default_seed${seed}'
 ```
 
-- Use `+algorithm=heist_ia2c` for IA2C. Leave out `env.map=baseline` to train on
+- Use `+algorithm=heist_ia2c` for IA2C and `+algorithm=heist_mappo` for MAPPO.
+  Leave out `env.map=baseline` to train on
   random maps, and change `outputs/baseline` in the folder to `outputs/random`.
 - Any other change goes on the command line as an override, and its short name
   goes into the folder name in place of `default`, so the folder says what the
-  run changed. The settings the baseline runs have used so far:
+  run changed. The settings the baseline runs have used so far (learning
+  rate 1e-4 and gradient clipping 0.5 were overrides too, before they became
+  the defaults):
 
   | Override | In the folder name |
   | --- | --- |
-  | `algorithm.grad_clip=0.5 env.shaping_gamma=1.0` | `matched_gc0-5_sg1` |
   | `algorithm.entropy_coef=0.01` | `ent0-01` |
-  | `algorithm.lr=1e-4` | `lr1e-4` |
   | `env.guard=false` | `noguard` |
   | `env.rewards.alarm_triggered=0` | `noalarm` |
   | `env.rewards.alarm_triggered=-0.125` | `alarm0-125` |
   | `algorithm.total_steps=1e8` | `100M` |
 
-  For example, the matched MAA2C run on the baseline map with no guard:
+  For example, the MAA2C run on the baseline map with no guard:
 
   ```powershell
-  .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 algorithm.grad_clip=0.5 env.shaping_gamma=1.0 env.guard=false 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_noguard_gc0-5_sg1_seed${seed}'
+  .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 env.guard=false 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_noguard_seed${seed}'
   ```
 
 - The folder starts with the run's start time, so runs sort in the order they
