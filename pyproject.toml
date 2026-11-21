@@ -27,6 +27,7 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = [
     "slow: long runs, such as the 1,000-episode random-policy check (skip with -m \"not slow\")",
+    "real_git: keeps the real git_commit in tests/test_curriculum.py instead of the fixed stand-in",
 ]
 # gymnasium's passive checker assumes one agent with one float reward. HeistEnv
 # returns one reward per agent, as the codebase expects, so ignore only that
