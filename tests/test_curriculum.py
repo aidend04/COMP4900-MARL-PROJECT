@@ -37,6 +37,7 @@ TWO_STAGE = {
     "gate_window": 1.0e5,
     "gate_min_steps": 2.0e5,
     "last_stage_gets_rest": True,
+    "last_stage_min_steps": 1.0e6,
     "common": {"env.rewards.alarm_triggered": -0.125},
     "stages": [
         {
@@ -257,6 +258,8 @@ def test_default_file_loads():
     assert curriculum.seeds == [1, 2, 3, 4, 5]
     assert curriculum.on_cap == "continue"
     assert curriculum.last_stage_gets_rest is True
+    assert curriculum.last_stage_min_steps == 5_000_000
+    assert isinstance(curriculum.last_stage_min_steps, int)
     assert [stage.name for stage in curriculum.stages] == [
         "steal_and_return",
         "hold",
@@ -386,6 +389,12 @@ def test_default_file_commands_are_valid_hydra_overrides():
         (gate_of([{"metric": "heist/win", "at_most": float("-inf")}]), "finite"),
         (changed(total_steps=float("inf")), "total_steps"),
         (changed_stage(0, max_steps=float("nan")), "max_steps"),
+        # The last stage's guaranteed minimum (Aiden's Nov 22 review note).
+        (removed("last_stage_min_steps"), "last_stage_min_steps"),
+        (changed(last_stage_min_steps=0), "last_stage_min_steps"),
+        (changed(last_stage_min_steps=-1.0e6), "last_stage_min_steps"),
+        (changed(last_stage_min_steps=1.5), "last_stage_min_steps"),
+        (changed(last_stage_min_steps=2.5e6), "last_stage_min_steps"),
     ],
 )
 def test_bad_file_raises(tmp_path, data, match):
@@ -426,6 +435,50 @@ def test_last_stage_needs_max_steps_without_the_rest(tmp_path):
     data = changed(last_stage_gets_rest=False)
     with pytest.raises(ValueError, match="max_steps"):
         cur.load_curriculum(write_curriculum(tmp_path, data))
+
+
+def test_last_stage_minimum_met_exactly_loads(tmp_path):
+    """
+    A minimum equal to what the earlier caps leave (3e6 - 1e6) is allowed,
+    and loads as an int.
+    """
+    data = changed(last_stage_min_steps=2.0e6)
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, data))
+    assert curriculum.last_stage_min_steps == 2_000_000
+    assert isinstance(curriculum.last_stage_min_steps, int)
+
+
+def test_last_stage_minimum_one_step_short_raises(tmp_path):
+    """
+    One step more than the earlier caps leave is refused, and the message
+    names the key, total_steps and the steps the earlier stages use.
+    """
+    data = changed(last_stage_min_steps=2_000_001)
+    with pytest.raises(ValueError, match="last_stage_min_steps") as error:
+        cur.load_curriculum(write_curriculum(tmp_path, data))
+    assert "total_steps" in str(error.value)
+    assert "1000000" in str(error.value)
+
+
+def test_last_stage_own_cap_below_the_minimum_raises(tmp_path):
+    """
+    With last_stage_gets_rest false, the last stage's own max_steps must
+    reach the minimum too, though the budget would leave enough.
+    """
+    data = changed_stage(1, max_steps=5.0e5)
+    data["last_stage_gets_rest"] = False
+    with pytest.raises(ValueError, match="last_stage_min_steps"):
+        cur.load_curriculum(write_curriculum(tmp_path, data))
+
+
+def test_one_stage_file_gets_the_whole_budget(tmp_path):
+    """
+    With one stage there are no earlier caps, so a minimum of the whole
+    budget loads.
+    """
+    data = changed(last_stage_min_steps=3.0e6, stages=[TWO_STAGE["stages"][1]])
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, data))
+    assert [stage.name for stage in curriculum.stages] == ["second"]
 
 
 def test_missing_overrides_and_gate_default(tmp_path):
@@ -521,6 +574,16 @@ def test_stop_when_matches_the_codebase_gate(tmp_path):
             "algorithm.stop_when={window:5,"
             "conditions:[{metric:heist/win,at_most:0.5}]}",
         ),
+        # Plain paths stay unquoted; odd ones are quoted (Aiden's Nov 22 note).
+        ("x", "C:/runs/a-b_c.1/model_s5.pt", "x=C:/runs/a-b_c.1/model_s5.pt"),
+        ("x", "C:/runs/a[1]/m=2.pt", "x='C:/runs/a[1]/m=2.pt'"),
+        ("x", "C:/My Runs/model_s5.pt", "x='C:/My Runs/model_s5.pt'"),
+        ("x", "it's", "x='it\\'s'"),
+        ("x", "a\\", "x='a\\\\'"),
+        ("x", "a\\b", "x='a\\b'"),
+        ("x", "a\\'b", "x='a\\\\\\'b'"),
+        ("x", "", "x=''"),
+        ("a", ["ok", "a b"], "a=[ok,'a b']"),
     ],
 )
 def test_format_override(key, value, expected):
@@ -528,6 +591,52 @@ def test_format_override(key, value, expected):
     Each value type is written the way Hydra reads it back.
     """
     assert cur.format_override(key, value) == expected
+
+
+ODD_STRINGS = [
+    "C:/runs/a[1]/m=2.pt",
+    "C:/My Runs/model_s5.pt",
+    "C:/runs/x=1,y=2/model_s5.pt",
+    "C:/runs/{a:1}/model_s5.pt",
+    "it's",
+    "a\\'b",
+    "a\\\\'b",
+    "x\\",
+    "x\\\\",
+    "x\\y",
+    "'",
+    "",
+    "${env.map}",
+]
+
+
+@pytest.mark.parametrize("value", ODD_STRINGS)
+def test_odd_strings_round_trip_through_hydra(value):
+    """
+    Hydra's own override parser reads every odd string back exactly, so a
+    checkpoint path with brackets, "=", ",", a space, a quote or a backslash
+    no longer stops the run before it trains.
+    """
+    parser_module = pytest.importorskip("hydra.core.override_parser.overrides_parser")
+    parser = parser_module.OverridesParser.create()
+    (parsed,) = parser.parse_overrides(
+        [cur.format_override("algorithm.load_path", value)]
+    )
+    assert parsed.value() == value
+
+
+def test_command_with_a_bracket_path_parses(two_stage):
+    """
+    A whole stage command whose load_path holds brackets and "=" parses with
+    Hydra's parser, the path coming back unchanged.
+    """
+    parser_module = pytest.importorskip("hydra.core.override_parser.overrides_parser")
+    parser = parser_module.OverridesParser.create()
+    load_path = "C:/runs/test[2]/lr=1e-4/checkpoints/model_s5.pt"
+    command = cur.build_command(two_stage, ALGORITHM, 7, 1, 2_000_000, load_path)
+    parsed = parser.parse_overrides([arg for arg in command if "=" in arg])
+    values = {override.key_or_group: override.value() for override in parsed}
+    assert values["algorithm.load_path"] == load_path
 
 
 def test_stage_overrides_win_over_common():
@@ -656,7 +765,8 @@ def test_dry_run_prints_the_two_expected_commands(two_stage, tmp_path):
     )
     assert command_lines(lines) == [
         subprocess.list2cmdline(FIRST_COMMAND),
-        subprocess.list2cmdline(second_command(2_000_000, "<checkpoint:1_first>")),
+        # The placeholder holds "<" and ">", so it is quoted like any odd path.
+        subprocess.list2cmdline(second_command(2_000_000, "'<checkpoint:1_first>'")),
     ]
     assert lines[0].startswith("# seed 7, stage 1_first, cap 1000000 steps")
     assert runner.commands == []
@@ -990,6 +1100,522 @@ def test_manifest_round_trip(tmp_path):
     assert sorted(p.name for p in path.parent.iterdir()) == ["manifest.json"]
 
 
+def refusing_replace(monkeypatch, refusals):
+    """
+    Make Path.replace raise PermissionError (as Windows does while another
+    program has the file open) the first `refusals` times, then work. Waits
+    are recorded instead of slept. Returns (replace calls, waits).
+    """
+    calls, waits = [], []
+    real_replace = Path.replace
+
+    def replace(self, target):
+        calls.append(self)
+        if len(calls) <= refusals:
+            raise PermissionError(13, "[WinError 5] Access is denied")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    monkeypatch.setattr(cur.time, "sleep", waits.append)
+    return calls, waits
+
+
+def test_write_manifest_retries_a_refused_replace(tmp_path, monkeypatch):
+    """
+    A replace refused twice and then allowed writes the manifest on the third
+    try, after two waits, and leaves no temporary file.
+    """
+    calls, waits = refusing_replace(monkeypatch, refusals=2)
+    path = tmp_path / "manifest.json"
+    manifest = {"status": "done", "stages": []}
+    cur.write_manifest(path, manifest)
+    assert cur.load_manifest(path) == manifest
+    assert len(calls) == 3
+    assert waits == [cur.MANIFEST_REPLACE_WAIT] * 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json"]
+
+
+def test_write_manifest_gives_up_after_its_tries(tmp_path, monkeypatch):
+    """
+    A replace refused every time raises after MANIFEST_REPLACE_TRIES tries,
+    with a wait between tries but none after the last, and the old manifest
+    stays whole.
+    """
+    path = tmp_path / "manifest.json"
+    old = {"status": "running", "stages": []}
+    cur.write_manifest(path, old)
+    calls, waits = refusing_replace(monkeypatch, refusals=cur.MANIFEST_REPLACE_TRIES)
+    with pytest.raises(PermissionError):
+        cur.write_manifest(path, {"status": "done", "stages": []})
+    assert len(calls) == cur.MANIFEST_REPLACE_TRIES
+    assert len(waits) == cur.MANIFEST_REPLACE_TRIES - 1
+    assert cur.load_manifest(path) == old
+
+
+# --- Start from a checkpoint (Aiden's Nov 22 list item 2) ------------------------
+
+SEED_DIR = "outputs/curriculum/two_stage_test/heist_maa2c/seed7"
+
+# A three-stage file, so a start at the middle stage leaves stages on both
+# sides of it.
+THREE_STAGE = changed(
+    name="three_stage_test",
+    total_steps=6.0e6,
+    stages=[
+        {"name": "a", "max_steps": 1.0e6, "gate": None},
+        {"name": "b", "max_steps": 2.0e6, "gate": None},
+        {"name": "c", "gate": None},
+    ],
+)
+
+
+def write_checkpoint(path):
+    """
+    Write a fake checkpoint file (and its folders) and return its path.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"model")
+    return path
+
+
+def other_checkpoint(tmp_path, steps=400_000):
+    """
+    A checkpoint from a run outside any curriculum (no manifest above it).
+    """
+    return write_checkpoint(
+        tmp_path / "elsewhere" / "run" / "checkpoints" / f"model_s{steps}.pt"
+    )
+
+
+def full_two_stage_run(two_stage, tmp_path):
+    """
+    Run the two-stage file to the end with the fake runner: first uses
+    400,000 steps, second its whole cap of 2,600,000.
+    """
+    cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        runner=FakeRunner(tmp_path, steps={"1_first": 400_000}),
+        out=lambda line: None,
+    )
+
+
+def test_prior_steps_from_the_checkpoint_name(tmp_path):
+    """
+    A checkpoint with no manifest above it counts the step in its name.
+    """
+    checkpoint = other_checkpoint(tmp_path, steps=1234)
+    assert cur.prior_steps(checkpoint) == (1234, cur.SOURCE_CHECKPOINT_NAME)
+
+
+def test_prior_steps_of_a_renamed_file_is_zero(tmp_path):
+    """
+    A file whose name is not model_s<step>.pt counts 0, with no source.
+    """
+    for name in ("final.pt", "model_s12.pt.bak", "model_sx.pt"):
+        checkpoint = write_checkpoint(tmp_path / "run" / "checkpoints" / name)
+        assert cur.prior_steps(checkpoint) == (0, None)
+
+
+def test_prior_steps_reads_the_seed_manifest(two_stage, tmp_path):
+    """
+    A curriculum stage's checkpoint counts the stages before it from the
+    seed's manifest, plus its own step.
+    """
+    full_two_stage_run(two_stage, tmp_path)
+    first = tmp_path / SEED_DIR / "1_first" / "checkpoints" / "model_s400000.pt"
+    second = tmp_path / SEED_DIR / "2_second" / "checkpoints" / "model_s2600000.pt"
+    assert cur.prior_steps(first) == (400_000, cur.SOURCE_MANIFEST)
+    assert cur.prior_steps(second) == (3_000_000, cur.SOURCE_MANIFEST)
+
+
+def test_prior_steps_counts_an_earlier_checkpoint_by_its_name(two_stage, tmp_path):
+    """
+    An earlier checkpoint of a stage (save_interval) counts its own step, not
+    the stage's whole steps_used.
+    """
+    full_two_stage_run(two_stage, tmp_path)
+    earlier = write_checkpoint(
+        tmp_path / SEED_DIR / "2_second" / "checkpoints" / "model_s50000.pt"
+    )
+    assert cur.prior_steps(earlier) == (450_000, cur.SOURCE_MANIFEST)
+
+
+def test_prior_steps_of_a_seed_folder_copied_from_another_pc(two_stage, tmp_path):
+    """
+    A seed folder copied elsewhere still matches its manifest by folder name,
+    though the manifest's absolute paths point at the old place.
+    """
+    full_two_stage_run(two_stage, tmp_path)
+    copy = tmp_path / "from_aiden" / "seed7"
+    shutil.copytree(tmp_path / SEED_DIR, copy)
+    checkpoint = copy / "2_second" / "checkpoints" / "model_s2600000.pt"
+    assert cur.prior_steps(checkpoint) == (3_000_000, cur.SOURCE_MANIFEST)
+
+
+def test_prior_steps_adds_the_manifests_own_start(tmp_path):
+    """
+    A seed that itself started from a checkpoint counts that checkpoint's
+    steps too.
+    """
+    seed = tmp_path / "seed1"
+    cur.write_manifest(
+        seed / cur.MANIFEST_NAME,
+        {
+            "start_from": {"stage": "b", "steps_used": 1000},
+            "stages": [
+                {"folder": "x/seed1/2_b", "steps_used": 20},
+                {"folder": "x/seed1/3_c", "steps_used": 300},
+            ],
+        },
+    )
+    checkpoint = write_checkpoint(seed / "3_c" / "checkpoints" / "model_s300.pt")
+    assert cur.prior_steps(checkpoint) == (1320, cur.SOURCE_MANIFEST)
+
+
+def test_prior_steps_without_a_matching_entry_uses_the_name(two_stage, tmp_path):
+    """
+    A folder next to a manifest that does not list it (a moved-aside run)
+    counts only its file name.
+    """
+    full_two_stage_run(two_stage, tmp_path)
+    checkpoint = write_checkpoint(
+        tmp_path / SEED_DIR / "2_second_incomplete1" / "checkpoints" / "model_s7.pt"
+    )
+    assert cur.prior_steps(checkpoint) == (7, cur.SOURCE_CHECKPOINT_NAME)
+
+
+def test_resolve_start_gives_the_record(two_stage, tmp_path):
+    """
+    A relative checkpoint is taken from root and given back absolute with
+    forward slashes, with its prior steps and their source.
+    """
+    checkpoint = other_checkpoint(tmp_path)
+    start = cur.StartFrom(Path("elsewhere/run/checkpoints/model_s400000.pt"), "second")
+    assert cur.resolve_start(two_stage, start, tmp_path) == {
+        "stage": "second",
+        "checkpoint": checkpoint.resolve().as_posix(),
+        "steps_used": 400_000,
+        "source": cur.SOURCE_CHECKPOINT_NAME,
+    }
+
+
+def test_resolve_start_refuses_an_unknown_stage(two_stage, tmp_path):
+    """
+    A stage the file does not have is refused, and the message lists the
+    file's stages.
+    """
+    start = cur.StartFrom(other_checkpoint(tmp_path), "thrid")
+    with pytest.raises(ValueError, match="thrid") as error:
+        cur.resolve_start(two_stage, start, tmp_path)
+    assert "first" in str(error.value) and "second" in str(error.value)
+
+
+def test_resolve_start_refuses_a_missing_checkpoint(two_stage, tmp_path):
+    """
+    A checkpoint that is not there, or is a folder, is refused before any
+    run.
+    """
+    for path in (tmp_path / "nope.pt", tmp_path):
+        with pytest.raises(FileNotFoundError):
+            cur.resolve_start(two_stage, cur.StartFrom(path, "second"), tmp_path)
+
+
+def test_start_at_the_second_stage(two_stage, tmp_path):
+    """
+    Done when: a run can start at a named stage from a checkpoint. Only the
+    second stage runs, loading the checkpoint, its cap charged for the
+    checkpoint's steps; the first stage's folder is never made; the manifest
+    records where the checkpoint came from and holds only the second stage.
+    """
+    checkpoint = other_checkpoint(tmp_path)
+    lines = []
+    runner = FakeRunner(tmp_path)
+    manifest = cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        runner=runner,
+        out=lines.append,
+        start_from=cur.StartFrom(checkpoint, "second"),
+    )
+
+    posix = checkpoint.resolve().as_posix()
+    assert runner.commands == [second_command(2_600_000, posix)]
+    assert lines[0] == (
+        f"# seed 7: starting at stage 2_second from {posix}, "
+        "400000 steps before it (checkpoint name)"
+    )
+    assert not (tmp_path / SEED_DIR / "1_first").exists()
+    assert manifest == json.loads(
+        manifest_path(tmp_path, two_stage).read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == cur.STATUS_DONE
+    assert manifest["start_from"] == {
+        "stage": "second",
+        "checkpoint": posix,
+        "steps_used": 400_000,
+        "source": cur.SOURCE_CHECKPOINT_NAME,
+    }
+    assert [entry["stage"] for entry in manifest["stages"]] == ["second"]
+    assert manifest["stages"][0]["folder"] == f"{SEED_DIR}/2_second"
+    assert manifest["stages"][0]["step_cap"] == 2_600_000
+
+
+def test_start_at_the_first_stage_loads_the_checkpoint(two_stage, tmp_path):
+    """
+    Starting at stage 1 from a checkpoint runs every stage, the first one
+    loading it (fine-tuning a model from elsewhere).
+    """
+    checkpoint = other_checkpoint(tmp_path, steps=2_500_000)
+    runner = FakeRunner(tmp_path)
+    manifest = cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        runner=runner,
+        out=lambda line: None,
+        start_from=cur.StartFrom(checkpoint, "first"),
+    )
+    assert runner.load_paths()[0] == checkpoint.resolve().as_posix()
+    # 3e6 - 2.5e6 leaves 5e5 for the first stage, below its 1e6 max_steps,
+    # and that spends the budget.
+    assert overrides_of(runner.commands[0])["algorithm.total_steps"] == "500000"
+    assert len(runner.commands) == 1
+    assert manifest["status"] == cur.STATUS_BUDGET_SPENT
+
+
+def test_start_from_a_checkpoint_over_the_budget_runs_nothing(two_stage, tmp_path):
+    """
+    A checkpoint that already trained for the whole budget leaves no steps,
+    so nothing runs.
+    """
+    checkpoint = other_checkpoint(tmp_path, steps=3_000_000)
+    runner = FakeRunner(tmp_path)
+    manifest = cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        runner=runner,
+        out=lambda line: None,
+        start_from=cur.StartFrom(checkpoint, "second"),
+    )
+    assert runner.commands == []
+    assert manifest["status"] == cur.STATUS_BUDGET_SPENT
+
+
+def test_dry_run_from_a_checkpoint_writes_nothing(two_stage, tmp_path):
+    """
+    --dry-run with a start prints the start line and the one command, and
+    writes nothing.
+    """
+    checkpoint = other_checkpoint(tmp_path)
+    lines = []
+    cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        dry_run=True,
+        runner=FakeRunner(tmp_path),
+        out=lines.append,
+        start_from=cur.StartFrom(checkpoint, "second"),
+    )
+    posix = checkpoint.resolve().as_posix()
+    assert lines[0].startswith("# seed 7: starting at stage 2_second from ")
+    assert command_lines(lines) == [
+        subprocess.list2cmdline(second_command(2_600_000, posix))
+    ]
+    assert not (tmp_path / "outputs").exists()
+
+
+def test_rerun_of_a_started_seed_needs_no_start_from(two_stage, tmp_path):
+    """
+    A rerun without --start-from after a finished start-from seed reads the
+    record from the manifest, runs nothing and leaves the manifest as it was.
+    The same start given again does the same.
+    """
+    start = cur.StartFrom(other_checkpoint(tmp_path), "second")
+    cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        runner=FakeRunner(tmp_path),
+        out=lambda line: None,
+        start_from=start,
+    )
+    before = manifest_path(tmp_path, two_stage).read_text(encoding="utf-8")
+    for again in (None, start):
+        lines = []
+        runner = FakeRunner(tmp_path)
+        cur.run_seed(
+            two_stage,
+            ALGORITHM,
+            7,
+            root=tmp_path,
+            runner=runner,
+            out=lines.append,
+            start_from=again,
+        )
+        assert runner.commands == []
+        assert lines[0].startswith("# seed 7: starting at stage 2_second")
+        assert lines[1].startswith("# seed 7, stage 2_second: finished")
+        after = manifest_path(tmp_path, two_stage).read_text(encoding="utf-8")
+        assert after == before
+
+
+def test_rerun_after_a_failed_stage_resumes_after_the_start(tmp_path):
+    """
+    Started at the middle stage, with the last stage failing: the rerun
+    skips the finished middle stage and runs only the last, from the middle
+    stage's checkpoint, its cap charged for the start and the middle stage.
+    """
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, THREE_STAGE))
+    start = cur.StartFrom(other_checkpoint(tmp_path, steps=1_000_000), "b")
+    seed = "outputs/curriculum/three_stage_test/heist_maa2c/seed7"
+    with pytest.raises(subprocess.CalledProcessError):
+        cur.run_seed(
+            curriculum,
+            ALGORITHM,
+            7,
+            root=tmp_path,
+            runner=FakeRunner(tmp_path, steps={"2_b": 1_500_000}, fail={"3_c"}),
+            out=lambda line: None,
+            start_from=start,
+        )
+
+    lines = []
+    runner = FakeRunner(tmp_path)
+    manifest = cur.run_seed(
+        curriculum, ALGORITHM, 7, root=tmp_path, runner=runner, out=lines.append
+    )
+    assert runner.load_paths() == [checkpoint_of(tmp_path, f"{seed}/2_b", 1_500_000)]
+    assert overrides_of(runner.commands[0])["algorithm.total_steps"] == "3500000"
+    assert overrides_of(runner.commands[0])["hydra.run.dir"] == f"{seed}/3_c"
+    assert lines[1] == "# seed 7, stage 2_b: finished, 1500000 steps, passed None"
+    assert [entry["stage"] for entry in manifest["stages"]] == ["b", "c"]
+    assert (tmp_path / seed / "3_c_incomplete1").is_dir()
+
+
+def test_another_start_for_a_started_seed_raises(two_stage, tmp_path):
+    """
+    A start naming another stage or another checkpoint than the manifest's
+    record is refused, and nothing runs.
+    """
+    checkpoint = other_checkpoint(tmp_path)
+    cur.run_seed(
+        two_stage,
+        ALGORITHM,
+        7,
+        root=tmp_path,
+        runner=FakeRunner(tmp_path),
+        out=lambda line: None,
+        start_from=cur.StartFrom(checkpoint, "second"),
+    )
+    other = write_checkpoint(tmp_path / "other" / "checkpoints" / "model_s1.pt")
+    for start in (cur.StartFrom(checkpoint, "first"), cur.StartFrom(other, "second")):
+        runner = FakeRunner(tmp_path)
+        with pytest.raises(ValueError):
+            cur.run_seed(
+                two_stage,
+                ALGORITHM,
+                7,
+                root=tmp_path,
+                runner=runner,
+                out=lambda line: None,
+                start_from=start,
+            )
+        assert runner.commands == []
+
+
+def test_start_for_a_seed_begun_from_scratch_raises(two_stage, tmp_path):
+    """
+    A seed whose manifest already holds stages run from scratch cannot take
+    a start afterwards.
+    """
+    full_two_stage_run(two_stage, tmp_path)
+    start = cur.StartFrom(other_checkpoint(tmp_path), "second")
+    with pytest.raises(ValueError):
+        cur.run_seed(
+            two_stage,
+            ALGORITHM,
+            7,
+            root=tmp_path,
+            runner=FakeRunner(tmp_path),
+            out=lambda line: None,
+            start_from=start,
+        )
+
+
+def test_seed_from_scratch_has_no_start_record(two_stage, tmp_path):
+    """
+    A seed run without a start writes no start_from key, so manifests from
+    before this change look the same.
+    """
+    full_two_stage_run(two_stage, tmp_path)
+    manifest = cur.load_manifest(manifest_path(tmp_path, two_stage))
+    assert "start_from" not in manifest
+
+
+def test_main_start_from_dry_run(tmp_path, capsys):
+    """
+    The command line's --start-from and --start-stage reach run_seed.
+    """
+    path = write_curriculum(tmp_path, TWO_STAGE)
+    checkpoint = other_checkpoint(tmp_path)
+    assert (
+        cur.main(
+            [
+                "--algorithm",
+                ALGORITHM,
+                "--config",
+                str(path),
+                "--seeds",
+                "7",
+                "--start-from",
+                str(checkpoint),
+                "--start-stage",
+                "second",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0].startswith("# seed 7: starting at stage 2_second")
+    assert len(command_lines(printed)) == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--seeds", "7", "--start-stage", "second"],
+        ["--seeds", "7", "--start-from", "{checkpoint}"],
+        ["--seeds", "7", "8", "--start-from", "{checkpoint}", "--start-stage", "first"],
+        ["--start-from", "{checkpoint}", "--start-stage", "first"],
+    ],
+    ids=["stage alone", "checkpoint alone", "two seeds", "the file's five seeds"],
+)
+def test_main_refuses_a_half_or_shared_start(tmp_path, extra):
+    """
+    --start-from and --start-stage come together, and for one seed only: a
+    command line breaking that exits with code 2 before anything runs.
+    """
+    path = write_curriculum(tmp_path, changed(seeds=[1, 2, 3, 4, 5]))
+    checkpoint = str(other_checkpoint(tmp_path))
+    argv = ["--algorithm", ALGORITHM, "--config", str(path), "--dry-run"]
+    argv += [arg.format(checkpoint=checkpoint) for arg in extra]
+    with pytest.raises(SystemExit) as error:
+        cur.main(argv)
+    assert error.value.code == 2
+
+
 # --- git -----------------------------------------------------------------------
 
 
@@ -1041,6 +1667,7 @@ def test_real_two_stage_run_chains_the_stages():
         gate_window=1000,
         gate_min_steps=0,
         last_stage_gets_rest=True,
+        last_stage_min_steps=1,
         common=tiny,
         stages=[
             Stage(
