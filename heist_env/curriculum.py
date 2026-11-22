@@ -390,9 +390,9 @@ def _check_last_stage_budget(
 
     if steps_left < last_stage_min_steps:
         raise ValueError(
-            f"last_stage_min_steps {last_stage_min_steps} leaves nothing of "
-            f"total_steps {total_steps} after the earlier stages use "
-            f"{steps_before_last}"
+            f"total_steps {total_steps} leaves {steps_left} steps for the last "
+            f"stage after the earlier stages use {steps_before_last}, below "
+            f"last_stage_min_steps {last_stage_min_steps}"
         )
 
     if (
@@ -670,7 +670,8 @@ def _format_string(value: str) -> str:
         return value
 
     # Escape backslashes and quotes for single quotes
-    escaped = re.sub(r"\\(?='|$)", r"\\\\", value)  # double backslashes before ' or end
+    # Double every run of backslashes before ' or at the end, the whole run.
+    escaped = re.sub(r"(\\+)(?='|$)", lambda match: match.group(1) * 2, value)
     escaped = escaped.replace("'", r"\'")  # escape single quotes
 
     return f"'{escaped}'"
@@ -942,12 +943,12 @@ def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     with open(temporary, "w", encoding="utf-8") as file:
         json.dump(manifest, file, indent=2)
 
-    for _ in range(MANIFEST_REPLACE_TRIES):
+    for attempt in range(MANIFEST_REPLACE_TRIES):
         try:
             temporary.replace(path)
             return
         except PermissionError:
-            if _ == MANIFEST_REPLACE_TRIES - 1:
+            if attempt == MANIFEST_REPLACE_TRIES - 1:
                 raise
             time.sleep(MANIFEST_REPLACE_WAIT)
 
@@ -999,8 +1000,8 @@ def prior_steps(checkpoint: Path) -> tuple[int, Optional[str]]:
                     return start_from_steps + steps_used + name_steps, SOURCE_MANIFEST
                 steps_used += entry.get("steps_used", 0)
 
-    else:
-        return name_steps, SOURCE_CHECKPOINT_NAME
+    # No manifest, or no entry for this run: only the file name is known.
+    return name_steps, SOURCE_CHECKPOINT_NAME
 
 
 def resolve_start(curriculum: Curriculum, start_from: StartFrom, root: Path) -> dict:
@@ -1223,16 +1224,10 @@ def run_seed(
 
     if start is not None:
         first = [stage.name for stage in curriculum.stages].index(start["stage"])
-        if first != 0:
-            raise ValueError(
-                f"start_from stage {start['stage']} is not the first stage of "
-                f"the curriculum; the manifest's stages must be the first "
-                "stages of the file"
-            )
         steps_used = start["steps_used"]
         load_path = start["checkpoint"]
 
-        print(
+        out(
             f"# seed {seed}: starting at stage {first + 1}_{start['stage']} "
             f"from {load_path}, {steps_used} steps before it "
             f"({start['source']})"
@@ -1243,11 +1238,12 @@ def run_seed(
         steps_used = 0
         load_path = None
 
-    # The stages the manifest holds must be the file's first stages.
+    # The stages the manifest holds must be the file's stages from the start
+    # stage on (the first stage for a seed from scratch).
     entries = manifest["stages"]
     done_names = [entry["stage"] for entry in entries]
     file_names = [stage.name for stage in curriculum.stages]
-    if done_names != file_names[: len(done_names)]:
+    if done_names != file_names[first : first + len(done_names)]:
         raise ValueError(
             f"the manifest's stages {done_names} are not the first stages of "
             f"the file {file_names}: the file changed under a run, so give "
@@ -1272,14 +1268,14 @@ def run_seed(
     # For each stage, either skip it (the manifest already holds it) or run it
     for index, stage in enumerate(curriculum.stages):
         if index < first:
-            continue # skip stages before the start_from stage
+            continue  # skip stages before the start_from stage
 
         folder = run_dir(curriculum, algorithm, seed, index)
         label = f"# seed {seed}, stage {folder.name}"
 
-        if index < len(entries):
+        if index - first < len(entries):
             # Finished on an earlier pass: skip it.
-            entry = entries[index]
+            entry = entries[index - first]
             out(
                 f"{label}: finished, {entry['steps_used']} steps, "
                 f"passed {entry['passed']}"
@@ -1426,11 +1422,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     curriculum = load_curriculum(args.config)
     seeds = args.seeds if args.seeds is not None else curriculum.seeds
 
-
     start_from = None
     if (args.start_from is None) != (args.start_stage is None):
         parser.error("--start-from and --start-stage must be given together")
-    if args.start_from is not None and args.start_stage is not None:
+    if args.start_from is not None:
         if len(seeds) != 1:
             parser.error(
                 "--start-from and --start-stage require exactly one seed, "
