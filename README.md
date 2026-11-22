@@ -125,15 +125,17 @@ are a test (`tests/test_benchmark.py`, marked `slow`; skip them with
 One Heist training run, from the repo root. The run length (30M environment
 steps), a checkpoint every 3M steps, a video every 3M steps, the learning rate
 (1e-4) and gradient clipping (0.5) are defaults in
-`configs/algorithm/heist_ia2c.yaml`, `heist_maa2c.yaml` and `heist_mappo.yaml`,
-so the command only names the algorithm, the map, the seed and the output
-folder:
+`configs/algorithm/heist_ia2c.yaml`, `heist_maa2c.yaml`, `heist_ippo.yaml` and
+`heist_mappo.yaml`, so the command only names the algorithm, the map, the seed
+and the output folder:
 
 ```powershell
 .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_default_seed${seed}'
 ```
 
-- Use `+algorithm=heist_ia2c` for IA2C and `+algorithm=heist_mappo` for MAPPO.
+- Use `+algorithm=heist_ia2c` for IA2C, `+algorithm=heist_ippo` for IPPO and
+  `+algorithm=heist_mappo` for MAPPO. The four configs differ only in the critic
+  (independent or centralised) and the update (A2C or PPO).
   Leave out `env.map=baseline` to train on
   random maps, and change `outputs/baseline` in the folder to `outputs/random`.
 - Any other change goes on the command line as an override, and its short name
@@ -156,8 +158,17 @@ folder:
   .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 env.guard=false 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_noguard_seed${seed}'
   ```
 
+- To start a run from a checkpoint an earlier run saved, add
+  `algorithm.load_path=<full path to a model_s*.pt file>` (change 10.15). The
+  path must be absolute, because Hydra runs from the run's output folder. The
+  new run must use the same algorithm and network settings, and its step count
+  starts at 0.
+- Every run ends by saving its last model to `checkpoints/model_s<step>.pt` and
+  writing `gate.json` to its folder (change 10.16). To stop a run once it is
+  good enough, set `algorithm.stop_when` (`window`, `min_steps` and
+  `conditions`; see the comment in the codebase's `configs/default.yaml`).
 - The folder starts with the run's start time, so runs sort in the order they
-  ran. It holds `config.yaml`, `results.csv`, `run.log`, `checkpoints/` and
+  ran. It holds `config.yaml`, `results.csv`, `run.log`, `gate.json`, `checkpoints/` and
   `videos/`. `outputs/` is not in Git.
 - Run one training job at a time. Two at once start 96 worker processes and
   run out of Windows paging file (`WinError 1455`).

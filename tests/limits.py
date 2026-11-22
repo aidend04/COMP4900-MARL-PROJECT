@@ -23,6 +23,7 @@ LIMITS: dict[str, Any] = dict(
 # with the same values as configs/env/heist.yaml.
 GEN_KWARGS: dict[str, Any] = dict(
     LIMITS,
+    hall_alarm_cap=None,
     max_wall_density=0.2,
     map_generation_attempts=100,
 )

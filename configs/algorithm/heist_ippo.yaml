@@ -1,0 +1,60 @@
+# @package _global_
+defaults:
+  - ippo
+  - _self_
+
+# @package _global_
+env:
+  parallel_envs: 48
+
+algorithm:
+  _target_: ac.train.main
+  name: "heist_ippo"
+  model:
+    _target_: ac.model.PPONetwork
+    actor:
+      layers:
+        - 128
+        - 128
+      parameter_sharing: False # True/False/List[int] (seps_indices)
+      use_orthogonal_init: True
+      use_rnn: True
+    critic:
+      centralised: False
+      layers:
+        - 128
+        - 128
+      parameter_sharing: False # True/False/List[int] (seps_indices)
+      use_orthogonal_init: True
+      use_rnn: True
+
+    device : "cuda"  # a pytorch device ("cpu" or "cuda")
+
+  optimizer : "Adam"
+  # Adam's learning rate. Every run that won used 1.e-4; the codebase's own
+  # default is 3.e-4. A starting value until the tuning runs.
+  lr: 1.e-4
+
+  # The largest gradient norm one update may use; a larger gradient is scaled
+  # down to it. False turns clipping off, which is the codebase's default.
+  # A starting value until the tuning runs.
+  grad_clip: 0.5
+
+  n_steps: 16
+  gamma: 0.999  # also the env's reward-shaping discount (env.pass_gamma)
+  entropy_coef: 0.001
+  value_loss_coef: 0.5
+  use_proper_termination: False
+  standardise_returns: False
+
+  num_epochs: 4
+  ppo_clip: 0.2
+
+  target_update_interval_or_tau: 200
+
+  # Run length and outputs for every Heist training run. 30M environment steps
+  # take about 1.5 to 2 hours on Ethan's PC. A checkpoint and a video every 3M
+  # steps give 10 of each per run, enough to probe the policy mid-training.
+  total_steps: 3.e+7
+  save_interval: 3.e+6
+  video_interval: 3.e+6

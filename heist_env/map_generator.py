@@ -174,10 +174,12 @@ def _place_hall_alarms(
     painting: tuple[int, int],
     radius: int,
     n_max_hall_alarms: int,
+    hall_alarm_cap: Optional[int],
 ) -> None:
     """
     Put 0 to n_max_hall_alarms hall alarms on random reachable floor cells, in
     place, so that no two alarm zones share a cell (the painting's included).
+    With a hall_alarm_cap, the most is the cap, not n_max_hall_alarms.
 
     The candidates are tried in a random order. A cell whose zone is disjoint
     from the zones already placed gets an alarm, and a cell that overlaps one is
@@ -191,8 +193,13 @@ def _place_hall_alarms(
         painting: (row, col) of the painting, whose alarm is already on the map.
         radius: The zone radius r, from alarm_radius.
         n_max_hall_alarms: Most hall alarms on a map.
+        hall_alarm_cap: A lower limit on hall alarms for this run, or None for
+            n_max_hall_alarms. generate_map has already checked its range.
     """
-    num_alarms = rng.integers(0, n_max_hall_alarms + 1)
+    # One draw whether or not there is a cap, so with no cap a seed gives the
+    # same map it gave before the cap existed.
+    most_alarms = n_max_hall_alarms if hall_alarm_cap is None else hall_alarm_cap
+    num_alarms = rng.integers(0, most_alarms + 1)
     alarm_candidates = np.argwhere((grid == Tile.FLOOR) & (from_entrance >= 0))
 
     # An ALARM cell is walkable and not a wall, so placing an alarm never
@@ -268,6 +275,7 @@ def generate_map(
     min_map_size: Sequence[int],
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
+    hall_alarm_cap: Optional[int],
     guard_spawn_min_distance: int,
     alarm_radius_small: int,
     alarm_radius_large: int,
@@ -282,11 +290,11 @@ def generate_map(
     The map has a wall ring around the edge and random interior walls that cut
     off no floor cell from the entrance, one entrance on the border, one painting
     at least painting_min_distance BFS steps from the entrance, and 0 to
-    n_max_hall_alarms hall alarms. No two alarm zones
-    (the painting's included) share a cell. At least one floor cell is
-    guard_spawn_min_distance BFS steps or more from the entrance, so the guard
-    can spawn. A map that breaks any rule is thrown away and a new one is drawn,
-    up to map_generation_attempts times.
+    n_max_hall_alarms hall alarms (0 to hall_alarm_cap when a cap is set).
+    No two alarm zones (the painting's included) share a cell. At least one
+    floor cell is guard_spawn_min_distance BFS steps or more from the entrance,
+    so the guard can spawn. A map that breaks any rule is thrown away and a new
+    one is drawn, up to map_generation_attempts times.
 
     The keyword names match configs/env/heist.yaml, so the environment can pass
     the config keys straight in.
@@ -297,6 +305,11 @@ def generate_map(
         min_map_size: Smallest allowed (width, height).
         max_map_size: Largest allowed (width, height).
         n_max_hall_alarms: Most hall alarms on a map.
+        hall_alarm_cap: A lower limit on hall alarms for this run, from 0 to
+            n_max_hall_alarms, or None for no cap. A curriculum stage uses it
+            to train with fewer hall alarms while n_max_hall_alarms, which
+            sets the length of the critics' true state, stays the same, so a
+            checkpoint from that stage still loads in the next one.
         guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
             to a cell the guard can spawn on.
         alarm_radius_small: Zone radius when both sides are alarm_radius_max_side
@@ -310,12 +323,21 @@ def generate_map(
         A GridMap with guard_start None, so the guard spawns at random.
 
     Raises:
-        ValueError: If max_wall_density is not in [0, 1).
+        ValueError: If max_wall_density is not in [0, 1), or hall_alarm_cap
+            is not None and not from 0 to n_max_hall_alarms.
         RuntimeError: If no valid map was found in map_generation_attempts tries.
     """
     # A share of 1 or more would wall in the whole interior
     if not 0 <= max_wall_density < 1:
         raise ValueError(f"max_wall_density must be in [0, 1), got {max_wall_density}")
+
+    # A cap above n_max_hall_alarms would otherwise put more hall alarms on
+    # a map than the true state has queue slots for
+    if hall_alarm_cap is not None and not (0 <= hall_alarm_cap <= n_max_hall_alarms):
+        raise ValueError(
+            f"hall_alarm_cap must be None or from 0 to n_max_hall_alarms "
+            f"({n_max_hall_alarms}), got {hall_alarm_cap}"
+        )
 
     # One rng for every attempt, so the seed alone decides the map
     rng = np.random.default_rng(seed)
@@ -353,6 +375,7 @@ def generate_map(
             painting,
             radius,
             n_max_hall_alarms,
+            hall_alarm_cap,
         )
 
         try:

@@ -24,6 +24,18 @@ algorithm:
   eval_episodes: 100
   video_interval: False
   video_frames: 500
+  # Heist change 10.15: the absolute path of a checkpoint (a model_s*.pt file
+  # a run saved) to load into the model before training starts. null trains
+  # from scratch. Read by ac/train.py only (IA2C, MAA2C, IPPO, MAPPO).
+  load_path: null
+  # Heist change 10.16: stop the run early once it is good enough. null runs
+  # to total_steps. Otherwise three keys: window (environment steps the means
+  # are taken over), min_steps (no stop before this many steps) and
+  # conditions, a list of {metric, at_least} or {metric, at_most} on the
+  # finished episodes' info keys, e.g. {metric: heist/win, at_least: 0.95}.
+  # See utils/gate.py. Either way the run ends by saving its last model and
+  # writing gate.json. Read by ac/train.py only.
+  stop_when: null
 
 env:
   _target_: utils.envs.make_env
