@@ -377,18 +377,33 @@ def _check_last_stage_budget(
             earlier stages use); or, with last_stage_gets_rest false, if the
             last stage's own max_steps is below last_stage_min_steps.
     """
-    # TODO (Ethan, Aiden's Nov 22 list item 5, last-stage minimum):
-    #   1. last_stage_min_steps below 1 -> ValueError naming the key.
-    #   2. steps_before_last = sum of max_steps over stages[:-1] (0 for a
-    #      one-stage file). left = total_steps - steps_before_last.
-    #   3. left < last_stage_min_steps -> ValueError. Put
-    #      "last_stage_min_steps", "total_steps" and steps_before_last in the
-    #      message (an old test matches "total_steps").
-    #   4. Not last_stage_gets_rest and stages[-1].max_steps <
-    #      last_stage_min_steps -> ValueError naming the stage and the key.
-    # This replaces the old "leaves nothing of total_steps" check: a minimum
-    # of 1 is that check.
-    raise NotImplementedError
+
+    if last_stage_min_steps < 1:
+        raise ValueError("last_stage_min_steps must be 1 or more")
+
+    steps_before_last = 0
+    for stage in stages[:-1]:
+        if stage.max_steps is not None:
+            steps_before_last += stage.max_steps
+
+    steps_left = total_steps - steps_before_last
+
+    if steps_left < last_stage_min_steps:
+        raise ValueError(
+            f"last_stage_min_steps {last_stage_min_steps} leaves nothing of "
+            f"total_steps {total_steps} after the earlier stages use "
+            f"{steps_before_last}"
+        )
+
+    if (
+        not last_stage_gets_rest
+        and stages[-1].max_steps is not None
+        and stages[-1].max_steps < last_stage_min_steps
+    ):
+        raise ValueError(
+            f"stage {stages[-1].name} max_steps {stages[-1].max_steps} "
+            f"below last_stage_min_steps {last_stage_min_steps}"
+        )
 
 
 def _whole_number(value: Any, label: str) -> int:
@@ -651,15 +666,14 @@ def _format_string(value: str) -> str:
         "it's" -> "'it\\'s'", "x\\" -> "'x\\\\'". Hydra's parser gives value
         back for each.
     """
-    # TODO (Ethan, Aiden's Nov 22 list item 5, quoting): 1. If UNQUOTED_PATTERN
-    # fullmatches value, return it unchanged (every existing command stays
-    # the same). 2. Otherwise escape it for single quotes, in this order:
-    # double every run of backslashes that comes right before a "'" or at the
-    # very end (re.sub with a lookahead for "'" or end of string), then
-    # replace each "'" with "\'". 3. Wrap the result in single quotes.
-    # Gotcha: the order matters. Escaping the quotes first would add
-    # backslashes that step 2 then doubles.
-    raise NotImplementedError
+    if UNQUOTED_PATTERN.fullmatch(value):
+        return value
+
+    # Escape backslashes and quotes for single quotes
+    escaped = re.sub(r"\\(?='|$)", r"\\\\", value)  # double backslashes before ' or end
+    escaped = escaped.replace("'", r"\'")  # escape single quotes
+
+    return f"'{escaped}'"
 
 
 def stage_overrides(curriculum: Curriculum, stage: Stage) -> dict[str, Any]:
@@ -928,18 +942,14 @@ def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     with open(temporary, "w", encoding="utf-8") as file:
         json.dump(manifest, file, indent=2)
 
-    # TODO (Ethan, Aiden's Nov 22 list item 1): replace the single
-    # temporary.replace(path) with a retry loop:
-    #   1. Loop MANIFEST_REPLACE_TRIES times.
-    #   2. Try temporary.replace(path) and return as soon as it works.
-    #   3. On PermissionError only (any other error raises at once): if this
-    #      was the last try, re-raise it; otherwise time.sleep for
-    #      MANIFEST_REPLACE_WAIT seconds and go round again.
-    # Gotchas: call temporary.replace (the tests patch Path.replace, so
-    # os.replace would dodge them) and time.sleep through the module (the
-    # tests patch cur.time.sleep). No sleep after the last try: the test
-    # counts MANIFEST_REPLACE_TRIES - 1 waits.
-    raise NotImplementedError
+    for _ in range(MANIFEST_REPLACE_TRIES):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if _ == MANIFEST_REPLACE_TRIES - 1:
+                raise
+            time.sleep(MANIFEST_REPLACE_WAIT)
 
 
 def prior_steps(checkpoint: Path) -> tuple[int, Optional[str]]:
@@ -966,21 +976,31 @@ def prior_steps(checkpoint: Path) -> tuple[int, Optional[str]]:
               the name fits CHECKPOINT_NAME_PATTERN;
             - (0, None) when it does not (a renamed file).
     """
-    # TODO (Ethan, Aiden's Nov 22 list item 2):
-    #   1. name_steps = the int in CHECKPOINT_NAME_PATTERN.fullmatch of
-    #      checkpoint.name. No match -> return (0, None).
-    #   2. run = checkpoint.parent.parent (the run folder above checkpoints/).
-    #      manifest = load_manifest(run.parent / MANIFEST_NAME).
-    #   3. If there is a manifest, look for the first entry in
-    #      manifest["stages"] with Path(entry["folder"]).name == run.name. If
-    #      one matches, return (start_from steps_used, or 0 when the manifest
-    #      has no "start_from", + the steps_used of the entries before it +
-    #      name_steps, SOURCE_MANIFEST).
-    #   4. Otherwise return (name_steps, SOURCE_CHECKPOINT_NAME).
-    # Gotcha: count name_steps, not the matching entry's steps_used. A run
-    # with save_interval has earlier checkpoints, and one of them trained for
-    # fewer steps than the entry's total.
-    raise NotImplementedError
+    name_match = CHECKPOINT_NAME_PATTERN.fullmatch(checkpoint.name)
+
+    if not name_match:
+        return 0, None
+
+    name_steps = int(name_match.group(1))
+
+    run = checkpoint.parent.parent
+    manifest_path = run.parent / MANIFEST_NAME
+
+    # if the manifest exists, check for a matching entry
+    if manifest_path.exists():
+        manifest = load_manifest(manifest_path)
+        if manifest and "stages" in manifest:
+            steps_used = 0
+            for entry in manifest["stages"]:
+                if Path(entry["folder"]).name == run.name:
+                    start_from_steps = manifest.get("start_from", {}).get(
+                        "steps_used", 0
+                    )
+                    return start_from_steps + steps_used + name_steps, SOURCE_MANIFEST
+                steps_used += entry.get("steps_used", 0)
+
+    else:
+        return name_steps, SOURCE_CHECKPOINT_NAME
 
 
 def resolve_start(curriculum: Curriculum, start_from: StartFrom, root: Path) -> dict:
@@ -1003,15 +1023,27 @@ def resolve_start(curriculum: Curriculum, start_from: StartFrom, root: Path) -> 
         ValueError: If no stage of the curriculum has that name.
         FileNotFoundError: If the checkpoint file does not exist.
     """
-    # TODO (Ethan, Aiden's Nov 22 list item 2):
-    #   1. The stage must be one of curriculum.stages by name; list the
-    #      file's stage names in the error.
-    #   2. checkpoint = (root / start_from.checkpoint).resolve(). An
-    #      absolute start_from.checkpoint stays as it is, since root / an
-    #      absolute path is that path. It must be a file.
-    #   3. steps, source = prior_steps(checkpoint).
-    #   4. Return the dict above, the checkpoint with .as_posix().
-    raise NotImplementedError
+
+    stage_names = [stage.name for stage in curriculum.stages]
+    if start_from.stage not in stage_names:
+        raise ValueError(
+            f"stage {start_from.stage} is not in the curriculum; "
+            f"valid stages are: {', '.join(stage_names)}"
+        )
+
+    # Resolve the checkpoint path relative to root, and check it exists.
+    checkpoint = (root / start_from.checkpoint).resolve()
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"checkpoint file {checkpoint} does not exist")
+
+    # Read the checkpoint's prior steps and source (manifest or file name).
+    steps, source = prior_steps(checkpoint)
+    return {
+        "stage": start_from.stage,
+        "checkpoint": checkpoint.as_posix(),
+        "steps_used": steps,
+        "source": source,
+    }
 
 
 def start_of(
@@ -1050,18 +1082,36 @@ def start_of(
         # A seed from scratch: the driver's normal path.
         return None
 
-    # TODO (Ethan, Aiden's Nov 22 list item 2):
-    #   1. recorded = manifest.get("start_from"). If start_from is None,
-    #      return recorded.
-    #   2. given = resolve_start(curriculum, start_from, root).
-    #   3. No record yet: if manifest["stages"] is not empty, raise
-    #      ValueError (this seed already started from scratch: use a new
-    #      curriculum name). Otherwise store given as manifest["start_from"]
-    #      and return it.
-    #   4. A record: if its "stage" or "checkpoint" differs from given's,
-    #      raise ValueError naming both. Otherwise return the record (not
-    #      given: its steps_used is the one the stages ran with).
-    raise NotImplementedError
+    # If start_from is None, get the
+    # record from the manifest.
+    recorded = manifest.get("start_from")
+    if start_from is None:
+        return recorded
+
+    given = resolve_start(curriculum, start_from, root)
+
+    # if no record yet, but the manifest already has stages, raise ValueError
+    if recorded is None and manifest["stages"]:
+        raise ValueError(
+            "manifest already has stages but no start_from record; "
+            "this seed started from scratch: use a new curriculum name"
+        )
+
+    # if a record exists, check that it matches the given start_from
+    if recorded is not None:
+        if (
+            recorded["stage"] != given["stage"]
+            or recorded["checkpoint"] != given["checkpoint"]
+        ):
+            raise ValueError(
+                f"manifest start_from record {recorded} differs from "
+                f"given start_from {given}"
+            )
+        return recorded
+
+    # if no record exists, store the given start_from in the manifest
+    manifest["start_from"] = given
+    return given
 
 
 def run_command(command: list[str], cwd: Path) -> None:
@@ -1171,17 +1221,27 @@ def run_seed(
     # Where the seed starts: None from scratch, else the start_from record.
     start = start_of(manifest, curriculum, start_from, root)
 
-    # TODO (Ethan, Aiden's Nov 22 list item 2): with a start record,
-    #   - first = the index of start["stage"] in file_names (0 without one);
-    #   - the manifest's stages must be file_names[first:first + len(...)],
-    #     not file_names[:len(...)] (the check just below);
-    #   - steps_used starts at start["steps_used"] and load_path at
-    #     start["checkpoint"] (both below the config check);
-    #   - print the "# seed <seed>: starting at stage ..." line before the
-    #     loop (the docstring gives it);
-    #   - in the loop, skip index < first without printing, and an earlier
-    #     pass's entry is entries[index - first], not entries[index].
-    # Without one, everything stays as it is now.
+    if start is not None:
+        first = [stage.name for stage in curriculum.stages].index(start["stage"])
+        if first != 0:
+            raise ValueError(
+                f"start_from stage {start['stage']} is not the first stage of "
+                f"the curriculum; the manifest's stages must be the first "
+                "stages of the file"
+            )
+        steps_used = start["steps_used"]
+        load_path = start["checkpoint"]
+
+        print(
+            f"# seed {seed}: starting at stage {first + 1}_{start['stage']} "
+            f"from {load_path}, {steps_used} steps before it "
+            f"({start['source']})"
+        )
+
+    else:
+        first = 0
+        steps_used = 0
+        load_path = None
 
     # The stages the manifest holds must be the file's first stages.
     entries = manifest["stages"]
@@ -1208,11 +1268,12 @@ def run_seed(
     # Recomputed on every pass, never trusted from the old manifest.
     manifest["status"] = STATUS_RUNNING
     status = STATUS_DONE
-    steps_used = 0
-    load_path = None
 
     # For each stage, either skip it (the manifest already holds it) or run it
     for index, stage in enumerate(curriculum.stages):
+        if index < first:
+            continue # skip stages before the start_from stage
+
         folder = run_dir(curriculum, algorithm, seed, index)
         label = f"# seed {seed}, stage {folder.name}"
 
@@ -1365,14 +1426,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     curriculum = load_curriculum(args.config)
     seeds = args.seeds if args.seeds is not None else curriculum.seeds
 
-    # TODO (Ethan, Aiden's Nov 22 list item 2):
-    #   1. --start-from and --start-stage come together or not at all:
-    #      otherwise parser.error(...) (it exits with code 2).
-    #   2. With them, seeds must be exactly one (a checkpoint belongs to one
-    #      seed's model): otherwise parser.error(...).
-    #   3. start_from = StartFrom(args.start_from, args.start_stage), or None,
-    #      and pass it to run_seed below.
+
     start_from = None
+    if (args.start_from is None) != (args.start_stage is None):
+        parser.error("--start-from and --start-stage must be given together")
+    if args.start_from is not None and args.start_stage is not None:
+        if len(seeds) != 1:
+            parser.error(
+                "--start-from and --start-stage require exactly one seed, "
+                f"but got {len(seeds)} seeds"
+            )
+        start_from = StartFrom(args.start_from, args.start_stage)
 
     for seed in seeds:
         run_seed(
