@@ -247,7 +247,7 @@ def test_default_file_loads():
     every step count an int.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert curriculum.name == "seven_stage_v2"
+    assert curriculum.name == "nine_stage_v2"
     assert curriculum.total_steps == 110_000_000
     assert isinstance(curriculum.total_steps, int)
     assert curriculum.gate_window == 1_000_000
