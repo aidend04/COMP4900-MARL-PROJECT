@@ -138,6 +138,39 @@ def check_zones_disjoint(zones: Sequence[frozenset[tuple[int, int]]]) -> None:
             raise ValueError("Alarm zones overlap.")
 
 
+def is_avoidable(
+    grid: np.ndarray,
+    entrance: tuple[int, int],
+    painting: tuple[int, int],
+    zone: frozenset[tuple[int, int]],
+) -> bool:
+    """
+    Return whether some path from the entrance to the painting never enters an
+    alarm's zone, CLAUDE.md's meaning of "avoidable".
+
+    Only hall alarms are asked about: the painting's own alarm is centred on
+    the painting, so it is never avoidable. The entrance is never in a zone
+    and zones never overlap, so the painting is never in a hall alarm's zone.
+
+    Parameters:
+        grid: 2D array of Tile values (the unpadded map). Not changed.
+        entrance: (row, col) of the entrance.
+        painting: (row, col) of the painting.
+        zone: The cells of the alarm's zone, from alarm_zone.
+
+    Returns:
+        True if the painting can be reached without entering the zone.
+    """
+    # TODO (Ethan, unavoidable-alarm-share): in order:
+    #   1. Copy the grid (the caller's grid must not change).
+    #   2. Set every zone cell on the copy to Tile.WALL.
+    #   3. bfs_distances(copy, entrance) (import it from heist_env.grid_map,
+    #      next to GridMap).
+    #   4. Return whether the painting's distance is not -1, as a plain bool
+    #      (not np.bool_).
+    raise NotImplementedError
+
+
 class Alarms:
     """
     Every alarm on a map: its zone and its state.
