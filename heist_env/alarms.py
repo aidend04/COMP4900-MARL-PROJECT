@@ -171,7 +171,7 @@ def is_avoidable(
     distances = bfs_distances(grid_copy, entrance)
 
     # return True if the painting is reachable (distance not -1)
-    return distances[painting] != -1
+    return bool(distances[painting] != -1)
 
 
 class Alarms:
