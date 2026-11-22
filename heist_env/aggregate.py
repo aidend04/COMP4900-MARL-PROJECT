@@ -110,13 +110,18 @@ def load_aggregate_config(path: Path = DEFAULT_CONFIG) -> AggregateConfig:
     if "t_value" not in yaml_dict:
         raise ValueError(f"{path} is missing the 't_value' key")
 
+    unknown = set(yaml_dict) - CONFIG_KEYS
+    if unknown:
+        raise ValueError(f"{path} has unknown keys: {sorted(unknown)}")
+
     seeds = yaml_dict["seeds"]
-    if not isinstance(seeds, int) or seeds < 2:
+    if isinstance(seeds, bool) or not isinstance(seeds, int) or seeds < 2:
         raise ValueError(f"{path} has an invalid 'seeds' value: {seeds}")
 
     t_value = yaml_dict["t_value"]
     if (
-        not isinstance(t_value, (int, float))
+        isinstance(t_value, bool)
+        or not isinstance(t_value, (int, float))
         or not math.isfinite(t_value)
         or t_value <= 0
     ):
@@ -255,9 +260,25 @@ def aggregate(
             "label": group_label,
             "map": group_map,
             "seeds": len(group_rows),
-            "seed_list": " ".join(sorted(str(s) for s in seeds)),
+            "seed_list": " ".join(str(s) for s in sorted(seeds)),
             "episodes": group_rows[0]["episodes"],
         }
+
+        # Per metric: the mean and sd over the seeds that have a value. The
+        # interval only with every seed, since t_value is for config.seeds.
+        for metric in AGGREGATE_METRICS:
+            values = [row[metric] for row in group_rows if row[metric] is not None]
+            if values:
+                mean, sd, ci = confidence_interval(values, config.t_value)
+            else:
+                mean, sd, ci = None, None, None
+            if len(values) < config.seeds:
+                ci = None
+            output_row[f"{metric}_mean"] = mean
+            output_row[f"{metric}_sd"] = sd
+            output_row[f"{metric}_ci"] = ci
+            output_row[f"{metric}_n"] = len(values)
+
         output.append(output_row)
 
     return output
@@ -329,6 +350,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     aggregated_rows = aggregate(summaries, config, args.label)
 
     write_rows(args.out, aggregated_rows, append=False, columns=AGGREGATE_COLUMNS)
+
+    for row in aggregated_rows:
+        print(
+            f"{row['label']} {row['map']}: win rate {row['mean_win_mean']:.3f} "
+            f"+/- {row['mean_win_ci']:.3f} over {row['seeds']} seeds"
+        )
 
     return 0
 
