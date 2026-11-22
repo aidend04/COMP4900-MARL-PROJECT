@@ -559,7 +559,7 @@ def step_cap(curriculum: Curriculum, index: int, steps_used: int) -> int:
     the cap is then 0, never negative.
 
     With the default file and every earlier stage at its cap, the last stage
-    gets 1.1e8 - 1.05e8 = 5e6 steps.
+    gets 1.1e8 - 8e7 = 3e7 steps.
 
     Parameters:
         curriculum: The curriculum.

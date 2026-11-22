@@ -1,0 +1,79 @@
+# The Heist curriculum (roadmap step 1.6): every stage, gate and the step
+# budget live here, so tuning the curriculum changes only this file. The
+# driver turns it into one run.py command per seed and stage:
+#
+#     python -m heist_env.curriculum --algorithm heist_maa2c
+#     python -m heist_env.curriculum --algorithm heist_maa2c --dry-run
+#
+# Each stage starts from the stage before it (algorithm.load_path, change
+# 10.15) and stops at its gate (algorithm.stop_when, change 10.16) or at its
+# step cap. A stage's cap is the smaller of its max_steps and the budget left.
+#
+# A gate is a list of conditions on a finished episode's metrics (heist/win,
+# not the CSV's heist/mean_win). The run's gate averages each over the last
+# gate_window steps and cannot pass before gate_min_steps.
+#
+# Runs go to outputs/curriculum/<name>/<algorithm>/seed<seed>/<k>_<stage>/,
+# next to that seed's manifest.json. A rerun skips the stages in the manifest,
+# so change name when the stages change.
+name: nine_stage_v2
+total_steps: 1.1e+8      # per run; the same for every algorithm and ablation
+seeds: [1, 2, 3, 4, 5]
+on_cap: continue         # continue: move on at the cap; stop: end the run there
+gate_window: 1.0e+6      # environment steps a gate is averaged over (stop_when.window)
+gate_min_steps: 1.0e+6   # no stage stops before this many steps (stop_when.min_steps)
+last_stage_gets_rest: true
+
+common:                  # applied to every stage; an ablation adds its one line here
+  env.rewards.alarm_triggered: -0.125
+  algorithm.entropy_coef: 0.01
+
+# A gate is a list of stop_when conditions (change 10.16). A metric is a
+# finished episode's key, so heist/win is what the CSV logs as heist/mean_win.
+stages:
+  - name: steal_and_return      # new on Nov 21: no alarm penalty
+    max_steps: 2.0e+7
+    overrides: {env.map: baseline, env.guard: false, env.rewards.alarm_triggered: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+  - name: hold                  # the old stage 1: the penalty comes on
+    max_steps: 1.0e+7
+    overrides: {env.map: baseline, env.guard: false}
+    gate:
+      - {metric: heist/win, at_least: 0.95}
+      - {metric: heist/holds, at_least: 0.8}
+      - {metric: heist/alarm_trips, at_most: 0.1}
+  - name: random_maps
+    max_steps: 1.5e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+  - name: one_hall_alarm
+    max_steps: 1.0e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 1}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+  - name: two_hall_alarms
+    max_steps: 1.0e+7
+    overrides: {env.guard: false}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+  - name: guard_blind
+    max_steps: 2.0e+7
+    overrides: {env.guard_sight_radius: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.7}
+      - {metric: heist/alarm_trips, at_most: 0.5}
+  - name: guard_slow
+    max_steps: 1.0e+7
+    overrides: {env.guard_patrol_move_probability: 0.25}
+    gate:
+      - {metric: heist/win, at_least: 0.5}    # the script wins 64% to 69% here (step 1.8)
+  - name: guard_spec
+    max_steps: 1.0e+7
+    overrides: {env.map: baseline}
+    gate:
+      - {metric: heist/win, at_least: 0.45}   # the script wins 57% here (step 1.8)
+  - name: full
+    overrides: {}
+    gate: null           # runs until the budget is spent; the script wins 58% here

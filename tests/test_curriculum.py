@@ -243,11 +243,11 @@ def command_lines(lines):
 
 def test_default_file_loads():
     """
-    configs/curriculum/heist.yaml loads with its nine stages in order and
+    configs/curriculum/heist.yaml loads with its seven stages in order and
     every step count an int.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert curriculum.name == "nine_stage_v2"
+    assert curriculum.name == "seven_stage_v1"
     assert curriculum.total_steps == 110_000_000
     assert isinstance(curriculum.total_steps, int)
     assert curriculum.gate_window == 1_000_000
@@ -260,22 +260,36 @@ def test_default_file_loads():
     assert [stage.name for stage in curriculum.stages] == [
         "steal_and_return",
         "hold",
-        "random_maps",
         "one_hall_alarm",
         "two_hall_alarms",
         "guard_blind",
         "guard_slow",
-        "guard_spec",
         "full",
     ]
-    assert curriculum.stages[2].max_steps == 15_000_000
+    assert curriculum.stages[4].max_steps == 20_000_000
     assert all(isinstance(stage.max_steps, int) for stage in curriculum.stages[:-1])
     assert curriculum.stages[-1].max_steps is None
     assert curriculum.stages[-1].gate is None
     assert curriculum.common == {
         "env.rewards.alarm_triggered": -0.125,
-        "algorithm.entropy_coef": 0.01,
+        "algorithm.entropy_coef": 0.001,
     }
+
+
+def test_default_file_has_no_baseline_stage():
+    """
+    Aiden's Nov 22 recipe: random maps from stage 1, so no stage sets
+    env.map; the two guard-off stages before the hall alarms have none; and
+    no stage changes the common entropy_coef.
+    """
+    curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
+    for stage in curriculum.stages:
+        overrides = cur.stage_overrides(curriculum, stage)
+        assert "env.map" not in overrides, stage.name
+        assert overrides["algorithm.entropy_coef"] == 0.001, stage.name
+    for stage in curriculum.stages[:2]:
+        assert stage.overrides["env.hall_alarm_cap"] == 0
+        assert stage.overrides["env.guard"] is False
 
 
 def test_default_file_gates_all_build():
@@ -539,15 +553,15 @@ def test_stage_overrides_win_over_common():
     overrides = cur.stage_overrides(curriculum, curriculum.stages[0])
     assert overrides == {
         "env.rewards.alarm_triggered": 0,
-        "algorithm.entropy_coef": 0.01,
-        "env.map": "baseline",
+        "algorithm.entropy_coef": 0.001,
         "env.guard": False,
+        "env.hall_alarm_cap": 0,
     }
     assert list(overrides) == [
         "env.rewards.alarm_triggered",
         "algorithm.entropy_coef",
-        "env.map",
         "env.guard",
+        "env.hall_alarm_cap",
     ]
 
 
@@ -560,19 +574,19 @@ def test_first_stage_cap_is_its_max_steps():
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
     assert cur.step_cap(curriculum, 1, 0) == 10_000_000
-    assert cur.step_cap(curriculum, 5, 0) == 20_000_000
+    assert cur.step_cap(curriculum, 4, 0) == 20_000_000
 
 
 def test_last_stage_gets_the_rest():
     """
-    The last stage gets the whole budget left: 5e6 when every earlier stage
+    The last stage gets the whole budget left: 3e7 when every earlier stage
     used its cap, more when the gates stopped them early.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
     caps = sum(stage.max_steps for stage in curriculum.stages[:-1])
-    assert caps == 105_000_000
-    assert cur.step_cap(curriculum, 8, caps) == 5_000_000
-    assert cur.step_cap(curriculum, 8, 30_000_000) == 80_000_000
+    assert caps == 80_000_000
+    assert cur.step_cap(curriculum, 6, caps) == 30_000_000
+    assert cur.step_cap(curriculum, 6, 30_000_000) == 80_000_000
 
 
 def test_budget_left_lowers_a_cap():
@@ -580,7 +594,7 @@ def test_budget_left_lowers_a_cap():
     A stage's cap is the budget left when that is below its max_steps.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert cur.step_cap(curriculum, 5, 95_000_000) == 15_000_000
+    assert cur.step_cap(curriculum, 4, 95_000_000) == 15_000_000
 
 
 def test_spent_budget_gives_zero_never_negative():
@@ -589,8 +603,8 @@ def test_spent_budget_gives_zero_never_negative():
     total_steps; the cap is then 0.
     """
     curriculum = cur.load_curriculum(cur.DEFAULT_CONFIG)
-    assert cur.step_cap(curriculum, 7, 110_000_000) == 0
-    assert cur.step_cap(curriculum, 8, 110_020_736) == 0
+    assert cur.step_cap(curriculum, 5, 110_000_000) == 0
+    assert cur.step_cap(curriculum, 6, 110_020_736) == 0
 
 
 def test_last_stage_keeps_its_cap_without_the_rest(tmp_path):

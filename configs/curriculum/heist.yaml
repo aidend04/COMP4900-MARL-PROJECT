@@ -16,7 +16,19 @@
 # Runs go to outputs/curriculum/<name>/<algorithm>/seed<seed>/<k>_<stage>/,
 # next to that seed's manifest.json. A rerun skips the stages in the manifest,
 # so change name when the stages change.
-name: nine_stage_v2
+#
+# Nov 22 (Aiden's curriculum tests, provisional; the stage list after stage 2
+# is still being tested, and the gate numbers are not settled):
+#   - entropy 0.001 in every stage: 0.01 pushed two runs to near-uniform
+#     actions, and the sight-0 guard stage went from 0% to 37% wins at 0.001;
+#   - random maps from stage 1 and no baseline-map stage: the baseline-first
+#     recipe fell to 0% on random maps, and a 1M-step baseline stage cut
+#     random-map wins from 96% to 48%. Without the baseline map, nine_stage_v2's
+#     random_maps stage was the hold stage again and guard_spec was full, so
+#     both are gone;
+#   - stage 2's gate keeps its alarm_trips condition: a team that leaves stage
+#     2 without a clean release fails every guard stage.
+name: seven_stage_v1
 total_steps: 1.1e+8      # per run; the same for every algorithm and ablation
 seeds: [1, 2, 3, 4, 5]
 on_cap: continue         # continue: move on at the cap; stop: end the run there
@@ -26,28 +38,23 @@ last_stage_gets_rest: true
 
 common:                  # applied to every stage; an ablation adds its one line here
   env.rewards.alarm_triggered: -0.125
-  algorithm.entropy_coef: 0.01
+  algorithm.entropy_coef: 0.001
 
 # A gate is a list of stop_when conditions (change 10.16). A metric is a
 # finished episode's key, so heist/win is what the CSV logs as heist/mean_win.
 stages:
-  - name: steal_and_return      # new on Nov 21: no alarm penalty
+  - name: steal_and_return      # random maps, no hall alarms, no guard, no alarm penalty
     max_steps: 2.0e+7
-    overrides: {env.map: baseline, env.guard: false, env.rewards.alarm_triggered: 0}
+    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: 0}
     gate:
       - {metric: heist/win, at_least: 0.9}
-  - name: hold                  # the old stage 1: the penalty comes on
+  - name: hold                  # the penalty comes on: a clean hold and release
     max_steps: 1.0e+7
-    overrides: {env.map: baseline, env.guard: false}
+    overrides: {env.guard: false, env.hall_alarm_cap: 0}
     gate:
       - {metric: heist/win, at_least: 0.95}
       - {metric: heist/holds, at_least: 0.8}
       - {metric: heist/alarm_trips, at_most: 0.1}
-  - name: random_maps
-    max_steps: 1.5e+7
-    overrides: {env.guard: false, env.hall_alarm_cap: 0}
-    gate:
-      - {metric: heist/win, at_least: 0.9}
   - name: one_hall_alarm
     max_steps: 1.0e+7
     overrides: {env.guard: false, env.hall_alarm_cap: 1}
@@ -69,11 +76,6 @@ stages:
     overrides: {env.guard_patrol_move_probability: 0.25}
     gate:
       - {metric: heist/win, at_least: 0.5}    # the script wins 64% to 69% here (step 1.8)
-  - name: guard_spec
-    max_steps: 1.0e+7
-    overrides: {env.map: baseline}
-    gate:
-      - {metric: heist/win, at_least: 0.45}   # the script wins 57% here (step 1.8)
   - name: full
     overrides: {}
     gate: null           # runs until the budget is spent; the script wins 58% here
