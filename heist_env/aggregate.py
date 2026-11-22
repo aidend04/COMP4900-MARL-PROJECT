@@ -30,6 +30,7 @@ import argparse
 import csv
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import Any, Optional
 
@@ -99,11 +100,29 @@ def load_aggregate_config(path: Path = DEFAULT_CONFIG) -> AggregateConfig:
             (CONFIG_KEYS), seeds is not a whole number of 2 or more (a bool
             is not one), or t_value is not a finite number above 0.
     """
-    # TODO (Ethan, roadmap D.4): follow load_eval_config in
-    # heist_env/evaluate.py: yaml.safe_load, the mapping check, missing and
-    # unknown keys, then the two value checks above. An int t_value (3) is
-    # fine and becomes 3.0; math.isfinite rules out nan and inf.
-    raise NotImplementedError
+    yaml_dict = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(yaml_dict, dict):
+        raise ValueError(f"{path} is not a mapping")
+
+    if "seeds" not in yaml_dict:
+        raise ValueError(f"{path} is missing the 'seeds' key")
+
+    if "t_value" not in yaml_dict:
+        raise ValueError(f"{path} is missing the 't_value' key")
+
+    seeds = yaml_dict["seeds"]
+    if not isinstance(seeds, int) or seeds < 2:
+        raise ValueError(f"{path} has an invalid 'seeds' value: {seeds}")
+
+    t_value = yaml_dict["t_value"]
+    if (
+        not isinstance(t_value, (int, float))
+        or not math.isfinite(t_value)
+        or t_value <= 0
+    ):
+        raise ValueError(f"{path} has an invalid 't_value' value: {t_value}")
+
+    return AggregateConfig(seeds=seeds, t_value=float(t_value))
 
 
 def read_summaries(paths: Sequence[Path]) -> list[dict[str, Any]]:
@@ -124,13 +143,22 @@ def read_summaries(paths: Sequence[Path]) -> list[dict[str, Any]]:
             given by mistake, or a file from an older evaluate.py), naming
             the file.
     """
-    # TODO (Ethan, roadmap D.4):
-    #   1. For each path, open it with newline="" and encoding="utf-8" and
-    #      read it with csv.DictReader.
-    #   2. reader.fieldnames must equal list(SUMMARY_COLUMNS).
-    #   3. For each row: int(...) the int columns, keep the other key columns
-    #      as they are, and float(...) each metric, "" giving None.
-    raise NotImplementedError
+    rows = []
+    for path in paths:
+        with path.open(newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames != list(SUMMARY_COLUMNS):
+                raise ValueError(
+                    f"{path} has the wrong header: {reader.fieldnames}, "
+                    f"expected {list(SUMMARY_COLUMNS)}"
+                )
+            for row in reader:
+                for col in SUMMARY_INT_COLUMNS:
+                    row[col] = int(row[col])
+                for col in AGGREGATE_METRICS:
+                    row[col] = float(row[col]) if row[col] != "" else None
+                rows.append(row)
+    return rows
 
 
 def confidence_interval(
@@ -152,10 +180,17 @@ def confidence_interval(
     Raises:
         ValueError: If values is empty.
     """
-    # TODO (Ethan, roadmap D.4): np.mean, np.std with ddof=1, then
-    # t_value * sd / sqrt(len(values)). Return plain floats (float(...)), not
-    # numpy scalars, so the CSV and the tests see 0.6, not np.float64(0.6).
-    raise NotImplementedError
+    if len(values) == 0:
+        raise ValueError("confidence_interval needs at least one value")
+
+    mean = np.mean(values)
+    if len(values) == 1:
+        return float(mean), None, None
+
+    sd = np.std(values, ddof=1)
+    half_width = t_value * sd / math.sqrt(len(values))
+
+    return float(mean), float(sd), float(half_width)
 
 
 def aggregate(
@@ -185,17 +220,47 @@ def aggregate(
             appears twice in a group, or the group's rows differ in episodes
             per map. Each message names the label and the map.
     """
-    # TODO (Ethan, roadmap D.4):
-    #   1. Group the rows by (label or row["algorithm"], row["map"]), keeping
-    #      first-appearance order (summarize_rows in evaluate.py does the
-    #      same with a dict and setdefault).
-    #   2. Check each group: len == config.seeds; no seed twice (compare
-    #      len(set(seeds))); one episodes value.
-    #   3. Build the row: label, map, seeds (the count), seed_list
-    #      (" ".join of the sorted seeds as str), episodes; then per metric
-    #      the four columns above. Leave values that are None out of the
-    #      metric's list before calling confidence_interval.
-    raise NotImplementedError
+    # Group the rows by (label, map)
+    grouped_rows = {}
+    for row in rows:
+        group_key = (label or row["algorithm"], row["map"])
+        grouped_rows.setdefault(group_key, []).append(row)
+
+    if len(grouped_rows) == 0:
+        raise ValueError("No rows to aggregate")
+
+    # check each group that len == config.seeds, no seed twice, one episodes value
+    output = []
+    for (group_label, group_map), group_rows in grouped_rows.items():
+        if len(group_rows) != config.seeds:
+            raise ValueError(
+                f"Group ({group_label}, {group_map}) has {len(group_rows)} "
+                f"rows, expected {config.seeds}"
+            )
+
+        seeds = [row["seed"] for row in group_rows]
+        if len(seeds) != len(set(seeds)):
+            raise ValueError(
+                f"Group ({group_label}, {group_map}) has duplicate seeds: {seeds}"
+            )
+
+        episodes_set = {row["episodes"] for row in group_rows}
+        if len(episodes_set) != 1:
+            raise ValueError(
+                f"Group ({group_label}, {group_map}) has differing episodes: "
+                f"{episodes_set}"
+            )
+
+        output_row = {
+            "label": group_label,
+            "map": group_map,
+            "seeds": len(group_rows),
+            "seed_list": " ".join(sorted(str(s) for s in seeds)),
+            "episodes": group_rows[0]["episodes"],
+        }
+        output.append(output_row)
+
+    return output
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -257,13 +322,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """
     args = build_parser().parse_args(argv)
 
-    # TODO (Ethan, roadmap D.4): load the config, read the summaries,
-    # aggregate them with args.label, then write_rows(args.out, rows,
-    # append=False, columns=AGGREGATE_COLUMNS) and print one line per row as
-    # the docstring gives it (mean_win_mean and mean_win_ci). Everything that
-    # can fail comes before the write, so a bad input never replaces an old
-    # result.
-    raise NotImplementedError
+    config = load_aggregate_config(args.config)
+
+    summaries = read_summaries(args.summaries)
+
+    aggregated_rows = aggregate(summaries, config, args.label)
+
+    write_rows(args.out, aggregated_rows, append=False, columns=AGGREGATE_COLUMNS)
+
+    return 0
 
 
 if __name__ == "__main__":

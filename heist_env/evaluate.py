@@ -814,10 +814,13 @@ def run_outputs(run: Run) -> tuple[Path, Path]:
         run.checkpoint_step. For outputs/.../seed1/7_full at step 30000000:
         outputs/.../seed1/7_full/eval/s30000000/episodes.csv and maps.csv.
     """
-    # TODO (Ethan, Aiden's Nov 22 review note on evaluate's outputs): build the
-    # folder from the docstring and return the two paths. No folder is made
-    # here; write_rows makes it.
-    raise NotImplementedError
+
+    folder = run.folder / EVAL_FOLDER / f"s{run.checkpoint_step}"
+
+    path_episodes = folder / EPISODES_NAME
+    path_summary = folder / SUMMARY_NAME
+
+    return path_episodes, path_summary
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -914,32 +917,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # Load every run first, so a typo in the last folder fails before any play.
     runs = [load_run(folder, args.step) for folder in args.runs]
 
-    # TODO (Ethan, Aiden's Nov 22 review note on evaluate's outputs):
-    #   1. Exactly one of args.out and args.summary given -> parser.error(...),
-    #      before any file is written.
-    #   2. pairs = for each run, (args.out, args.summary) when both are given,
-    #      otherwise run_outputs(run).
-    #   3. Before any play, start every pair's two files fresh, as the two
-    #      write_rows calls below do for one pair. (A pair shared by every run
-    #      can be started once or once per run: an empty file rewritten is
-    #      the same file.)
-    #   4. Then the loop below, each run's rows going to its own pair.
-    # Gotcha: the "replace before any play" rule must hold for every run's
-    # pair, not just the first, or a crash leaves a later run's old rows.
-    if args.out is None or args.summary is None:
-        raise NotImplementedError
-
-    # Replace the old files before any play: a checkpoint that fails to load
-    # or an episode that raises must not leave them looking like this result.
-    write_rows(args.out, [], append=False)
-    write_rows(args.summary, [], append=False, columns=SUMMARY_COLUMNS)
-
-    for run in runs:
-        rows = evaluate_run(run, config)
-        write_rows(args.out, rows, append=True)
-        write_rows(
-            args.summary, summarize_rows(rows), append=True, columns=SUMMARY_COLUMNS
+    # Error if only one of --out and --summary is given, because the other would
+    # be replaced by run_outputs and the two would not match.
+    if (args.out is None) != (args.summary is None):
+        parser.error(
+            "Exactly one of --out and --summary given; both or neither are required."
         )
+
+    # Each run's (episodes, summary) pair: the shared one from the command
+    # line, or the run's own folder.
+    if args.out is not None:
+        pairs = [(args.out, args.summary) for _ in runs]
+    else:
+        pairs = [run_outputs(run) for run in runs]
+
+    # Replace every run's old files before any play, not just the first run's:
+    # a checkpoint that fails to load or an episode that raises must not leave
+    # a later run's old rows looking like this result. A shared pair is
+    # started once per run, which leaves the same empty file.
+    for out, summary in pairs:
+        write_rows(out, [], append=False)
+        write_rows(summary, [], append=False, columns=SUMMARY_COLUMNS)
+
+    for run, (out, summary) in zip(runs, pairs):
+        rows = evaluate_run(run, config)
+        write_rows(out, rows, append=True)
+        write_rows(summary, summarize_rows(rows), append=True, columns=SUMMARY_COLUMNS)
 
     return 0
 
