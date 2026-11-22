@@ -172,3 +172,56 @@ and the output folder:
   `videos/`. `outputs/` is not in Git.
 - Run one training job at a time. Two at once start 96 worker processes and
   run out of Windows paging file (`WinError 1455`).
+
+## Curriculum run
+
+A curriculum trains each seed through the stages in
+`configs/curriculum/heist.yaml`. Each stage starts from the stage before it and
+stops at its gate or its step cap. The stages, gates and step budget live in
+that file, so tuning the curriculum changes only the file. Print the commands
+first, then run them:
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.curriculum --algorithm heist_maa2c --dry-run
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.curriculum --algorithm heist_maa2c
+```
+
+- `--seeds 1 2` trains only those seeds; the default is the file's `seeds`.
+- Each stage runs in
+  `outputs/curriculum/<name>/<algorithm>/seed<seed>/<k>_<stage>/`. Each seed's
+  `manifest.json` records every stage's steps, gate result, checkpoint and git
+  commit; it is what the report cites.
+- A rerun skips the stages the manifest holds, so a stopped curriculum carries
+  on where it ended. The rerun refuses to start if the file has changed since
+  the seed started: give the curriculum a new `name` instead.
+
+## Evaluation run
+
+The evaluation script plays a run's checkpoint on every map in
+`configs/eval/heist.yaml` (the 6 evaluation maps, then `baseline`, 500 episodes
+each) and writes two CSVs. A run is a folder that training wrote, with
+`config.yaml` and `checkpoints/`; for a curriculum seed, use the last stage's
+folder for the final model, or an earlier one to see what it had learned by
+then:
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.evaluate outputs/curriculum/six_stage_v1/heist_maa2c/seed1/8_full
+```
+
+- `outputs/eval/episodes.csv` has one row per episode: the run, algorithm,
+  training seed and checkpoint step, the map, the episode and its seed, the
+  return, the steps, the outcome, every metric and the hold list.
+- `outputs/eval/maps.csv` has one row per run and map: the mean of every
+  episode column (`mean_win` is the win rate) and the ratios (steps to win,
+  drop rates, mean hold length, unshaped return).
+- Each map is played with `configs/env/heist.yaml` and only the run's own
+  ablation switch (`ablation_keys` in the eval config), never the last
+  curriculum stage's settings.
+- Episode i on every map uses seed `base_seed` + i, so every run meets the same
+  guard starts, and the same command gives the same files again.
+- Pass several run folders to put them all in one pair of CSVs. `--maps`,
+  `--episodes` and `--step` override the config for a quick check, and
+  `--out` and `--summary` move the CSVs.
