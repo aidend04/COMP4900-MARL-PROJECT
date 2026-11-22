@@ -72,6 +72,7 @@ class HeistEnv(gym.Env):
         n_max_hall_alarms: int,
         hall_alarm_cap: Optional[int],
         unavoidable_alarm_share: Optional[float],
+        unavoidable_alarm_min_entrance_distance: Optional[int],
         alarm_radius_small: int,
         alarm_radius_large: int,
         alarm_radius_max_side: int,
@@ -122,6 +123,13 @@ class HeistEnv(gym.Env):
         # The chance a random map must have an unavoidable hall alarm, or
         # None. Only generate_map reads it; map files ignore it.
         self.unavoidable_alarm_share = unavoidable_alarm_share
+
+        # The fewest BFS steps from the entrance to the zone of the
+        # unavoidable hall alarm the share asks for, or None for a random
+        # one. Only generate_map reads it; map files ignore it.
+        self.unavoidable_alarm_min_entrance_distance = (
+            unavoidable_alarm_min_entrance_distance
+        )
 
         self.alarm_radius_small = alarm_radius_small
         self.alarm_radius_large = alarm_radius_large
@@ -287,6 +295,9 @@ class HeistEnv(gym.Env):
                 n_max_hall_alarms=self.n_max_hall_alarms,
                 hall_alarm_cap=self.hall_alarm_cap,
                 unavoidable_alarm_share=self.unavoidable_alarm_share,
+                unavoidable_alarm_min_entrance_distance=(
+                    self.unavoidable_alarm_min_entrance_distance
+                ),
                 guard_spawn_min_distance=self.guard_spawn_min_distance,
                 alarm_radius_small=self.alarm_radius_small,
                 alarm_radius_large=self.alarm_radius_large,

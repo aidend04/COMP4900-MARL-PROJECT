@@ -107,6 +107,21 @@ hall_alarm_cap: null
 # Tunable: null, or 0 to 1. For curriculum stages; null for every final run.
 unavoidable_alarm_share: null
 
+# Where a map that needs an unavoidable hall alarm (unavoidable_alarm_share)
+# gets it. null keeps the share's own way: hall alarms are placed at random
+# and the map is redrawn until one is unavoidable, which puts 87% of them on
+# the cell next to the entrance. A number places that alarm on purpose: the
+# generator scans every reachable floor cell and picks, with the map's rng, one
+# whose zone is unavoidable and whose nearest zone cell is at least this many
+# BFS steps from the entrance, as on the evaluation maps (3 to 8 steps in). A
+# layout with no such cell is redrawn. Any other hall alarms are still placed
+# at random, disjoint from it, within the cap. Setting it needs a share above
+# 0. A map that does not need an unavoidable alarm is the same as with null,
+# and map files ignore it. It changes no observation or true-state size.
+# Tunable: null, or an int of 1 or more. For curriculum stages; null for every
+# final run.
+unavoidable_alarm_min_entrance_distance: null
+
 # --- Alarms --------------------------------------------------------------------
 
 # Zone radius r: a zone is the (2r+1) x (2r+1) square around the alarm, cut by
