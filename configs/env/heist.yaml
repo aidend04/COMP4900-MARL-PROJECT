@@ -97,12 +97,13 @@ hall_alarm_cap: null
 # enters. One coin per map decides it, and the generator redraws until the map
 # has one. Only about 16% of random maps have one by chance, and only an
 # unavoidable alarm teaches the hacker to hold. null draws no coin, so every
-# seed gives the same map as before this key. A share above 0 needs at least 1
-# hall alarm allowed (hall_alarm_cap and n_max_hall_alarms both above 0). Map
-# files ignore it, and it changes no observation or true-state size.
-# A stage that sets it should also set map_generation_attempts: 1000: with
-# hall_alarm_cap 1 about 83% of attempts are rejected, and at 100 attempts a
-# run of a million maps has about a 1% chance of a RuntimeError.
+# seed gives the same map as before this key. 0 still draws the coin, so it
+# requires nothing but gives different maps from null. A share above 0 needs
+# at least 1 hall alarm allowed (hall_alarm_cap and n_max_hall_alarms both
+# above 0). Map files ignore it, and it changes no observation or true-state
+# size. A map that needs one takes about four to six draws; at 100 attempts
+# none of 6,000 maps at share 1.0 failed (no cap and cap 1), so
+# map_generation_attempts 1000 is only a safety margin.
 # Tunable: null, or 0 to 1. For curriculum stages; null for every final run.
 unavoidable_alarm_share: null
 
