@@ -16,7 +16,7 @@
 # Runs go to outputs/curriculum/<name>/<algorithm>/seed<seed>/<k>_<stage>/,
 # next to that seed's manifest.json. A rerun skips the stages in the manifest,
 # so change name when the stages change.
-name: seven_stage_v2
+name: nine_stage_v2
 total_steps: 1.1e+8      # per run; the same for every algorithm and ablation
 seeds: [1, 2, 3, 4, 5]
 on_cap: continue         # continue: move on at the cap; stop: end the run there
