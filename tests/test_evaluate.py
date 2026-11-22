@@ -1333,6 +1333,116 @@ def test_main_crash_in_a_later_run_keeps_the_runs_before(
     assert [s["seed"] for s in summaries] == ["1"]
 
 
+# --- Each run's own CSVs (Aiden's Nov 22 review note) ----------------------------
+
+
+def own_csvs(folder, step):
+    """
+    A run folder's two CSV paths for a checkpoint step, written out by hand.
+    """
+    eval_folder = folder / "eval" / f"s{step}"
+    return eval_folder / "episodes.csv", eval_folder / "maps.csv"
+
+
+def test_run_outputs_is_the_runs_folder_per_step(tmp_path):
+    """
+    run_outputs puts a run's CSVs under its own folder, one folder per
+    checkpoint step, and makes no folder itself.
+    """
+    run = dataclasses.replace(
+        sample_run(), folder=tmp_path / "7_full", checkpoint_step=30_000_000
+    )
+    assert ev.run_outputs(run) == own_csvs(tmp_path / "7_full", 30_000_000)
+    assert not (tmp_path / "7_full").exists()
+
+
+def test_main_without_out_writes_into_each_run_folder(make_run, tmp_path, monkeypatch):
+    """
+    With neither --out nor --summary, each run's rows go to its own pair of
+    CSVs, and nothing goes to the folder the command runs in.
+    """
+    monkeypatch.chdir(tmp_path)
+    first = make_run(name="a", seed=1, steps=(100,))
+    second = make_run(name="b", seed=2, steps=(200,))
+    argv = [str(first), str(second), "--maps", "baseline", "--episodes", "2"]
+    assert ev.main(argv) == 0
+    for folder, step, seed in ((first, 100, "1"), (second, 200, "2")):
+        episodes, maps = own_csvs(folder, step)
+        header, rows = read_csv(episodes)
+        assert header == list(ev.COLUMNS)
+        assert [row["seed"] for row in rows] == [seed, seed]
+        header, summaries = read_csv(maps)
+        assert header == list(ev.SUMMARY_COLUMNS)
+        assert [(s["seed"], s["map"]) for s in summaries] == [(seed, "baseline")]
+    assert not (tmp_path / "outputs").exists()
+
+
+def test_main_second_evaluation_keeps_the_first(make_run, tmp_path, monkeypatch):
+    """
+    Evaluating another checkpoint of a run, then another run, leaves the
+    first evaluation's files as they were.
+    """
+    monkeypatch.chdir(tmp_path)
+    folder = make_run(name="a", steps=(100, 200))
+    other = make_run(name="b")
+    argv = [str(folder), "--maps", "baseline", "--episodes", "1"]
+    ev.main(argv + ["--step", "100"])
+    first = [path.read_bytes() for path in own_csvs(folder, 100)]
+    ev.main(argv + ["--step", "200"])
+    ev.main([str(other), "--maps", "baseline", "--episodes", "1"])
+    assert [path.read_bytes() for path in own_csvs(folder, 100)] == first
+    assert all(path.is_file() for path in own_csvs(folder, 200))
+
+
+@pytest.mark.parametrize("given", ["--out", "--summary"])
+def test_main_needs_out_and_summary_together(make_run, tmp_path, given):
+    """
+    Only one of --out and --summary is a usage error (exit code 2), and
+    nothing is written.
+    """
+    folder = make_run()
+    argv = [str(folder), "--maps", "baseline", "--episodes", "1"]
+    with pytest.raises(SystemExit) as error:
+        ev.main(argv + [given, str(tmp_path / "x.csv")])
+    assert error.value.code == 2
+    assert not (tmp_path / "x.csv").exists()
+    assert not (folder / "eval").exists()
+
+
+def test_main_per_run_crash_replaces_every_runs_old_rows(
+    make_run, tmp_path, monkeypatch
+):
+    """
+    Each run's old CSVs are replaced before any play: when the second run's
+    episode raises, the first run's files hold its new rows and the second's
+    hold their header alone, not an older evaluation's rows.
+    """
+    first = make_run(name="a", seed=1)
+    second = make_run(name="b", seed=2)
+    for name, columns in zip(("episodes", "maps"), (ev.COLUMNS, ev.SUMMARY_COLUMNS)):
+        for folder in (first, second):
+            path = own_csvs(folder, 1000)[name == "maps"]
+            old = [dict.fromkeys(columns, "old")]
+            ev.write_rows(path, old, append=False, columns=columns)
+    real_evaluate_run = ev.evaluate_run
+
+    def evaluate_run(run, config, *args, **kwargs):
+        if run.seed == 2:
+            raise RuntimeError("episode raised")
+        return real_evaluate_run(run, config, *args, **kwargs)
+
+    monkeypatch.setattr(ev, "evaluate_run", evaluate_run)
+    argv = [str(first), str(second), "--maps", "baseline", "--episodes", "2"]
+    with pytest.raises(RuntimeError, match="episode raised"):
+        ev.main(argv)
+    episodes, maps = own_csvs(first, 1000)
+    assert [row["seed"] for row in read_csv(episodes)[1]] == ["1", "1"]
+    assert [s["seed"] for s in read_csv(maps)[1]] == ["1"]
+    episodes, maps = own_csvs(second, 1000)
+    assert read_csv(episodes) == (list(ev.COLUMNS), [])
+    assert read_csv(maps) == (list(ev.SUMMARY_COLUMNS), [])
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(
     not os.environ.get("HEIST_EVAL_DONE_WHEN"),

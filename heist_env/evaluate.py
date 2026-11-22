@@ -19,6 +19,13 @@ Run it from the repo root:
     python -m heist_env.evaluate <run> [<run> ...] --out outputs/eval/episodes.csv
     python -m heist_env.evaluate <run> --maps baseline --episodes 20 --step 3000000
 
+Without --out and --summary, each run's CSVs go in its own folder,
+<run>/eval/s<step>/episodes.csv and maps.csv (run_outputs), so evaluating
+another run or checkpoint never replaces an earlier result. With both, every
+run's rows go into those two files, which are replaced.
+
+Actions are sampled from the policy, as in training, not taken greedily.
+
 A run is a folder one training run wrote (its hydra.run.dir): config.yaml and
 checkpoints/model_s<step>.pt. For a curriculum seed, that is a stage folder
 from its manifest.json; the last stage's folder holds the final model, and an
@@ -73,7 +80,13 @@ CODEBASE_DEFAULTS = REPO_ROOT / "codebase" / "marlbase" / "configs" / "default.y
 # The map files, one per map name.
 MAPS_DIR = REPO_ROOT / "heist_env" / "maps"
 
-DEFAULT_OUT = Path("outputs") / "eval" / "episodes.csv"
+# Without --out and --summary, each run's CSVs go in its own folder, one
+# folder per checkpoint: <run>/eval/s<step>/episodes.csv and maps.csv
+# (run_outputs). A second evaluation of another run or checkpoint then never
+# replaces the first.
+EVAL_FOLDER = "eval"
+EPISODES_NAME = "episodes.csv"
+SUMMARY_NAME = "maps.csv"
 
 # The wrapper the training config adds to flatten info["metrics"]. Evaluation
 # leaves it out, so the last step's info["metrics"] keeps the hold list.
@@ -142,8 +155,6 @@ SUMMARY_COLUMNS = (
         "mean_hold_length",  # mean_hold_steps / mean_holds
     )
 )
-
-DEFAULT_SUMMARY = Path("outputs") / "eval" / "maps.csv"
 
 
 @dataclass(frozen=True)
@@ -789,15 +800,35 @@ def write_rows(
         writer.writerows(rows)
 
 
+def run_outputs(run: Run) -> tuple[Path, Path]:
+    """
+    Where one run's CSVs go when the command line gives no --out and
+    --summary: a folder of the run's own, per checkpoint.
+
+    Parameters:
+        run: From load_run.
+
+    Returns:
+        (episodes, summary): run.folder / EVAL_FOLDER / f"s{step}" /
+        EPISODES_NAME and the same folder / SUMMARY_NAME, step being
+        run.checkpoint_step. For outputs/.../seed1/7_full at step 30000000:
+        outputs/.../seed1/7_full/eval/s30000000/episodes.csv and maps.csv.
+    """
+    # TODO (Ethan, Aiden's Nov 22 review note on evaluate's outputs): build the
+    # folder from the docstring and return the two paths. No folder is made
+    # here; write_rows makes it.
+    raise NotImplementedError
+
+
 def build_parser() -> argparse.ArgumentParser:
     """
     The command line: python -m heist_env.evaluate --help.
 
     Returns:
         argparse.ArgumentParser: runs (one or more folders), --config
-        (default DEFAULT_CONFIG), --out (default DEFAULT_OUT), --step
-        (default: each run's newest checkpoint), --maps and --episodes
-        (default: the config's).
+        (default DEFAULT_CONFIG), --out and --summary (default None: each
+        run's own folder, run_outputs), --step (default: each run's newest
+        checkpoint), --maps and --episodes (default: the config's).
     """
     parser = argparse.ArgumentParser(
         prog="python -m heist_env.evaluate",
@@ -819,15 +850,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--out",
         type=Path,
-        default=DEFAULT_OUT,
-        help="CSV to write (default: outputs/eval/episodes.csv); replaced",
+        help="one episode CSV for every run, with --summary; replaced "
+        "(default: <run>/eval/s<step>/episodes.csv for each run)",
     )
     parser.add_argument(
         "--summary",
         type=Path,
-        default=DEFAULT_SUMMARY,
-        help="per-map summary CSV, one row per run and map "
-        "(default: outputs/eval/maps.csv); replaced",
+        help="one per-map summary CSV for every run, with --out; replaced "
+        "(default: <run>/eval/s<step>/maps.csv for each run)",
     )
     parser.add_argument(
         "--step",
@@ -850,12 +880,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """
     Evaluate runs from the command line, into one episode CSV (--out) and one
-    summary CSV (--summary).
+    summary CSV (--summary) for all the runs, or, with neither given, into
+    each run's own pair (run_outputs). Giving only one of the two exits with
+    a usage error (code 2).
 
-    Once every run folder has loaded, both CSVs are started fresh (the header
-    alone, replacing any old file), and each run's rows are added as soon as
-    that run is done. A crash therefore keeps the runs before it, and never
-    leaves an old evaluation's rows behind looking like this command's.
+    Once every run folder has loaded, every CSV this command writes is
+    started fresh (the header alone, replacing any old file), and each run's
+    rows are added as soon as that run is done. A crash therefore keeps the
+    runs before it, and never leaves an old evaluation's rows behind looking
+    like this command's.
 
     Parameters:
         argv: The arguments, without the program name. None reads sys.argv.
@@ -867,7 +900,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ValueError: From load_eval_config, including for a --maps or
             --episodes value it would refuse in the file.
     """
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     config = load_eval_config(args.config)
 
     # --maps and --episodes replace the file's, and are checked the same way.
@@ -879,6 +913,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # Load every run first, so a typo in the last folder fails before any play.
     runs = [load_run(folder, args.step) for folder in args.runs]
+
+    # TODO (Ethan, Aiden's Nov 22 review note on evaluate's outputs):
+    #   1. Exactly one of args.out and args.summary given -> parser.error(...),
+    #      before any file is written.
+    #   2. pairs = for each run, (args.out, args.summary) when both are given,
+    #      otherwise run_outputs(run).
+    #   3. Before any play, start every pair's two files fresh, as the two
+    #      write_rows calls below do for one pair. (A pair shared by every run
+    #      can be started once or once per run: an empty file rewritten is
+    #      the same file.)
+    #   4. Then the loop below, each run's rows going to its own pair.
+    # Gotcha: the "replace before any play" rule must hold for every run's
+    # pair, not just the first, or a crash leaves a later run's old rows.
+    if args.out is None or args.summary is None:
+        raise NotImplementedError
 
     # Replace the old files before any play: a checkpoint that fails to load
     # or an episode that raises must not leave them looking like this result.

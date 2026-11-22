@@ -1,0 +1,16 @@
+# Combining seeds (roadmap step D.4): heist_env/aggregate.py reads the per-map
+# summary CSVs heist_env/evaluate.py wrote for each seed (maps.csv) and gives,
+# per configuration and map, the mean over the seeds with a 95% confidence
+# interval, mean +/- t * s / sqrt(n), s being the standard deviation across
+# seeds (CLAUDE.md, "Experiments and metrics").
+#
+#     python -m heist_env.aggregate <seed1>/eval/s<step>/maps.csv ... \
+#         --label maa2c --out outputs/eval/maa2c.csv
+
+# Seeds per configuration. Fixed: 5 (Configuration values). A group with
+# another count is refused, since t_value belongs to this count.
+seeds: 5
+
+# The t-value for a 95% interval with seeds - 1 degrees of freedom. Fixed:
+# 2.776 for 5 seeds (Configuration values).
+t_value: 2.776

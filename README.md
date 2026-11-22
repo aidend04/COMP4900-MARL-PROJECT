@@ -211,17 +211,31 @@ then:
 .\.venv\Scripts\python.exe -m heist_env.evaluate outputs/curriculum/six_stage_v1/heist_maa2c/seed1/8_full
 ```
 
-- `outputs/eval/episodes.csv` has one row per episode: the run, algorithm,
-  training seed and checkpoint step, the map, the episode and its seed, the
-  return, the steps, the outcome, every metric and the hold list.
-- `outputs/eval/maps.csv` has one row per run and map: the mean of every
+The CSVs go in the run's own folder, one folder per checkpoint, so evaluating
+another run or checkpoint never replaces an earlier result:
+
+- `<run>/eval/s<step>/episodes.csv` has one row per episode: the run,
+  algorithm, training seed and checkpoint step, the map, the episode and its
+  seed, the return, the steps, the outcome, every metric and the hold list.
+- `<run>/eval/s<step>/maps.csv` has one row per run and map: the mean of every
   episode column (`mean_win` is the win rate) and the ratios (steps to win,
   drop rates, mean hold length, unshaped return).
+- Actions are sampled from the policy, as in training, not taken greedily.
 - Each map is played with `configs/env/heist.yaml` and only the run's own
   ablation switch (`ablation_keys` in the eval config), never the last
   curriculum stage's settings.
 - Episode i on every map uses seed `base_seed` + i, so every run meets the same
   guard starts, and the same command gives the same files again.
-- Pass several run folders to put them all in one pair of CSVs. `--maps`,
-  `--episodes` and `--step` override the config for a quick check, and
-  `--out` and `--summary` move the CSVs.
+- `--out` and `--summary`, given together, put every run's rows in one pair of
+  CSVs instead (replaced on each call). `--maps`, `--episodes` and `--step`
+  override the config for a quick check.
+
+To combine a configuration's 5 seeds into the primary result, the mean per map
+with its 95% confidence interval (`mean +/- 2.776 * s / sqrt(5)`), pass each
+seed's `maps.csv` to the aggregation script. `--label` names the configuration
+(an ablation shares MAA2C's algorithm name, so give it its own), and
+`configs/eval/aggregate.yaml` holds the seed count and t-value:
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.aggregate (Get-ChildItem outputs/curriculum/seven_stage_v1/heist_maa2c/seed*/7_full/eval/s*/maps.csv) --label maa2c --out outputs/eval/maa2c.csv
+```
