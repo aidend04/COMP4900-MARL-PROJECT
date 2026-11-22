@@ -125,15 +125,17 @@ are a test (`tests/test_benchmark.py`, marked `slow`; skip them with
 One Heist training run, from the repo root. The run length (30M environment
 steps), a checkpoint every 3M steps, a video every 3M steps, the learning rate
 (1e-4) and gradient clipping (0.5) are defaults in
-`configs/algorithm/heist_ia2c.yaml`, `heist_maa2c.yaml` and `heist_mappo.yaml`,
-so the command only names the algorithm, the map, the seed and the output
-folder:
+`configs/algorithm/heist_ia2c.yaml`, `heist_maa2c.yaml`, `heist_ippo.yaml` and
+`heist_mappo.yaml`, so the command only names the algorithm, the map, the seed
+and the output folder:
 
 ```powershell
 .\.venv\Scripts\python.exe codebase/marlbase/run.py --config-dir configs +env=heist +algorithm=heist_maa2c env.map=baseline seed=1 'hydra.run.dir=outputs/baseline/${algorithm.name}/${now:%Y-%m-%d_%H-%M-%S}_default_seed${seed}'
 ```
 
-- Use `+algorithm=heist_ia2c` for IA2C and `+algorithm=heist_mappo` for MAPPO.
+- Use `+algorithm=heist_ia2c` for IA2C, `+algorithm=heist_ippo` for IPPO and
+  `+algorithm=heist_mappo` for MAPPO. The four configs differ only in the critic
+  (independent or centralised) and the update (A2C or PPO).
   Leave out `env.map=baseline` to train on
   random maps, and change `outputs/baseline` in the folder to `outputs/random`.
 - Any other change goes on the command line as an override, and its short name

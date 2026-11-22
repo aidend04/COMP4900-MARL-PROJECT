@@ -14,6 +14,11 @@ only the network class changed and PPO's own two settings (epochs and clip)
 added. Our file sets every option the codebase's mappo.yaml sets, with our
 values, so no MAPPO setting comes from the codebase by default.
 
+The IPPO config completes the two-by-two comparison (A2C or PPO, with an
+independent or a centralised critic). It must differ from MAPPO only in the
+critic, as IA2C does from MAA2C, and from IA2C only in the algorithm, as MAPPO
+does from MAA2C.
+
 The tests need hydra and the codebase (marlbase) installed. They are skipped
 where those are missing, so the rest of the suite runs without them.
 """
@@ -225,7 +230,9 @@ def test_our_mappo_file_sets_every_option_of_the_codebase_mappo():
     assert codebase.keys() - ours.keys() == set()
 
 
-@pytest.mark.parametrize("algorithm", ["heist_ia2c", "heist_maa2c", "heist_mappo"])
+@pytest.mark.parametrize(
+    "algorithm", ["heist_ia2c", "heist_maa2c", "heist_ippo", "heist_mappo"]
+)
 def test_each_config_trains_with_our_settings(algorithm):
     """
     Test that each run picks up our values and not the codebase base's (GRUs
@@ -248,7 +255,13 @@ def test_each_config_trains_with_our_settings(algorithm):
 
 @pytest.mark.parametrize(
     "algorithm",
-    ["heist_ia2c", "heist_maa2c", "heist_maa2c_memoryless", "heist_mappo"],
+    [
+        "heist_ia2c",
+        "heist_maa2c",
+        "heist_maa2c_memoryless",
+        "heist_ippo",
+        "heist_mappo",
+    ],
 )
 def test_each_config_starts_from_the_learning_rate_and_clip_that_won(algorithm):
     """
@@ -262,3 +275,145 @@ def test_each_config_starts_from_the_learning_rate_and_clip_that_won(algorithm):
     assert cfg.lr == 1e-4
     assert cfg.grad_clip == 0.5
     assert isinstance(cfg.grad_clip, float)
+
+
+# --- IPPO ---------------------------------------------------------------------
+
+
+def test_the_composed_ippo_config_differs_from_mappo_only_in_the_critic():
+    """
+    Test that, with the run's name set aside, the composed IPPO and MAPPO
+    configs differ in one key, whether the critic is centralised, as IA2C and
+    MAA2C do. So an IPPO and MAPPO comparison changes only what the critic
+    sees.
+    """
+    ippo = flat_config("heist_ippo")
+    mappo = flat_config("heist_mappo")
+
+    assert ippo.keys() == mappo.keys()
+    differing = {key for key in ippo if ippo[key] != mappo[key]}
+    assert differing == {CRITIC_KEY}
+    assert ippo[CRITIC_KEY] is False
+    assert mappo[CRITIC_KEY] is True
+
+
+def test_a_diff_of_the_ippo_and_mappo_files_shows_only_the_critic_line():
+    """
+    Test that heist_ippo.yaml is heist_mappo.yaml with three lines changed:
+    the codebase base it starts from, the run's name and the critic's
+    centralised line.
+    """
+    changed = changed_lines(
+        ALGORITHMS / "heist_ippo.yaml", ALGORITHMS / "heist_mappo.yaml"
+    )
+
+    assert changed == sorted(
+        [
+            "- ippo",
+            "- mappo",
+            'name: "heist_ippo"',
+            'name: "heist_mappo"',
+            "centralised: False",
+            "centralised: True",
+        ]
+    )
+
+
+def test_the_composed_ippo_config_differs_from_ia2c_only_in_the_algorithm():
+    """
+    Test that, with the run's name set aside, the composed IPPO config matches
+    IA2C's everywhere except the network class, and adds only PPO's epochs and
+    clip, as MAPPO does from MAA2C. So an IA2C and IPPO comparison changes
+    only the update.
+    """
+    ia2c = flat_config("heist_ia2c")
+    ippo = flat_config("heist_ippo")
+
+    assert ippo.keys() - ia2c.keys() == PPO_KEYS
+    assert ia2c.keys() - ippo.keys() == set()
+    differing = {key for key in ia2c if ia2c[key] != ippo[key]}
+    assert differing == {NETWORK_KEY}
+    assert ia2c[NETWORK_KEY] == "ac.model.A2CNetwork"
+    assert ippo[NETWORK_KEY] == "ac.model.PPONetwork"
+    assert ippo["algorithm.num_epochs"] == 4
+    assert ippo["algorithm.ppo_clip"] == 0.2
+
+
+def test_a_diff_of_the_ia2c_and_ippo_files_shows_only_the_ppo_lines():
+    """
+    Test that heist_ippo.yaml is heist_ia2c.yaml with three lines changed
+    (the codebase base, the run's name and the network class) and PPO's two
+    settings added.
+    """
+    changed = changed_lines(
+        ALGORITHMS / "heist_ia2c.yaml", ALGORITHMS / "heist_ippo.yaml"
+    )
+
+    assert changed == sorted(
+        [
+            "- ia2c",
+            "- ippo",
+            'name: "heist_ia2c"',
+            'name: "heist_ippo"',
+            "_target_: ac.model.A2CNetwork",
+            "_target_: ac.model.PPONetwork",
+            "",
+            "num_epochs: 4",
+            "ppo_clip: 0.2",
+        ]
+    )
+
+
+def test_the_codebase_ippo_and_mappo_bases_differ_only_in_the_critic():
+    """
+    Test that the codebase's own ippo.yaml and mappo.yaml, which our configs
+    start from, differ only in the name and the critic, so a value only the
+    base sets can't make the runs differ. (They also differ in one trailing
+    comment on the use_rnn lines, which changes no value.)
+    """
+    ippo = flatten(
+        OmegaConf.to_container(
+            OmegaConf.load(CODEBASE_CONFIGS / "algorithm" / "ippo.yaml")
+        )
+    )
+    mappo = flatten(
+        OmegaConf.to_container(
+            OmegaConf.load(CODEBASE_CONFIGS / "algorithm" / "mappo.yaml")
+        )
+    )
+
+    assert ippo.keys() == mappo.keys()
+    differing = {key for key in ippo if ippo[key] != mappo[key]}
+    assert differing == {"algorithm.name", CRITIC_KEY}
+
+
+def test_our_ippo_file_sets_every_option_of_the_codebase_ippo():
+    """
+    Test that heist_ippo.yaml, read on its own, sets every option the
+    codebase's ippo.yaml sets, so each IPPO value is ours and none falls back
+    to the codebase's default (no GRU, 10 environments, n_steps 5, gamma 0.99,
+    the CPU).
+    """
+    ours = flatten(
+        OmegaConf.to_container(OmegaConf.load(ALGORITHMS / "heist_ippo.yaml"))
+    )
+    codebase = flatten(
+        OmegaConf.to_container(
+            OmegaConf.load(CODEBASE_CONFIGS / "algorithm" / "ippo.yaml")
+        )
+    )
+
+    assert codebase.keys() - ours.keys() == set()
+
+
+def test_ippo_trains_on_the_gpu_with_48_environments():
+    """
+    Test the two values the codebase's ippo.yaml would otherwise set for the
+    whole run: IPPO uses the same 48 parallel environments and the same device
+    as the other three algorithms.
+    """
+    ippo = compose("heist_ippo")
+    mappo = compose("heist_mappo")
+
+    assert ippo.env.parallel_envs == mappo.env.parallel_envs == 48
+    assert ippo.algorithm.model.device == mappo.algorithm.model.device == "cuda"
