@@ -32,6 +32,8 @@ gate.json, checkpoints/.
 import argparse
 import dataclasses
 import json
+import math
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -91,6 +93,11 @@ BOUND_KEYS = ("at_least", "at_most")
 MEAN_PREFIX = "mean_"
 
 ON_CAP_CHOICES = ("continue", "stop")
+
+# What a curriculum or stage name may hold. Each name becomes one folder under
+# OUTPUT_ROOT, so a separator, "..", a drive letter or an absolute path would
+# send runs (and move_aside's renames) outside it.
+NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 # A seed's manifest status.
 STATUS_RUNNING = "running"
@@ -170,8 +177,9 @@ def load_curriculum(path: Path) -> Curriculum:
 
     Raises:
         ValueError: If the file breaks a rule: a missing or unknown top-level
-            key, no stages, a stage without a name or with a key outside
-            STAGE_KEYS, two stages with one name, on_cap not in
+            key, the curriculum's or a stage's name not matching
+            NAME_PATTERN, no stages, a stage without a name or with a key
+            outside STAGE_KEYS, two stages with one name, on_cap not in
             ON_CAP_CHOICES, total_steps, gate_window or a max_steps not above
             0, gate_min_steps below 0, a stage other than the last without
             max_steps (or the last without one while last_stage_gets_rest is
@@ -196,6 +204,7 @@ def load_curriculum(path: Path) -> Curriculum:
         raise ValueError(f"unknown top-level keys: {sorted(unknown)}")
 
     # 2. The plain settings.
+    _check_name(data["name"], "the curriculum's name")
     total_steps = _whole_number(data["total_steps"], "total_steps")
     gate_window = _whole_number(data["gate_window"], "gate_window")
     gate_min_steps = _whole_number(data["gate_min_steps"], "gate_min_steps")
@@ -228,6 +237,7 @@ def load_curriculum(path: Path) -> Curriculum:
         if not isinstance(entry, dict) or "name" not in entry:
             raise ValueError(f"every stage needs a name, got {entry!r}")
         name = entry["name"]
+        _check_name(name, "a stage's name")
 
         unknown = set(entry) - STAGE_KEYS
         if unknown:
@@ -300,9 +310,31 @@ def _whole_number(value: Any, label: str) -> int:
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{label} must be a number, not {value!r}")
+    if not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite number, not {value}")
     if int(value) != value:
         raise ValueError(f"{label} must be a whole number, not {value}")
     return int(value)
+
+
+def _check_name(name: Any, label: str) -> None:
+    """
+    Check a curriculum or stage name: it becomes one folder of every run's
+    path, so it must stay a single, plain folder name.
+
+    Parameters:
+        name: The name as YAML read it.
+        label: Whose name it is, for the error message.
+
+    Raises:
+        ValueError: If name is not a string made only of letters, digits, "_"
+            and "-" (NAME_PATTERN), so ".", "..", "a/b" and "C:" all fail.
+    """
+    if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
+        raise ValueError(
+            f"{label} must be letters, digits, _ and - only (one folder name), "
+            f"not {name!r}"
+        )
 
 
 def _check_overrides(overrides: Any, where: str) -> None:
@@ -351,7 +383,8 @@ def _check_gate(gate: Any, where: str) -> Optional[list[dict[str, Any]]]:
             mapping, has a key other than "metric" and BOUND_KEYS, has no
             metric, has a metric whose last part starts with MEAN_PREFIX (the
             CSV's name), does not have exactly one bound, or has a bound that
-            is not a number. The message names the stage and the metric.
+            is not a finite number (nan never passes, inf always or never
+            does). The message names the stage and the metric.
     """
     if gate is None:
         return None
@@ -399,10 +432,14 @@ def _check_gate(gate: Any, where: str) -> Optional[list[dict[str, Any]]]:
 
         bound = condition[bounds[0]]
         # bool before the number check: isinstance(True, int) is True.
-        if isinstance(bound, bool) or not isinstance(bound, (int, float)):
+        if (
+            isinstance(bound, bool)
+            or not isinstance(bound, (int, float))
+            or not math.isfinite(bound)
+        ):
             raise ValueError(
-                f"{where}: gate metric {metric}: {bounds[0]} must be a number, "
-                f"not {bound!r}"
+                f"{where}: gate metric {metric}: {bounds[0]} must be a finite "
+                f"number, not {bound!r}"
             )
 
         conditions.append({"metric": metric, bounds[0]: float(bound)})

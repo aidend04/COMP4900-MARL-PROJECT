@@ -369,6 +369,23 @@ def test_default_file_commands_are_valid_hydra_overrides():
         (changed_stage(1, overrides=["env.guard=false"]), "second"),
         (changed(common=["env.guard=false"]), "common"),
         (changed_stage(0, name=None), "name"),
+        # Names become folders, so each must be one plain folder name.
+        (changed(name="../other"), "curriculum's name"),
+        (changed(name="/tmp/prod"), "curriculum's name"),
+        (changed(name="C:prod"), "curriculum's name"),
+        (changed(name=""), "curriculum's name"),
+        (changed(name=7), "curriculum's name"),
+        (changed_stage(0, name=".."), "stage's name"),
+        (changed_stage(0, name="."), "stage's name"),
+        (changed_stage(1, name="a/b"), "stage's name"),
+        (changed_stage(1, name="a\\b"), "stage's name"),
+        (changed_stage(1, name=3), "stage's name"),
+        # Non-finite numbers: nan never passes a gate, inf always or never does.
+        (gate_of([{"metric": "heist/win", "at_least": float("nan")}]), "finite"),
+        (gate_of([{"metric": "heist/win", "at_least": float("inf")}]), "finite"),
+        (gate_of([{"metric": "heist/win", "at_most": float("-inf")}]), "finite"),
+        (changed(total_steps=float("inf")), "total_steps"),
+        (changed_stage(0, max_steps=float("nan")), "max_steps"),
     ],
 )
 def test_bad_file_raises(tmp_path, data, match):
