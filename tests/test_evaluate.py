@@ -1282,6 +1282,57 @@ def test_main_checks_every_run_before_playing(make_run, tmp_path, monkeypatch):
     assert not (tmp_path / "maps.csv").exists()
 
 
+def test_main_failed_first_run_leaves_no_old_rows(make_run, tmp_path, monkeypatch):
+    """
+    A rerun whose first checkpoint fails to load still replaces the old CSVs:
+    both hold their header alone, so the old evaluation's rows can't be taken
+    for this command's result.
+    """
+    for name, columns in (
+        ("episodes.csv", ev.COLUMNS),
+        ("maps.csv", ev.SUMMARY_COLUMNS),
+    ):
+        old = [dict.fromkeys(columns, "old")]
+        ev.write_rows(tmp_path / name, old, append=False, columns=columns)
+
+    def broken_model(*args):
+        raise RuntimeError("checkpoint does not fit")
+
+    monkeypatch.setattr(ev, "build_model", broken_model)
+    with pytest.raises(RuntimeError, match="does not fit"):
+        ev.main([str(make_run()), "--episodes", "1"] + outputs(tmp_path))
+    assert read_csv(tmp_path / "episodes.csv") == (list(ev.COLUMNS), [])
+    assert read_csv(tmp_path / "maps.csv") == (list(ev.SUMMARY_COLUMNS), [])
+
+
+def test_main_crash_in_a_later_run_keeps_the_runs_before(
+    make_run, tmp_path, monkeypatch
+):
+    """
+    An episode that raises in the second run leaves the first run's rows,
+    under one header, in both CSVs.
+    """
+    first = make_run(name="a", seed=1)
+    second = make_run(name="b", seed=2)
+    real_evaluate_run = ev.evaluate_run
+
+    def evaluate_run(run, config, *args, **kwargs):
+        if run.seed == 2:
+            raise RuntimeError("episode raised")
+        return real_evaluate_run(run, config, *args, **kwargs)
+
+    monkeypatch.setattr(ev, "evaluate_run", evaluate_run)
+    argv = [str(first), str(second), "--maps", "baseline", "--episodes", "2"]
+    with pytest.raises(RuntimeError, match="episode raised"):
+        ev.main(argv + outputs(tmp_path))
+    header, rows = read_csv(tmp_path / "episodes.csv")
+    assert header == list(ev.COLUMNS)
+    assert [row["seed"] for row in rows] == ["1", "1"]
+    header, summaries = read_csv(tmp_path / "maps.csv")
+    assert header == list(ev.SUMMARY_COLUMNS)
+    assert [s["seed"] for s in summaries] == ["1"]
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(
     not os.environ.get("HEIST_EVAL_DONE_WHEN"),

@@ -852,8 +852,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     Evaluate runs from the command line, into one episode CSV (--out) and one
     summary CSV (--summary).
 
-    Both CSVs are started fresh, and each run's rows are added as soon as that
-    run is done, so a crash keeps the runs before it.
+    Once every run folder has loaded, both CSVs are started fresh (the header
+    alone, replacing any old file), and each run's rows are added as soon as
+    that run is done. A crash therefore keeps the runs before it, and never
+    leaves an old evaluation's rows behind looking like this command's.
 
     Parameters:
         argv: The arguments, without the program name. None reads sys.argv.
@@ -878,14 +880,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # Load every run first, so a typo in the last folder fails before any play.
     runs = [load_run(folder, args.step) for folder in args.runs]
 
-    for index, run in enumerate(runs):
+    # Replace the old files before any play: a checkpoint that fails to load
+    # or an episode that raises must not leave them looking like this result.
+    write_rows(args.out, [], append=False)
+    write_rows(args.summary, [], append=False, columns=SUMMARY_COLUMNS)
+
+    for run in runs:
         rows = evaluate_run(run, config)
-        write_rows(args.out, rows, append=index > 0)
+        write_rows(args.out, rows, append=True)
         write_rows(
-            args.summary,
-            summarize_rows(rows),
-            append=index > 0,
-            columns=SUMMARY_COLUMNS,
+            args.summary, summarize_rows(rows), append=True, columns=SUMMARY_COLUMNS
         )
 
     return 0
