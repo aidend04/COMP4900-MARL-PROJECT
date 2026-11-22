@@ -7,7 +7,7 @@ from typing import Optional
 
 import numpy as np
 
-from heist_env.grid_map import GridMap
+from heist_env.grid_map import GridMap, bfs_distances
 from heist_env.line_of_sight import has_line_of_sight
 from heist_env.tiles import Tile, is_walkable
 
@@ -161,14 +161,17 @@ def is_avoidable(
     Returns:
         True if the painting can be reached without entering the zone.
     """
-    # TODO (Ethan, unavoidable-alarm-share): in order:
-    #   1. Copy the grid (the caller's grid must not change).
-    #   2. Set every zone cell on the copy to Tile.WALL.
-    #   3. bfs_distances(copy, entrance) (import it from heist_env.grid_map,
-    #      next to GridMap).
-    #   4. Return whether the painting's distance is not -1, as a plain bool
-    #      (not np.bool_).
-    raise NotImplementedError
+    grid_copy = grid.copy()
+
+    # make every cell in the alarm's zone a wall in the copy
+    for cell in zone:
+        grid_copy[cell] = Tile.WALL
+
+    # run BFS from entrance so we can see if alarm zone blocks the path to the painting
+    distances = bfs_distances(grid_copy, entrance)
+
+    # return True if the painting is reachable (distance not -1)
+    return distances[painting] != -1
 
 
 class Alarms:
