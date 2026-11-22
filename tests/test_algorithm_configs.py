@@ -244,3 +244,21 @@ def test_each_config_trains_with_our_settings(algorithm):
     for part in (cfg.model.actor, cfg.model.critic):
         assert part.use_rnn is True
         assert part.parameter_sharing is False
+
+
+@pytest.mark.parametrize(
+    "algorithm",
+    ["heist_ia2c", "heist_maa2c", "heist_maa2c_memoryless", "heist_mappo"],
+)
+def test_each_config_starts_from_the_learning_rate_and_clip_that_won(algorithm):
+    """
+    Test that a run with no overrides trains with learning rate 1e-4 and
+    gradient clipping at 0.5, the values every winning run used, and not the
+    codebase's 3e-4 and no clipping. The memoryless ablation gets them from
+    heist_maa2c.yaml, which it starts from.
+    """
+    cfg = compose(algorithm).algorithm
+
+    assert cfg.lr == 1e-4
+    assert cfg.grad_clip == 0.5
+    assert isinstance(cfg.grad_clip, float)

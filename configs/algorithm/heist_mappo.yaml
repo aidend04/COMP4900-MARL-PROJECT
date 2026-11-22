@@ -31,9 +31,14 @@ algorithm:
     device : "cuda"  # a pytorch device ("cpu" or "cuda")
 
   optimizer : "Adam"
-  lr: 3.e-4
+  # Adam's learning rate. Every run that won used 1.e-4; the codebase's own
+  # default is 3.e-4. A starting value until the tuning runs.
+  lr: 1.e-4
 
-  grad_clip: False
+  # The largest gradient norm one update may use; a larger gradient is scaled
+  # down to it. False turns clipping off, which is the codebase's default.
+  # A starting value until the tuning runs.
+  grad_clip: 0.5
 
   n_steps: 16
   gamma: 0.999  # also the env's reward-shaping discount (env.pass_gamma)

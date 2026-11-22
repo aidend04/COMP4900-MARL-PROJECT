@@ -442,7 +442,7 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 ## Open design questions (not decided yet; do not assume an answer in code)
 
 - [ ] Logging: CSV or Weights & Biases
-- [ ] Hyperparameters and the shared tuning budget (the same for both algorithms). The baseline-map runs for 4.3 used entropy coefficient 0.01 and gradient clipping 0.5 as command-line overrides (the configs keep 0.001 and off).
+- [ ] Hyperparameters and the shared tuning budget (the same for both algorithms). The Heist algorithm configs start from learning rate 1e-4 and gradient clipping 0.5, the values every winning run used (the codebase's defaults are 3e-4 and off); both are starting values until tuning. The baseline-map runs for 4.3 also used entropy coefficient 0.01 as a command-line override (the configs keep 0.001).
 - [x] Reward-shaping discount: it is the algorithm's gamma, always. The `shaping_gamma` key is gone and the codebase passes `algorithm.gamma` to the environment (change 10.10). Setting the shaping discount alone to 1.0, as some baseline runs did, is no longer possible.
 - [ ] The install, training and evaluation commands for "How to run and test" and the README
 - [x] Map selection: only the smoke runs use the baseline map (the first one, and the `guard: false` fallback); the 35 runs train on random maps (see Experiments and metrics)
