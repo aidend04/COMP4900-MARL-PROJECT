@@ -1,0 +1,62 @@
+# The evaluation for a run trained with a slower guard than the spec's
+# (configs/curriculum/slow_guard.yaml). It is configs/eval/heist.yaml with one
+# more ablation key, guard_patrol_move_probability, so each map is played with
+# the patrol speed in the run's own config.yaml and not the 0.5 in
+# configs/env/heist.yaml. Give it the last stage's folder, whose config has the
+# final patrol speed:
+#
+#     python -m heist_env.evaluate <run>/9_full --config configs/eval/heist_slow_guard.yaml
+#
+# The Heist evaluation (roadmap step 1.7, change 10.4): which maps a checkpoint
+# plays, how many episodes on each, and their seeds. The map list is config, so
+# a different list, or one map for a quick check, needs no code change.
+#
+#     python -m heist_env.evaluate outputs/curriculum/<name>/<algorithm>/seed1/8_full
+#     python -m heist_env.evaluate <run> --maps baseline --episodes 20
+#
+# Each map's environment is configs/env/heist.yaml with map set to the map's
+# name and the run's own values for ablation_keys below. It is never the run's
+# config.yaml: that holds the last curriculum stage's settings (guard off,
+# guard_sight_radius 0, hall_alarm_cap and so on), not the spec's.
+#
+# Every episode is one row of episodes.csv, and every map one row of maps.csv
+# (see heist_env/evaluate.py).
+
+# Map names, files in heist_env/maps/ without ".txt", played in this order.
+# The 6 evaluation maps (CLAUDE.md, "Evaluation maps"), then the baseline map,
+# which shows what a curriculum checkpoint kept from its first stage. Only the
+# 6 evaluation maps give the primary result.
+maps:
+  - eval_no_alarms
+  - eval_one_alarm_avoidable
+  - eval_one_alarm_unavoidable
+  - eval_one_alarm_unavoidable_large
+  - eval_two_alarms_avoidable
+  - eval_two_alarms_unavoidable
+  - baseline
+
+# Episodes per map, per checkpoint. Fixed: 500 (Configuration values).
+episodes: 500
+
+# Episode i on every map is reset with seed base_seed + i, and the policy's
+# action sampling is seeded with the same number. Every run therefore meets the
+# same guard starts, and the same checkpoint gives the same rows again.
+base_seed: 0
+
+# The env keys an ablation changes. Each is copied from the run's own
+# config.yaml (its env block) onto configs/env/heist.yaml, so a run is played
+# with its own ablation switch and nothing else from its training config. A
+# dotted key names one key inside a block; "rewards" copies the whole block
+# (the single-exit-reward ablation sets most of it to 0). The memoryless
+# ablation is in the algorithm config, which the model is always built from.
+ablation_keys:
+  - no_communication
+  - full_duplex
+  - step_cost
+  - rewards
+  - shaping_scale
+  - guard_patrol_move_probability
+
+# Where the model runs. One episode at a time is a batch of 1, which is faster
+# on the CPU than on the GPU.
+device: cpu
