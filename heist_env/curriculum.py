@@ -1221,6 +1221,8 @@ def run_seed(
 
     # Where the seed starts: None from scratch, else the start_from record.
     start = start_of(manifest, curriculum, start_from, root)
+    if start is not None and not dry_run:
+        write_manifest(manifest_path, manifest)
 
     if start is not None:
         first = [stage.name for stage in curriculum.stages].index(start["stage"])
