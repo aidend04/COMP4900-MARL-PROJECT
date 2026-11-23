@@ -24,6 +24,8 @@ LIMITS: dict[str, Any] = dict(
 GEN_KWARGS: dict[str, Any] = dict(
     LIMITS,
     hall_alarm_cap=None,
+    unavoidable_alarm_share=None,
+    unavoidable_alarm_min_entrance_distance=None,
     max_wall_density=0.2,
     map_generation_attempts=100,
 )

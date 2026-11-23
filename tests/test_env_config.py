@@ -25,6 +25,8 @@ MAP_KEYS = (
 # The config keys generate_map takes, by the same names.
 GENERATOR_KEYS = MAP_KEYS + (
     "hall_alarm_cap",
+    "unavoidable_alarm_share",
+    "unavoidable_alarm_min_entrance_distance",
     "max_wall_density",
     "map_generation_attempts",
 )
@@ -60,6 +62,8 @@ def test_config_has_every_environment_key(config):
         "painting_min_distance",
         "n_max_hall_alarms",
         "hall_alarm_cap",
+        "unavoidable_alarm_share",
+        "unavoidable_alarm_min_entrance_distance",
         "max_wall_density",
         "map_generation_attempts",
         "alarm_radius_small",

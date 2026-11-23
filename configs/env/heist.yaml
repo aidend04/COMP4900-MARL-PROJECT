@@ -92,6 +92,18 @@ n_max_hall_alarms: 2
 # Tunable: null, or 0 to n_max_hall_alarms. null for every final run.
 hall_alarm_cap: null
 
+# The chance a random training map must have an unavoidable hall alarm (every
+# entrance-to-painting path enters its zone). Needs at least 1 hall alarm
+# allowed. Map files ignore it.
+# Tunable: null, or 0 to 1. For curriculum stages; null for every final run.
+unavoidable_alarm_share: null
+
+# The fewest BFS steps from the entrance to that alarm's zone. null places
+# hall alarms at random and redraws until one is unavoidable, which mostly
+# puts it next to the entrance. Needs a share above 0. Map files ignore it.
+# Tunable: null, or 1 or more. For curriculum stages; null for every final run.
+unavoidable_alarm_min_entrance_distance: null
+
 # --- Alarms --------------------------------------------------------------------
 
 # Zone radius r: a zone is the (2r+1) x (2r+1) square around the alarm, cut by

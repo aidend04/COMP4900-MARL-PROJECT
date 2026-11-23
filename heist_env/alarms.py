@@ -7,7 +7,7 @@ from typing import Optional
 
 import numpy as np
 
-from heist_env.grid_map import GridMap
+from heist_env.grid_map import GridMap, bfs_distances
 from heist_env.line_of_sight import has_line_of_sight
 from heist_env.tiles import Tile, is_walkable
 
@@ -136,6 +136,42 @@ def check_zones_disjoint(zones: Sequence[frozenset[tuple[int, int]]]) -> None:
     for zone_a, zone_b in combinations(zones, 2):
         if zone_a & zone_b:
             raise ValueError("Alarm zones overlap.")
+
+
+def is_avoidable(
+    grid: np.ndarray,
+    entrance: tuple[int, int],
+    painting: tuple[int, int],
+    zone: frozenset[tuple[int, int]],
+) -> bool:
+    """
+    Return whether some path from the entrance to the painting never enters an
+    alarm's zone, CLAUDE.md's meaning of "avoidable".
+
+    Only hall alarms are asked about: the painting's own alarm is centred on
+    the painting, so it is never avoidable. The entrance is never in a zone
+    and zones never overlap, so the painting is never in a hall alarm's zone.
+
+    Parameters:
+        grid: 2D array of Tile values (the unpadded map). Not changed.
+        entrance: (row, col) of the entrance.
+        painting: (row, col) of the painting.
+        zone: The cells of the alarm's zone, from alarm_zone.
+
+    Returns:
+        True if the painting can be reached without entering the zone.
+    """
+    grid_copy = grid.copy()
+
+    # make every cell in the alarm's zone a wall in the copy
+    for cell in zone:
+        grid_copy[cell] = Tile.WALL
+
+    # run BFS from entrance so we can see if alarm zone blocks the path to the painting
+    distances = bfs_distances(grid_copy, entrance)
+
+    # return True if the painting is reachable (distance not -1)
+    return bool(distances[painting] != -1)
 
 
 class Alarms:

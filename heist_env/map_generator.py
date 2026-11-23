@@ -4,7 +4,12 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from heist_env.alarms import alarm_radius, alarm_zone, check_zones_disjoint
+from heist_env.alarms import (
+    alarm_radius,
+    alarm_zone,
+    check_zones_disjoint,
+    is_avoidable,
+)
 from heist_env.grid_map import (
     GridMap,
     all_walkable_reachable,
@@ -175,6 +180,8 @@ def _place_hall_alarms(
     radius: int,
     n_max_hall_alarms: int,
     hall_alarm_cap: Optional[int],
+    min_hall_alarms: int = 0,
+    placed_alarms: Sequence[tuple[int, int]] = (),
 ) -> None:
     """
     Put 0 to n_max_hall_alarms hall alarms on random reachable floor cells, in
@@ -195,16 +202,25 @@ def _place_hall_alarms(
         n_max_hall_alarms: Most hall alarms on a map.
         hall_alarm_cap: A lower limit on hall alarms for this run, or None for
             n_max_hall_alarms. generate_map has already checked its range.
+        min_hall_alarms: The fewest hall alarms to draw, 0 or 1. 1 when the
+            map must have an unavoidable hall alarm, so no attempt is spent
+            on a map with none. The candidates can still run out first.
+        placed_alarms: Hall alarms already on the grid (the unavoidable one
+            _place_unavoidable_alarm put there). They count toward the number
+            drawn, and every new zone must be disjoint from theirs too.
     """
     # One draw whether or not there is a cap, so with no cap a seed gives the
     # same map it gave before the cap existed.
     most_alarms = n_max_hall_alarms if hall_alarm_cap is None else hall_alarm_cap
-    num_alarms = rng.integers(0, most_alarms + 1)
+    num_alarms = rng.integers(min_hall_alarms, most_alarms + 1)
     alarm_candidates = np.argwhere((grid == Tile.FLOOR) & (from_entrance >= 0))
 
     # An ALARM cell is walkable and not a wall, so placing an alarm never
     # changes the zones already placed
     zones = [alarm_zone(grid, painting, radius)]
+
+    for alarm in placed_alarms:
+        zones.append(alarm_zone(grid, alarm, radius))
 
     for index in rng.permutation(len(alarm_candidates)):
         # The painting's zone is zones[0], so stop at num_alarms + 1 zones
@@ -221,6 +237,134 @@ def _place_hall_alarms(
 
         grid[alarm] = Tile.ALARM
         zones.append(zone)
+
+
+def _unavoidable_alarm_cells(
+    grid: np.ndarray,
+    entrance: tuple[int, int],
+    painting: tuple[int, int],
+    from_entrance: np.ndarray,
+    radius: int,
+    min_entrance_distance: int,
+) -> list[tuple[int, int]]:
+    """
+    Return every cell where a hall alarm would be unavoidable and set back
+    from the entrance: a reachable floor cell whose zone every path from the
+    entrance to the painting enters, whose zone does not share a cell with the
+    painting's, and whose nearest zone cell is at least min_entrance_distance
+    BFS steps from the entrance.
+
+    Parameters:
+        grid: 2D array of Tile values, with the entrance and painting placed
+            and no hall alarms yet. Not changed.
+        entrance: (row, col) of the entrance.
+        painting: (row, col) of the painting.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
+        radius: The zone radius r, from alarm_radius.
+        min_entrance_distance: The fewest BFS steps from the entrance to any
+            cell of the zone.
+
+    Returns:
+        The cells as (row, col), in row-major order, so the generator's rng
+        alone decides which one is picked. Empty if there are none.
+    """
+
+    painting_zone = alarm_zone(grid, painting, radius)
+
+    # Get candidate cells that are reachable floor cells
+    candidate_cells = np.argwhere((grid == Tile.FLOOR) & (from_entrance >= 0))
+    candidate_cells = [tuple(map(int, cell)) for cell in candidate_cells]
+
+    # For each cell build its zone with alarm_zone(grid, cell, radius)
+    unavoidable_cells = []
+    for cell in candidate_cells:
+        zone = alarm_zone(grid, cell, radius)
+
+        # Skip if the zone's nearest cell is too close
+        if min(from_entrance[cell] for cell in zone) < min_entrance_distance:
+            continue
+
+        # Skip if the painting's alarm and this one overlap
+        try:
+            check_zones_disjoint([painting_zone, zone])
+        except ValueError:
+            continue
+
+        # Skip if the alarm is avoidable
+        if is_avoidable(grid, entrance, painting, zone):
+            continue
+
+        # Keep the cell if it passes all checks
+        unavoidable_cells.append(cell)
+
+    return unavoidable_cells
+
+
+def _place_unavoidable_alarm(
+    rng: np.random.Generator,
+    grid: np.ndarray,
+    entrance: tuple[int, int],
+    painting: tuple[int, int],
+    from_entrance: np.ndarray,
+    radius: int,
+    min_entrance_distance: int,
+) -> Optional[tuple[int, int]]:
+    """
+    Put one unavoidable hall alarm on a random cell from
+    _unavoidable_alarm_cells, in place.
+
+    Parameters:
+        rng: The generator's random number generator.
+        grid: 2D array of Tile values, changed in place.
+        entrance: (row, col) of the entrance.
+        painting: (row, col) of the painting.
+        from_entrance: BFS distances from the entrance, or -1 if unreachable.
+        radius: The zone radius r, from alarm_radius.
+        min_entrance_distance: The fewest BFS steps from the entrance to any
+            cell of the zone.
+
+    Returns:
+        (row, col) of the alarm, or None if no cell qualifies (the layout must
+        be redrawn).
+    """
+    cells = _unavoidable_alarm_cells(
+        grid,
+        entrance,
+        painting,
+        from_entrance,
+        radius,
+        min_entrance_distance,
+    )
+
+    if not cells:
+        return None
+
+    choice = rng.integers(0, len(cells))
+    alarm = cells[choice]
+
+    grid[alarm] = Tile.ALARM
+
+    return alarm
+
+
+def _has_unavoidable_hall_alarm(grid_map: GridMap, radius: int) -> bool:
+    """
+    Return whether at least one hall alarm on a map is unavoidable: no path
+    from the entrance to the painting stays out of its zone. The painting's
+    own alarm does not count.
+
+    Parameters:
+        grid_map: A map that passed _validate_map.
+        radius: The zone radius r, from alarm_radius.
+
+    Returns:
+        True if some hall alarm is unavoidable.
+    """
+    for alarm in grid_map.alarms[1:]:
+        zone = alarm_zone(grid_map.grid, alarm, radius)
+        if not is_avoidable(grid_map.grid, grid_map.entrance, grid_map.painting, zone):
+            return True
+    return False
 
 
 def _validate_map(
@@ -276,6 +420,8 @@ def generate_map(
     max_map_size: Sequence[int],
     n_max_hall_alarms: int,
     hall_alarm_cap: Optional[int],
+    unavoidable_alarm_share: Optional[float],
+    unavoidable_alarm_min_entrance_distance: Optional[int],
     guard_spawn_min_distance: int,
     alarm_radius_small: int,
     alarm_radius_large: int,
@@ -310,6 +456,14 @@ def generate_map(
             to train with fewer hall alarms while n_max_hall_alarms, which
             sets the length of the critics' true state, stays the same, so a
             checkpoint from that stage still loads in the next one.
+        unavoidable_alarm_share: The chance, from 0 to 1, that the map must
+            have at least one unavoidable hall alarm, or None for no
+            requirement. One coin per call decides it, and attempts are
+            redrawn until the map has one. For curriculum stages; with None
+            every seed gives the same map as before the key existed.
+        unavoidable_alarm_min_entrance_distance: The fewest BFS steps from
+            the entrance to the required unavoidable alarm's zone, or None to
+            place hall alarms at random until one is unavoidable.
         guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
             to a cell the guard can spawn on.
         alarm_radius_small: Zone radius when both sides are alarm_radius_max_side
@@ -323,8 +477,13 @@ def generate_map(
         A GridMap with guard_start None, so the guard spawns at random.
 
     Raises:
-        ValueError: If max_wall_density is not in [0, 1), or hall_alarm_cap
-            is not None and not from 0 to n_max_hall_alarms.
+        ValueError: If max_wall_density is not in [0, 1), hall_alarm_cap
+            is not None and not from 0 to n_max_hall_alarms, or
+            unavoidable_alarm_share is not None and not from 0 to 1, or above
+            0 while no hall alarm is allowed (cap 0 or n_max_hall_alarms 0),
+            or unavoidable_alarm_min_entrance_distance is not None and not an
+            int of 1 or more, or is set while unavoidable_alarm_share is None
+            or 0.
         RuntimeError: If no valid map was found in map_generation_attempts tries.
     """
     # A share of 1 or more would wall in the whole interior
@@ -339,8 +498,51 @@ def generate_map(
             f"({n_max_hall_alarms}), got {hall_alarm_cap}"
         )
 
+    if unavoidable_alarm_share is not None and not (0 <= unavoidable_alarm_share <= 1):
+        raise ValueError(
+            f"unavoidable_alarm_share must be None or from 0 to 1, got "
+            f"{unavoidable_alarm_share}"
+        )
+
+    # No map could have an unavoidable hall alarm with none allowed, so the
+    # generator would only run out of attempts
+    most_hall_alarms = n_max_hall_alarms if hall_alarm_cap is None else hall_alarm_cap
+    if unavoidable_alarm_share and most_hall_alarms == 0:
+        raise ValueError(
+            f"unavoidable_alarm_share must be 0 or None when no hall alarm is "
+            f"allowed (hall_alarm_cap or n_max_hall_alarms is 0), got "
+            f"{unavoidable_alarm_share}"
+        )
+
+    min_distance = unavoidable_alarm_min_entrance_distance
+    if min_distance is not None:
+        # bool is an int in Python, but True here is a mistake, not 1
+        if isinstance(min_distance, bool) or not isinstance(min_distance, int):
+            raise ValueError(
+                f"unavoidable_alarm_min_entrance_distance must be None or an "
+                f"int, got {min_distance!r}"
+            )
+        if min_distance < 1:
+            raise ValueError(
+                f"unavoidable_alarm_min_entrance_distance must be None or 1 or "
+                f"more, got {min_distance}"
+            )
+        # With no share, no map needs an unavoidable alarm and the key would
+        # do nothing: a stage that sets it has forgotten the share
+        if not unavoidable_alarm_share:
+            raise ValueError(
+                f"unavoidable_alarm_min_entrance_distance needs "
+                f"unavoidable_alarm_share above 0, got {unavoidable_alarm_share}"
+            )
+
     # One rng for every attempt, so the seed alone decides the map
     rng = np.random.default_rng(seed)
+
+    # With the share at None, draw nothing, so every seed gives the same map
+    need_unavoidable = False
+    if unavoidable_alarm_share is not None:
+        need_unavoidable = bool(rng.random() < unavoidable_alarm_share)
+    min_hall_alarms = 1 if need_unavoidable else 0
 
     for _ in range(map_generation_attempts):
         # Draw a random size and build a walled grid with random interior walls
@@ -368,6 +570,21 @@ def generate_map(
             large=alarm_radius_large,
             max_side=alarm_radius_max_side,
         )
+
+        unavoidable_alarm = None
+        if need_unavoidable and min_distance is not None:
+            unavoidable_alarm = _place_unavoidable_alarm(
+                rng,
+                grid,
+                entrance,
+                painting,
+                from_entrance,
+                radius,
+                min_entrance_distance=min_distance,
+            )
+            if unavoidable_alarm is None:
+                continue  # No valid unavoidable alarm found, try again
+
         _place_hall_alarms(
             rng,
             grid,
@@ -376,10 +593,14 @@ def generate_map(
             radius,
             n_max_hall_alarms,
             hall_alarm_cap,
+            min_hall_alarms=min_hall_alarms,
+            placed_alarms=(
+                [unavoidable_alarm] if unavoidable_alarm is not None else []
+            ),
         )
 
         try:
-            return _validate_map(
+            potential_map = _validate_map(
                 grid,
                 painting_min_distance=painting_min_distance,
                 min_map_size=min_map_size,
@@ -392,6 +613,11 @@ def generate_map(
             )
         except ValueError:
             continue  # Invalid map, try again
+
+        if need_unavoidable and not _has_unavoidable_hall_alarm(potential_map, radius):
+            continue  # Map has no unavoidable hall alarm, try again
+
+        return potential_map
 
     raise RuntimeError(
         f"Failed to generate a valid map after "
