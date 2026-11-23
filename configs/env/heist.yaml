@@ -92,34 +92,16 @@ n_max_hall_alarms: 2
 # Tunable: null, or 0 to n_max_hall_alarms. null for every final run.
 hall_alarm_cap: null
 
-# The chance that a random training map must have at least one unavoidable
-# hall alarm: one whose zone every path from the entrance to the painting
-# enters. One coin per map decides it, and the generator redraws until the map
-# has one. Only about 16% of random maps have one by chance, and only an
-# unavoidable alarm teaches the hacker to hold. null draws no coin, so every
-# seed gives the same map as before this key. 0 still draws the coin, so it
-# requires nothing but gives different maps from null. A share above 0 needs
-# at least 1 hall alarm allowed (hall_alarm_cap and n_max_hall_alarms both
-# above 0). Map files ignore it, and it changes no observation or true-state
-# size. A map that needs one takes about four to six draws; at 100 attempts
-# none of 6,000 maps at share 1.0 failed (no cap and cap 1), so
-# map_generation_attempts 1000 is only a safety margin.
+# The chance a random training map must have an unavoidable hall alarm (every
+# entrance-to-painting path enters its zone). Needs at least 1 hall alarm
+# allowed. Map files ignore it.
 # Tunable: null, or 0 to 1. For curriculum stages; null for every final run.
 unavoidable_alarm_share: null
 
-# Where a map that needs an unavoidable hall alarm (unavoidable_alarm_share)
-# gets it. null keeps the share's own way: hall alarms are placed at random
-# and the map is redrawn until one is unavoidable, which puts 87% of them on
-# the cell next to the entrance. A number places that alarm on purpose: the
-# generator scans every reachable floor cell and picks, with the map's rng, one
-# whose zone is unavoidable and whose nearest zone cell is at least this many
-# BFS steps from the entrance, as on the evaluation maps (3 to 8 steps in). A
-# layout with no such cell is redrawn. Any other hall alarms are still placed
-# at random, disjoint from it, within the cap. Setting it needs a share above
-# 0. A map that does not need an unavoidable alarm is the same as with null,
-# and map files ignore it. It changes no observation or true-state size.
-# Tunable: null, or an int of 1 or more. For curriculum stages; null for every
-# final run.
+# The fewest BFS steps from the entrance to that alarm's zone. null places
+# hall alarms at random and redraws until one is unavoidable, which mostly
+# puts it next to the entrance. Needs a share above 0. Map files ignore it.
+# Tunable: null, or 1 or more. For curriculum stages; null for every final run.
 unavoidable_alarm_min_entrance_distance: null
 
 # --- Alarms --------------------------------------------------------------------

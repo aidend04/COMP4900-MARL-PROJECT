@@ -124,9 +124,8 @@ class HeistEnv(gym.Env):
         # None. Only generate_map reads it; map files ignore it.
         self.unavoidable_alarm_share = unavoidable_alarm_share
 
-        # The fewest BFS steps from the entrance to the zone of the
-        # unavoidable hall alarm the share asks for, or None for a random
-        # one. Only generate_map reads it; map files ignore it.
+        # How far in the share's unavoidable alarm must be, or None. Only
+        # generate_map reads it.
         self.unavoidable_alarm_min_entrance_distance = (
             unavoidable_alarm_min_entrance_distance
         )

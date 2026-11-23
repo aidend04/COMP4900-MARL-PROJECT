@@ -281,7 +281,7 @@ def _unavoidable_alarm_cells(
         zone = alarm_zone(grid, cell, radius)
 
         # Skip if the zone's nearest cell is too close
-        if min(from_entrance[zone]) < min_entrance_distance:
+        if min(from_entrance[cell] for cell in zone) < min_entrance_distance:
             continue
 
         # Skip if the painting's alarm and this one overlap
@@ -461,13 +461,9 @@ def generate_map(
             requirement. One coin per call decides it, and attempts are
             redrawn until the map has one. For curriculum stages; with None
             every seed gives the same map as before the key existed.
-        unavoidable_alarm_min_entrance_distance: Where a map that needs an
-            unavoidable hall alarm gets it, or None to keep placing hall
-            alarms at random and redrawing until one is unavoidable. A
-            number, 1 or more, places it on purpose on a random cell whose
-            zone is unavoidable and whose nearest cell is at least that many
-            BFS steps from the entrance, and redraws a layout with no such
-            cell. A map that does not need one is the same as with None.
+        unavoidable_alarm_min_entrance_distance: The fewest BFS steps from
+            the entrance to the required unavoidable alarm's zone, or None to
+            place hall alarms at random until one is unavoidable.
         guard_spawn_min_distance: D_min, the fewest BFS steps from the entrance
             to a cell the guard can spawn on.
         alarm_radius_small: Zone radius when both sides are alarm_radius_max_side
@@ -576,11 +572,7 @@ def generate_map(
         )
 
         unavoidable_alarm = None
-        if (
-            need_unavoidable
-            and min_distance is not None
-            and unavoidable_alarm_min_entrance_distance is not None
-        ):
+        if need_unavoidable and min_distance is not None:
             unavoidable_alarm = _place_unavoidable_alarm(
                 rng,
                 grid,
@@ -588,7 +580,7 @@ def generate_map(
                 painting,
                 from_entrance,
                 radius,
-                min_entrance_distance=unavoidable_alarm_min_entrance_distance,
+                min_entrance_distance=min_distance,
             )
             if unavoidable_alarm is None:
                 continue  # No valid unavoidable alarm found, try again
@@ -603,9 +595,7 @@ def generate_map(
             hall_alarm_cap,
             min_hall_alarms=min_hall_alarms,
             placed_alarms=(
-                [unavoidable_alarm]
-                if need_unavoidable and min_distance is not None
-                else []
+                [unavoidable_alarm] if unavoidable_alarm is not None else []
             ),
         )
 
