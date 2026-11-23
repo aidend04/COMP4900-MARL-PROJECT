@@ -197,6 +197,14 @@ first, then run them:
 - A rerun skips the stages the manifest holds, so a stopped curriculum carries
   on where it ended. The rerun refuses to start if the file has changed since
   the seed started: give the curriculum a new `name` instead.
+- `--start-from <checkpoint> --start-stage <stage>` starts one seed at that
+  stage from a checkpoint another run saved, skipping the stages before it.
+  The steps the checkpoint already trained for count against `total_steps`:
+  read from that run's `manifest.json` when the checkpoint came from a
+  curriculum, otherwise from the `model_s<step>.pt` name. Give it with
+  `--seeds` and one seed. Later reruns of that seed need neither flag.
+- `last_stage_min_steps` in the file is the fewest steps the last stage may
+  be left with; a file whose earlier stages leave less is refused.
 
 ## Evaluation run
 
