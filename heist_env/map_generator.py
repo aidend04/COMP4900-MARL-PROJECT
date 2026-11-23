@@ -219,14 +219,8 @@ def _place_hall_alarms(
     # changes the zones already placed
     zones = [alarm_zone(grid, painting, radius)]
 
-    # TODO (Ethan, unavoidable-alarm chokepoint): add the zone of each cell in
-    # placed_alarms to zones, after the painting's. Nothing else changes: the
-    # loop below already stops once there are num_alarms + 1 zones, so a placed
-    # alarm counts toward num_alarms, and the placed cell is ALARM, not FLOOR,
-    # so alarm_candidates (built above) already leaves it out. With
-    # placed_alarms empty the function must draw exactly what it drew before,
-    # or every seed's map changes. (No NotImplementedError here: every random
-    # map goes through this function, and the old tests must keep passing.)
+    for alarm in placed_alarms:
+        zones.append(alarm_zone(grid, alarm, radius))
 
     for index in rng.permutation(len(alarm_candidates)):
         # The painting's zone is zones[0], so stop at num_alarms + 1 zones
@@ -274,21 +268,36 @@ def _unavoidable_alarm_cells(
         The cells as (row, col), in row-major order, so the generator's rng
         alone decides which one is picked. Empty if there are none.
     """
-    # TODO (Ethan, unavoidable-alarm chokepoint):
-    # 1. Work out the painting's zone once, with alarm_zone.
-    # 2. Take the candidate cells the same way _place_hall_alarms does:
-    #    np.argwhere((grid == Tile.FLOOR) & (from_entrance >= 0)). argwhere is
-    #    already row-major. Turn each into a tuple of plain ints.
-    # 3. For each cell, build its zone with alarm_zone(grid, cell, radius).
-    # 4. Skip it if the zone's nearest cell is too close: the smallest
-    #    from_entrance over the zone's cells is below min_entrance_distance.
-    #    Every zone cell is walkable and so reachable, so no -1 can appear.
-    #    Do this check first: it is a few lookups, and is_avoidable runs a BFS.
-    # 5. Skip it if check_zones_disjoint([painting_zone, zone]) raises
-    #    ValueError, so the painting's alarm and this one never overlap.
-    # 6. Skip it if is_avoidable(grid, entrance, painting, zone) is True.
-    # 7. Keep the rest, in order, and return them.
-    raise NotImplementedError
+
+    painting_zone = alarm_zone(grid, painting, radius)
+
+    # Get candidate cells that are reachable floor cells
+    candidate_cells = np.argwhere((grid == Tile.FLOOR) & (from_entrance >= 0))
+    candidate_cells = [tuple(map(int, cell)) for cell in candidate_cells]
+
+    # For each cell build its zone with alarm_zone(grid, cell, radius)
+    unavoidable_cells = []
+    for cell in candidate_cells:
+        zone = alarm_zone(grid, cell, radius)
+
+        # Skip if the zone's nearest cell is too close
+        if min(from_entrance[zone]) < min_entrance_distance:
+            continue
+
+        # Skip if the painting's alarm and this one overlap
+        try:
+            check_zones_disjoint([painting_zone, zone])
+        except ValueError:
+            continue
+
+        # Skip if the alarm is avoidable
+        if is_avoidable(grid, entrance, painting, zone):
+            continue
+
+        # Keep the cell if it passes all checks
+        unavoidable_cells.append(cell)
+
+    return unavoidable_cells
 
 
 def _place_unavoidable_alarm(
@@ -318,13 +327,24 @@ def _place_unavoidable_alarm(
         (row, col) of the alarm, or None if no cell qualifies (the layout must
         be redrawn).
     """
-    # TODO (Ethan, unavoidable-alarm chokepoint):
-    # 1. Get the cells from _unavoidable_alarm_cells.
-    # 2. If there are none, return None without drawing from rng.
-    # 3. Pick one with a single rng.integers(0, len(cells)) draw (the high end
-    #    is excluded), as _place_painting does.
-    # 4. Set that cell to Tile.ALARM and return it.
-    raise NotImplementedError
+    cells = _unavoidable_alarm_cells(
+        grid,
+        entrance,
+        painting,
+        from_entrance,
+        radius,
+        min_entrance_distance,
+    )
+
+    if not cells:
+        return None
+
+    choice = rng.integers(0, len(cells))
+    alarm = cells[choice]
+
+    grid[alarm] = Tile.ALARM
+
+    return alarm
 
 
 def _has_unavoidable_hall_alarm(grid_map: GridMap, radius: int) -> bool:
@@ -554,15 +574,25 @@ def generate_map(
             large=alarm_radius_large,
             max_side=alarm_radius_max_side,
         )
-        # TODO (Ethan, unavoidable-alarm chokepoint): when need_unavoidable
-        # and min_distance is not None, call _place_unavoidable_alarm here. If
-        # it returns None, continue (redraw the layout). Otherwise pass
-        # [that alarm] as placed_alarms below, so the other hall alarms are
-        # disjoint from it and it counts toward the number drawn. In every
-        # other case place nothing extra and draw nothing extra from rng, so
-        # those maps stay the same as before. Keep the
-        # _has_unavoidable_hall_alarm check below as it is: it costs one BFS
-        # per hall alarm and would catch a mistake here.
+
+        unavoidable_alarm = None
+        if (
+            need_unavoidable
+            and min_distance is not None
+            and unavoidable_alarm_min_entrance_distance is not None
+        ):
+            unavoidable_alarm = _place_unavoidable_alarm(
+                rng,
+                grid,
+                entrance,
+                painting,
+                from_entrance,
+                radius,
+                min_entrance_distance=unavoidable_alarm_min_entrance_distance,
+            )
+            if unavoidable_alarm is None:
+                continue  # No valid unavoidable alarm found, try again
+
         _place_hall_alarms(
             rng,
             grid,
@@ -572,6 +602,11 @@ def generate_map(
             n_max_hall_alarms,
             hall_alarm_cap,
             min_hall_alarms=min_hall_alarms,
+            placed_alarms=(
+                [unavoidable_alarm]
+                if need_unavoidable and min_distance is not None
+                else []
+            ),
         )
 
         try:
