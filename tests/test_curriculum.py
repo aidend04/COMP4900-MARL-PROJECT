@@ -1503,6 +1503,47 @@ def test_rerun_after_a_failed_stage_resumes_after_the_start(tmp_path):
     assert (tmp_path / seed / "3_c_incomplete1").is_dir()
 
 
+def test_rerun_after_the_start_stage_fails_resumes_at_the_start(tmp_path):
+    """
+    Started at the middle stage, with that very stage failing: the start
+    record is already on disk, so the rerun without the flags runs the middle
+    stage again from the start checkpoint, not the first stage from scratch.
+    """
+    curriculum = cur.load_curriculum(write_curriculum(tmp_path, THREE_STAGE))
+    checkpoint = other_checkpoint(tmp_path, steps=1_000_000)
+    start = cur.StartFrom(checkpoint, "b")
+    seed = "outputs/curriculum/three_stage_test/heist_maa2c/seed7"
+    with pytest.raises(subprocess.CalledProcessError):
+        cur.run_seed(
+            curriculum,
+            ALGORITHM,
+            7,
+            root=tmp_path,
+            runner=FakeRunner(tmp_path, fail={"2_b"}),
+            out=lambda line: None,
+            start_from=start,
+        )
+
+    # The record reached the disk before the stage ran.
+    saved = cur.load_manifest(manifest_path(tmp_path, curriculum))
+    assert saved is not None
+    assert saved["start_from"]["stage"] == "b"
+    assert saved["start_from"]["checkpoint"] == checkpoint.resolve().as_posix()
+    assert saved["start_from"]["steps_used"] == 1_000_000
+    assert saved["stages"] == []
+
+    lines = []
+    runner = FakeRunner(tmp_path)
+    manifest = cur.run_seed(
+        curriculum, ALGORITHM, 7, root=tmp_path, runner=runner, out=lines.append
+    )
+    assert lines[0].startswith("# seed 7: starting at stage 2_b from ")
+    assert runner.load_paths()[0] == checkpoint.resolve().as_posix()
+    assert overrides_of(runner.commands[0])["hydra.run.dir"] == f"{seed}/2_b"
+    assert [entry["stage"] for entry in manifest["stages"]] == ["b", "c"]
+    assert (tmp_path / seed / "2_b_incomplete1").is_dir()
+
+
 def test_another_start_for_a_started_seed_raises(two_stage, tmp_path):
     """
     A start naming another stage or another checkpoint than the manifest's
