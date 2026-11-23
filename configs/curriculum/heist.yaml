@@ -23,6 +23,7 @@ on_cap: continue         # continue: move on at the cap; stop: end the run there
 gate_window: 1.0e+6      # environment steps a gate is averaged over (stop_when.window)
 gate_min_steps: 1.0e+6   # no stage stops before this many steps (stop_when.min_steps)
 last_stage_gets_rest: true
+last_stage_min_steps: 5.0e+6   # the least the last stage gets with every earlier stage at its cap
 
 common:                  # applied to every stage; an ablation adds its one line here
   env.rewards.alarm_triggered: -0.125

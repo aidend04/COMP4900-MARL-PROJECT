@@ -20,6 +20,12 @@ Run it from the repo root:
 seed's manifest already holds, so a crashed or stopped curriculum carries on
 where it ended.
 
+To start one seed at a later stage from a checkpoint, from an earlier
+curriculum, another run or the other PC (the stages before it are not run):
+
+    python -m heist_env.curriculum --algorithm heist_mappo --seeds 1 \
+        --start-from <path>/checkpoints/model_s20000000.pt --start-stage hold
+
 Folders, relative to the repo root:
 
     outputs/curriculum/<name>/<algorithm>/seed<seed>/manifest.json
@@ -36,6 +42,7 @@ import math
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +64,12 @@ OUTPUT_ROOT = Path("outputs") / "curriculum"
 MANIFEST_NAME = "manifest.json"
 GATE_NAME = "gate.json"
 
+# How often write_manifest tries to put the new manifest in place, and the
+# seconds between tries, while Windows refuses it (another program has the
+# file open).
+MANIFEST_REPLACE_TRIES = 10
+MANIFEST_REPLACE_WAIT = 0.5
+
 # The keys a curriculum file and each of its stages may hold. A typo such as
 # "gates" would otherwise be dropped without a word.
 TOP_LEVEL_KEYS = {
@@ -67,6 +80,7 @@ TOP_LEVEL_KEYS = {
     "gate_window",
     "gate_min_steps",
     "last_stage_gets_rest",
+    "last_stage_min_steps",
     "common",
     "stages",
 }
@@ -99,11 +113,25 @@ ON_CAP_CHOICES = ("continue", "stop")
 # send runs (and move_aside's renames) outside it.
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
+# A string made only of these characters goes into an override unquoted
+# (_format_string). Hydra takes more unquoted, but these are the ones the
+# driver's own values use (names, "heist/win", posix paths with a drive
+# letter), so every command without an odd path stays as it was.
+UNQUOTED_PATTERN = re.compile(r"[A-Za-z0-9_./:-]+")
+
 # A seed's manifest status.
 STATUS_RUNNING = "running"
 STATUS_DONE = "done"  # every stage ran
 STATUS_STOPPED_AT_CAP = "stopped_at_cap"  # on_cap: stop, and a gate failed
 STATUS_BUDGET_SPENT = "budget_spent"  # no steps left for the next stage
+
+# Where prior_steps found the steps a start-from checkpoint already trained.
+SOURCE_MANIFEST = "manifest"  # its seed's manifest.json, plus its file name
+SOURCE_CHECKPOINT_NAME = "checkpoint name"  # its file name alone
+
+# A checkpoint's file name: finish_run (codebase ac/train.py) saves
+# checkpoints/model_s<step>.pt, step being the run's own environment steps.
+CHECKPOINT_NAME_PATTERN = re.compile(r"model_s(\d+)\.pt")
 
 # What --dry-run puts in load_path for a stage that has not run yet.
 DRY_RUN_CHECKPOINT = "<checkpoint:{folder}>"
@@ -134,6 +162,24 @@ class Stage:
 
 
 @dataclass(frozen=True)
+class StartFrom:
+    """
+    Where a seed starts when it does not start at stage 1 from scratch: a
+    checkpoint to load into the named stage (--start-from, --start-stage).
+
+    Attributes:
+        checkpoint: The checkpoint file (model_s<step>.pt), relative to the
+            folder the driver runs in, or absolute. It may come from another
+            curriculum, another run or another PC.
+        stage: The name of the first stage to run. The stages before it are
+            not run.
+    """
+
+    checkpoint: Path
+    stage: str
+
+
+@dataclass(frozen=True)
 class Curriculum:
     """
     The whole curriculum file.
@@ -150,6 +196,9 @@ class Curriculum:
             (stop_when.min_steps).
         last_stage_gets_rest: Whether the last stage's cap is the whole
             budget left (its max_steps, if any, is ignored).
+        last_stage_min_steps: The least the last stage gets even when every
+            earlier stage trains to its cap; the file is refused otherwise
+            (_check_last_stage_budget).
         common: Hydra override key -> value for every stage.
         stages: The stages, in order. At least one.
     """
@@ -161,6 +210,7 @@ class Curriculum:
     gate_window: int
     gate_min_steps: int
     last_stage_gets_rest: bool
+    last_stage_min_steps: int
     common: dict[str, Any]
     stages: list[Stage]
 
@@ -183,8 +233,8 @@ def load_curriculum(path: Path) -> Curriculum:
             ON_CAP_CHOICES, total_steps, gate_window or a max_steps not above
             0, gate_min_steps below 0, a stage other than the last without
             max_steps (or the last without one while last_stage_gets_rest is
-            false), the max_steps of every stage but the last adding up to
-            total_steps or more (the last stage could get no steps), common or
+            false), the budget leaving the last stage less than
+            last_stage_min_steps (_check_last_stage_budget), common or
             a stage's overrides not a mapping or setting a DRIVER_KEYS key, or
             a gate _check_gate refuses.
     """
@@ -272,13 +322,13 @@ def load_curriculum(path: Path) -> Curriculum:
             "since last_stage_gets_rest is false"
         )
 
-    # 5. The budget must leave the last stage some steps.
-    steps_before_last = sum(stage.max_steps for stage in stages[:-1])
-    if steps_before_last >= total_steps:
-        raise ValueError(
-            f"the stages before the last use {steps_before_last} steps, "
-            f"which leaves nothing of total_steps ({total_steps})"
-        )
+    # 5. The budget must leave the last stage at least last_stage_min_steps.
+    last_stage_min_steps = _whole_number(
+        data["last_stage_min_steps"], "last_stage_min_steps"
+    )
+    _check_last_stage_budget(
+        stages, total_steps, last_stage_gets_rest, last_stage_min_steps
+    )
 
     return Curriculum(
         name=data["name"],
@@ -288,9 +338,72 @@ def load_curriculum(path: Path) -> Curriculum:
         gate_window=gate_window,
         gate_min_steps=gate_min_steps,
         last_stage_gets_rest=last_stage_gets_rest,
+        last_stage_min_steps=last_stage_min_steps,
         common=common,
         stages=stages,
     )
+
+
+def _check_last_stage_budget(
+    stages: list[Stage],
+    total_steps: int,
+    last_stage_gets_rest: bool,
+    last_stage_min_steps: int,
+) -> None:
+    """
+    Check that the last stage always gets at least last_stage_min_steps, even
+    when every earlier stage trains to its cap.
+
+    The check is on the file, so it holds before any run starts: the steps
+    the last stage can count on are total_steps minus the max_steps of every
+    earlier stage, and with last_stage_gets_rest false, also no more than its
+    own max_steps. (A run can go a rollout past its cap, so in a real run the
+    last stage can get a few thousand steps less.)
+
+    With the Nov 21 file, nine_stage_v2, the stages before the last add up to
+    1.05e8 of 1.1e8, so the last stage could get only 5e6.
+
+    Parameters:
+        stages: The file's stages, each but the last with max_steps (checked
+            before this is called).
+        total_steps: The budget for one seed.
+        last_stage_gets_rest: The file's setting.
+        last_stage_min_steps: The least the last stage may get.
+
+    Raises:
+        ValueError: If last_stage_min_steps is below 1; if total_steps minus
+            the earlier stages' max_steps is below last_stage_min_steps (the
+            message names last_stage_min_steps, total_steps and the steps the
+            earlier stages use); or, with last_stage_gets_rest false, if the
+            last stage's own max_steps is below last_stage_min_steps.
+    """
+
+    if last_stage_min_steps < 1:
+        raise ValueError("last_stage_min_steps must be 1 or more")
+
+    steps_before_last = 0
+    for stage in stages[:-1]:
+        if stage.max_steps is not None:
+            steps_before_last += stage.max_steps
+
+    steps_left = total_steps - steps_before_last
+
+    if steps_left < last_stage_min_steps:
+        raise ValueError(
+            f"total_steps {total_steps} leaves {steps_left} steps for the last "
+            f"stage after the earlier stages use {steps_before_last}, below "
+            f"last_stage_min_steps {last_stage_min_steps}"
+        )
+
+    if (
+        not last_stage_gets_rest
+        and stages[-1].max_steps is not None
+        and stages[-1].max_steps < last_stage_min_steps
+    ):
+        raise ValueError(
+            f"stage {stages[-1].name} max_steps {stages[-1].max_steps} "
+            f"below last_stage_min_steps {last_stage_min_steps}"
+        )
 
 
 def _whole_number(value: Any, label: str) -> int:
@@ -519,8 +632,10 @@ def _format_value(value: Any, key: str) -> str:
             return "true" if value else "false"
         case None:
             return "null"
-        case int() | float() | str():
+        case int() | float():
             return str(value)
+        case str():
+            return _format_string(value)
         case dict():
             items = (f"{k}:{_format_value(v, key)}" for k, v in value.items())
             return "{" + ",".join(items) + "}"
@@ -528,6 +643,38 @@ def _format_value(value: Any, key: str) -> str:
             return "[" + ",".join(_format_value(v, key) for v in value) + "]"
         case _:
             raise ValueError(f"unsupported value type for {key}: {type(value)}")
+
+
+def _format_string(value: str) -> str:
+    """
+    Write one string the way Hydra reads it back: as it is when every
+    character is one Hydra takes unquoted (UNQUOTED_PATTERN), otherwise in
+    single quotes.
+
+    A checkpoint path can hold characters Hydra's override grammar refuses
+    unquoted ("[", "]", "=", ",", a space, a quote), and the run would then
+    fail before training. Inside single quotes Hydra reads \\' as a quote, and
+    a backslash as itself except in a run of backslashes right before a quote
+    (or the closing quote), where \\\\ is one backslash.
+
+    Parameters:
+        value: The string, e.g. "heist/win" or a checkpoint's path.
+
+    Returns:
+        str: "heist/win" -> "heist/win",
+        "C:/runs/a[1]/model_s5.pt" -> "'C:/runs/a[1]/model_s5.pt'",
+        "it's" -> "'it\\'s'", "x\\" -> "'x\\\\'". Hydra's parser gives value
+        back for each.
+    """
+    if UNQUOTED_PATTERN.fullmatch(value):
+        return value
+
+    # Escape backslashes and quotes for single quotes
+    # Double every run of backslashes before ' or at the end, the whole run.
+    escaped = re.sub(r"(\\+)(?='|$)", lambda match: match.group(1) * 2, value)
+    escaped = escaped.replace("'", r"\'")  # escape single quotes
+
+    return f"'{escaped}'"
 
 
 def stage_overrides(curriculum: Curriculum, stage: Stage) -> dict[str, Any]:
@@ -778,14 +925,194 @@ def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     os.replace it onto path: a crash mid-write leaves the old manifest whole,
     and the resume depends on it.
 
+    Windows refuses the replace (PermissionError, WinError 5) while another
+    program, such as a virus scanner, has either file open, and the two
+    writes at the end of run_seed are milliseconds apart. So the replace is
+    tried up to MANIFEST_REPLACE_TRIES times, MANIFEST_REPLACE_WAIT seconds
+    apart, before the error is raised.
+
     Parameters:
         path: The manifest's path. Its folder is made if missing.
         manifest: The manifest.
+
+    Raises:
+        PermissionError: If every try is refused.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_suffix(".json.tmp"), "w", encoding="utf-8") as file:
+    temporary = path.with_suffix(".json.tmp")
+    with open(temporary, "w", encoding="utf-8") as file:
         json.dump(manifest, file, indent=2)
-    path.with_suffix(".json.tmp").replace(path)
+
+    for attempt in range(MANIFEST_REPLACE_TRIES):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if attempt == MANIFEST_REPLACE_TRIES - 1:
+                raise
+            time.sleep(MANIFEST_REPLACE_WAIT)
+
+
+def prior_steps(checkpoint: Path) -> tuple[int, Optional[str]]:
+    """
+    The steps a checkpoint has already trained for, so a seed that starts
+    from it is charged for them against total_steps.
+
+    The checkpoint's own run trained for the step in its file name
+    (model_s<step>.pt). When that run is a stage of a curriculum seed (its
+    folder's parent holds a manifest.json with an entry whose folder has the
+    same name as the run's), the stages before that entry trained too, and
+    so did any checkpoint that seed itself started from (the manifest's
+    start_from.steps_used). Folders are matched by name, not by path, so a
+    seed folder copied from another PC still counts.
+
+    Parameters:
+        checkpoint: The checkpoint file, absolute.
+
+    Returns:
+        (steps, source):
+            - (start_from steps + the earlier entries' steps_used + the file
+              name's step, SOURCE_MANIFEST) when a manifest entry matches;
+            - (the file name's step, SOURCE_CHECKPOINT_NAME) otherwise, when
+              the name fits CHECKPOINT_NAME_PATTERN;
+            - (0, None) when it does not (a renamed file).
+    """
+    name_match = CHECKPOINT_NAME_PATTERN.fullmatch(checkpoint.name)
+
+    if not name_match:
+        return 0, None
+
+    name_steps = int(name_match.group(1))
+
+    run = checkpoint.parent.parent
+    manifest_path = run.parent / MANIFEST_NAME
+
+    # if the manifest exists, check for a matching entry
+    if manifest_path.exists():
+        manifest = load_manifest(manifest_path)
+        if manifest and "stages" in manifest:
+            steps_used = 0
+            for entry in manifest["stages"]:
+                if Path(entry["folder"]).name == run.name:
+                    start_from_steps = manifest.get("start_from", {}).get(
+                        "steps_used", 0
+                    )
+                    return start_from_steps + steps_used + name_steps, SOURCE_MANIFEST
+                steps_used += entry.get("steps_used", 0)
+
+    # No manifest, or no entry for this run: only the file name is known.
+    return name_steps, SOURCE_CHECKPOINT_NAME
+
+
+def resolve_start(curriculum: Curriculum, start_from: StartFrom, root: Path) -> dict:
+    """
+    Check a StartFrom against the curriculum and the files, and give the
+    manifest's start_from record.
+
+    Parameters:
+        curriculum: The curriculum.
+        start_from: The checkpoint and stage from the command line.
+        root: The folder the driver runs in; a relative checkpoint is
+            relative to it.
+
+    Returns:
+        dict: {"stage": the stage's name, "checkpoint": the checkpoint's
+        absolute path with forward slashes (resolved), "steps_used" and
+        "source": from prior_steps}.
+
+    Raises:
+        ValueError: If no stage of the curriculum has that name.
+        FileNotFoundError: If the checkpoint file does not exist.
+    """
+
+    stage_names = [stage.name for stage in curriculum.stages]
+    if start_from.stage not in stage_names:
+        raise ValueError(
+            f"stage {start_from.stage} is not in the curriculum; "
+            f"valid stages are: {', '.join(stage_names)}"
+        )
+
+    # Resolve the checkpoint path relative to root, and check it exists.
+    checkpoint = (root / start_from.checkpoint).resolve()
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"checkpoint file {checkpoint} does not exist")
+
+    # Read the checkpoint's prior steps and source (manifest or file name).
+    steps, source = prior_steps(checkpoint)
+    return {
+        "stage": start_from.stage,
+        "checkpoint": checkpoint.as_posix(),
+        "steps_used": steps,
+        "source": source,
+    }
+
+
+def start_of(
+    manifest: dict[str, Any],
+    curriculum: Curriculum,
+    start_from: Optional[StartFrom],
+    root: Path,
+) -> Optional[dict]:
+    """
+    Where a seed starts: None for stage 1 from scratch, otherwise the
+    manifest's start_from record (resolve_start's dict).
+
+    A new manifest (no stages yet) takes start_from's record, which is then
+    written with it. A manifest that already has a record keeps it, so a
+    rerun resumes without --start-from; one given again must name the same
+    stage and checkpoint.
+
+    Parameters:
+        manifest: The seed's manifest, new or loaded. Changed in place: a new
+            record goes under manifest["start_from"].
+        curriculum: The curriculum.
+        start_from: From the command line, or None.
+        root: The folder the driver runs in.
+
+    Returns:
+        dict or None: The record, or None when neither start_from nor the
+        manifest has one.
+
+    Raises:
+        ValueError: If start_from is given for a manifest that already holds
+            stages but no record (the seed started from scratch), or for one
+            whose record names another stage or checkpoint.
+        From resolve_start.
+    """
+    if start_from is None and "start_from" not in manifest:
+        # A seed from scratch: the driver's normal path.
+        return None
+
+    # If start_from is None, get the
+    # record from the manifest.
+    recorded = manifest.get("start_from")
+    if start_from is None:
+        return recorded
+
+    given = resolve_start(curriculum, start_from, root)
+
+    # if no record yet, but the manifest already has stages, raise ValueError
+    if recorded is None and manifest["stages"]:
+        raise ValueError(
+            "manifest already has stages but no start_from record; "
+            "this seed started from scratch: use a new curriculum name"
+        )
+
+    # if a record exists, check that it matches the given start_from
+    if recorded is not None:
+        if (
+            recorded["stage"] != given["stage"]
+            or recorded["checkpoint"] != given["checkpoint"]
+        ):
+            raise ValueError(
+                f"manifest start_from record {recorded} differs from "
+                f"given start_from {given}"
+            )
+        return recorded
+
+    # if no record exists, store the given start_from in the manifest
+    manifest["start_from"] = given
+    return given
 
 
 def run_command(command: list[str], cwd: Path) -> None:
@@ -810,9 +1137,18 @@ def run_seed(
     dry_run: bool = False,
     runner: Runner = run_command,
     out: Callable[[str], None] = print,
+    start_from: Optional[StartFrom] = None,
 ) -> dict[str, Any]:
     """
     Train one seed through the curriculum, or print its commands.
+
+    With start_from (or a manifest that recorded one, start_of), the seed
+    starts at that stage: the stages before it are not run and print
+    nothing, the first stage run loads the start checkpoint, and the
+    checkpoint's prior steps count against the budget. One line comes first,
+    "# seed <seed>: starting at stage <k>_<name> from <checkpoint>, <steps>
+    steps before it (<source>)". The manifest's "stages" then holds only the
+    stages from that one on, and "start_from" holds the record.
 
     Each stage in turn:
         - If the manifest already holds it, it is skipped: its steps count
@@ -841,6 +1177,8 @@ def run_seed(
         {"curriculum": name, "config": the file's settings as loaded
          (dataclasses.asdict), "algorithm": algorithm, "seed": seed,
          "status": one of the STATUS_ values,
+         "start_from": start_of's record (only for a seed that started from a
+                       checkpoint),
          "stages": [{"stage": name, "folder": run_dir with forward slashes,
                      "step_cap": cap, "steps_used": ..., "passed": ...,
                      "means": ..., "checkpoint": ..., "git": git_commit(root)
@@ -855,6 +1193,7 @@ def run_seed(
         dry_run: Print the commands and run nothing. Nothing is written.
         runner: Runs one command (run_command; tests pass a fake).
         out: Where the printed lines go.
+        start_from: The checkpoint and stage to start from, or None.
 
     Returns:
         dict: The manifest as it ends. With dry_run, the manifest a real run
@@ -880,11 +1219,33 @@ def run_seed(
             "stages": [],
         }
 
-    # The stages the manifest holds must be the file's first stages.
+    # Where the seed starts: None from scratch, else the start_from record.
+    start = start_of(manifest, curriculum, start_from, root)
+    if start is not None and not dry_run:
+        write_manifest(manifest_path, manifest)
+
+    if start is not None:
+        first = [stage.name for stage in curriculum.stages].index(start["stage"])
+        steps_used = start["steps_used"]
+        load_path = start["checkpoint"]
+
+        out(
+            f"# seed {seed}: starting at stage {first + 1}_{start['stage']} "
+            f"from {load_path}, {steps_used} steps before it "
+            f"({start['source']})"
+        )
+
+    else:
+        first = 0
+        steps_used = 0
+        load_path = None
+
+    # The stages the manifest holds must be the file's stages from the start
+    # stage on (the first stage for a seed from scratch).
     entries = manifest["stages"]
     done_names = [entry["stage"] for entry in entries]
     file_names = [stage.name for stage in curriculum.stages]
-    if done_names != file_names[: len(done_names)]:
+    if done_names != file_names[first : first + len(done_names)]:
         raise ValueError(
             f"the manifest's stages {done_names} are not the first stages of "
             f"the file {file_names}: the file changed under a run, so give "
@@ -905,17 +1266,18 @@ def run_seed(
     # Recomputed on every pass, never trusted from the old manifest.
     manifest["status"] = STATUS_RUNNING
     status = STATUS_DONE
-    steps_used = 0
-    load_path = None
 
     # For each stage, either skip it (the manifest already holds it) or run it
     for index, stage in enumerate(curriculum.stages):
+        if index < first:
+            continue  # skip stages before the start_from stage
+
         folder = run_dir(curriculum, algorithm, seed, index)
         label = f"# seed {seed}, stage {folder.name}"
 
-        if index < len(entries):
+        if index - first < len(entries):
             # Finished on an earlier pass: skip it.
-            entry = entries[index]
+            entry = entries[index - first]
             out(
                 f"{label}: finished, {entry['steps_used']} steps, "
                 f"passed {entry['passed']}"
@@ -1029,6 +1391,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the commands and run nothing",
     )
+    parser.add_argument(
+        "--start-from",
+        type=Path,
+        metavar="CHECKPOINT",
+        help="checkpoint (model_s<step>.pt) the --start-stage stage loads; "
+        "the stages before it are not run. Needs --start-stage and one seed",
+    )
+    parser.add_argument(
+        "--start-stage",
+        metavar="STAGE",
+        help="name of the first stage to run, with --start-from",
+    )
     return parser
 
 
@@ -1045,11 +1419,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     Returns:
         int: 0, the exit code.
     """
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     curriculum = load_curriculum(args.config)
     seeds = args.seeds if args.seeds is not None else curriculum.seeds
+
+    start_from = None
+    if (args.start_from is None) != (args.start_stage is None):
+        parser.error("--start-from and --start-stage must be given together")
+    if args.start_from is not None:
+        if len(seeds) != 1:
+            parser.error(
+                "--start-from and --start-stage require exactly one seed, "
+                f"but got {len(seeds)} seeds"
+            )
+        start_from = StartFrom(args.start_from, args.start_stage)
+
     for seed in seeds:
-        run_seed(curriculum, args.algorithm, seed, dry_run=args.dry_run)
+        run_seed(
+            curriculum,
+            args.algorithm,
+            seed,
+            dry_run=args.dry_run,
+            start_from=start_from,
+        )
     return 0
 
 
