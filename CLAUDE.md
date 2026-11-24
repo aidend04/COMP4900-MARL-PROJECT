@@ -231,7 +231,7 @@ Every step, for every agent:
 - `info["action_mask"]`: that agent's mask over its own action set, padded with False to 12 (see Action rules and masks).
 - `info["state"]`: the true state above, for the critics during training only.
 
-On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count; the episode's reward-shaping total; whether the painting was stolen), which is what the evaluation script reads.
+On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count; the episode's reward-shaping total; whether the painting was stolen; how many times each message was sent; which agent was caught, whether the hacker was holding or the thief carrying, and whether the guard was searching), which is what the evaluation script reads.
 
 In training runs, the config's `heist_env.metrics:HeistMetrics` wrapper turns that last step's `info["metrics"]` into flat numbers under `heist/` keys (and drops `state` and `action_mask` from it), because the codebase's CSV logger can only average plain numbers. Every key is present in every episode; ratios such as steps to win or drop rate are worked out from the CSV (see `heist_env/metrics.py`). `gym.make("Heist-v0")` on its own is unchanged.
 

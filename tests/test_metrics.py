@@ -15,7 +15,9 @@ from limits import ALGORITHM_GAMMA
 from omegaconf import DictConfig, OmegaConf
 
 from heist_env.actions import CommunicatorAction, HackerAction, ThiefAction
+from heist_env.env import CATCH_KEYS
 from heist_env.metrics import OUTCOMES, PREFIX, HeistMetrics, flatten_metrics
+from heist_env.radio import MESSAGE_COUNT_KEYS
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "env" / "heist.yaml"
 
@@ -38,6 +40,8 @@ KEYS = {
     "hold_steps",
     "shaping",
     "steal",
+    *MESSAGE_COUNT_KEYS,
+    *CATCH_KEYS,
 }
 
 # The thief walks straight out of the entrance: an early exit on step 1.
@@ -61,6 +65,8 @@ def episode_metrics(**changes):
         "trip_count": 0,
         "shaping": 0.0,
         "stolen": False,
+        "message_counts": {key: 0 for key in MESSAGE_COUNT_KEYS},
+        **{key: False for key in CATCH_KEYS},
     }
     metrics.update(changes)
     return metrics
@@ -147,6 +153,24 @@ def test_counts_are_copied():
 
     assert flat[PREFIX + "alarm_trips"] == 4.0
     assert flat[PREFIX + "trip_count"] == 2.0
+
+
+def test_message_counts_and_catch_details_are_copied():
+    """
+    Test that each message's count and each catch detail lands on its own key.
+    """
+    counts = {key: index for index, key in enumerate(MESSAGE_COUNT_KEYS)}
+    flat = flatten_metrics(
+        episode_metrics(
+            message_counts=counts, hacker_caught=True, hacker_caught_holding=True
+        )
+    )
+
+    for key, count in counts.items():
+        assert flat[PREFIX + key] == float(count), key
+    for key in CATCH_KEYS:
+        expected = float(key in ("hacker_caught", "hacker_caught_holding"))
+        assert flat[PREFIX + key] == expected, key
 
 
 def test_flatten_metrics_reads_the_environments_own_metrics(make_env):

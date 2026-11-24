@@ -39,7 +39,9 @@ from test_codebase_critic import build, compose  # noqa: E402
 
 from heist_env import evaluate as ev  # noqa: E402
 from heist_env.evaluate import EpisodeResult, EvalConfig, Run  # noqa: E402
+from heist_env.env import CATCH_KEYS  # noqa: E402
 from heist_env.metrics import OUTCOMES, PREFIX, flatten_metrics  # noqa: E402
+from heist_env.radio import MESSAGE_COUNT_KEYS  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -116,6 +118,8 @@ SAMPLE_METRICS = {
     "trip_count": 1,
     "shaping": 0.75,
     "stolen": True,
+    "message_counts": {key: index % 3 for index, key in enumerate(MESSAGE_COUNT_KEYS)},
+    **{key: False for key in CATCH_KEYS},
 }
 
 

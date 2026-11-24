@@ -102,6 +102,45 @@ COMMUNICATOR_MESSAGES = MappingProxyType(
 )
 
 
+# The metric name of each message an agent can send, by its action: the
+# sender, then the action's name in lower case (the communicator's names end
+# with the receiver). The episode metrics count each one (HeistEnv._metrics).
+MESSAGE_KEYS = MappingProxyType(
+    {
+        Agent.THIEF: MappingProxyType(
+            {action: f"thief_{action.name.lower()}" for action in THIEF_MESSAGES}
+        ),
+        Agent.HACKER: MappingProxyType(
+            {action: f"hacker_{action.name.lower()}" for action in HACKER_MESSAGES}
+        ),
+        Agent.COMMUNICATOR: MappingProxyType(
+            {action: f"comm_{action.name.lower()}" for action in COMMUNICATOR_MESSAGES}
+        ),
+    }
+)
+
+# Every message metric name, in a fixed order: the thief's 3 reports, the
+# hacker's 3, then the communicator's 9 instructions.
+MESSAGE_COUNT_KEYS = tuple(
+    key for agent in Agent for key in MESSAGE_KEYS[agent].values()
+)
+
+
+def message_key(agent: Agent, action: int) -> Optional[str]:
+    """
+    Return the metric name of the message an agent's action sends, or None if
+    the action sends none.
+
+    Parameters:
+        agent: The agent that acts.
+        action: That agent's action ID this step.
+
+    Returns:
+        A name from MESSAGE_COUNT_KEYS, or None.
+    """
+    return MESSAGE_KEYS[agent].get(action)
+
+
 @dataclass(frozen=True)
 class LineResult:
     """

@@ -122,6 +122,28 @@ METRIC_COLUMNS = (
     "hold_steps",
     "shaping",
     "steal",
+    # How many times each message was sent (MESSAGE_COUNT_KEYS).
+    "thief_report_alarm",
+    "thief_report_guard",
+    "thief_report_done",
+    "hacker_report_alarm",
+    "hacker_report_guard",
+    "hacker_report_done",
+    "comm_go_painting_thief",
+    "comm_go_exit_thief",
+    "comm_wait_thief",
+    "comm_guard_warning_thief",
+    "comm_go_painting_hacker",
+    "comm_go_exit_hacker",
+    "comm_wait_hacker",
+    "comm_guard_warning_hacker",
+    "comm_go_alarm_hacker",
+    # Who the guard caught and how (CATCH_KEYS).
+    "thief_caught",
+    "hacker_caught",
+    "hacker_caught_holding",
+    "thief_caught_carrying",
+    "caught_guard_searching",
 )
 COLUMNS = RUN_COLUMNS + METRIC_COLUMNS + ("hold_lengths",)
 
