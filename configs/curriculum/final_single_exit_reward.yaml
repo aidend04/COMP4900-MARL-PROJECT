@@ -1,0 +1,83 @@
+# Single-exit-reward ablation (the TA's question: how much comes from one fixed
+# reward for getting the painting out): only the +1 for a win is left. The step cost,
+# the catch, timeout and early-exit penalties, the alarm penalty, the steal
+# reward and the reward shaping (shaping_scale) are all 0, in every stage.
+# The stages keep their places but lose their reward overrides, so hold and
+# hold_clean repeat steal_and_return's rewards, and the guard stages keep the
+# catch at 0.
+#
+# Everything else is configs/curriculum/final.yaml; keep the two in step.
+#
+#     python -m heist_env.curriculum --algorithm heist_mappo --config configs/curriculum/final_single_exit_reward.yaml --seeds 1
+#
+# Evaluate with configs/eval/final.yaml (its ablation_keys copy step_cost, the
+# rewards block and shaping_scale from this run):
+#
+#     python -m heist_env.evaluate outputs/curriculum/final_single_exit_reward/heist_mappo/seed1/8_full --config configs/eval/final.yaml --out outputs/eval/final_single_exit_reward/heist_mappo/seed1/episodes.csv --summary outputs/eval/final_single_exit_reward/heist_mappo/seed1/maps.csv
+name: final_single_exit_reward
+total_steps: 1.5e+8
+seeds: [1]
+on_cap: continue
+gate_window: 1.0e+6
+gate_min_steps: 1.0e+6
+last_stage_gets_rest: true
+last_stage_min_steps: 1.5e+7
+
+common:
+  env.step_cost: 0
+  env.shaping_scale: 0
+  env.rewards.caught: 0
+  env.rewards.timeout: 0
+  env.rewards.early_exit: 0
+  env.rewards.alarm_triggered: 0
+  env.rewards.steal: 0
+  env.guard_patrol_move_probability: 0.1
+  algorithm.entropy_coef: 0.001
+
+stages:
+  - name: steal_and_return      # guard off, no hall alarms
+    max_steps: 3.0e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.8}
+  - name: hold                  # as steal_and_return: there is no alarm penalty to turn on
+    max_steps: 1.0e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+      - {metric: heist/alarm_trips, at_most: 0.3}
+  - name: hold_clean            # the same again; its alarm_trips gate will likely fail
+    max_steps: 1.5e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+      - {metric: heist/alarm_trips, at_most: 0.2}
+  - name: guard_still           # sight radius 1; the guard stands still until an alarm calls it
+    max_steps: 2.5e+7
+    overrides: {env.guard_patrol_move_probability: 0, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.6}
+      - {metric: heist/timeout, at_most: 0.15}
+      - {metric: heist/caught, at_most: 0.20}
+  - name: guard_slow            # patrol 0.1 (from common)
+    max_steps: 1.5e+7
+    overrides: {env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.5}
+      - {metric: heist/timeout, at_most: 0.15}
+      - {metric: heist/caught, at_most: 0.25}
+  - name: one_hall_alarm        # hall alarms with the guard present, none forced unavoidable
+    max_steps: 1.5e+7
+    overrides: {env.hall_alarm_cap: 1, env.unavoidable_alarm_share: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.5}
+      - {metric: heist/timeout, at_most: 0.15}
+  - name: two_hall_alarms
+    max_steps: 1.5e+7
+    overrides: {env.unavoidable_alarm_share: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.5}
+      - {metric: heist/timeout, at_most: 0.15}
+  - name: full                  # the spec's environment, with the patrol at 0.1 and only the +1 for a win
+    overrides: {}
+    gate: null

@@ -14,8 +14,10 @@
 #     python -m heist_env.curriculum --algorithm heist_mappo_memoryless --config configs/curriculum/final.yaml --seeds 1
 #
 # The other ablations have their own files: final_no_communication.yaml,
-# final_full_duplex.yaml, final_no_alarm_penalty.yaml. Add --dry-run to any
-# command to print its plan without training.
+# final_full_duplex.yaml, final_no_alarm_penalty.yaml,
+# final_single_exit_reward.yaml. Add --dry-run to any command to print its
+# plan without training. configs/curriculum/README.md has the run list and
+# the queue scripts that run it.
 #
 # Evaluate a run's last stage with configs/eval/final.yaml, which keeps the
 # run's patrol speed and rewards:
