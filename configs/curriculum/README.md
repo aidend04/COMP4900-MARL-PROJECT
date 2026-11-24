@@ -80,4 +80,4 @@ Say these in the report:
 - 3 seeds for most runs, not 5 (MAPPO gets 5 if A08 and A09 finish). The memoryless, no-alarm-penalty and single-exit-reward ablations have 1 seed, so no confidence interval.
 - Training uses a curriculum, not the full config from scratch.
 - The guard patrols at 0.1, not 0.5; from `guard_slow` on a catch costs -1.5 and the steal pays 0.
-- No map with an unavoidable hall alarm is trained on or evaluated. `configs/eval/final.yaml` plays baseline and 7 maps. The spec's 6 maps are still in `heist_env/maps/` and `configs/eval/heist.yaml` still plays them, so a checkpoint can be played on them as a second result.
+- No training map is forced to have an unavoidable hall alarm, and no evaluation map has one. `configs/eval/final.yaml` plays baseline and 7 maps. The spec's 6 maps are still in `heist_env/maps/` and `configs/eval/heist.yaml` still plays them, so a checkpoint can be played on them as a second result.

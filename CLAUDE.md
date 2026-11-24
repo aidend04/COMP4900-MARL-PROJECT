@@ -341,9 +341,9 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Letters on the agents in rendered frames (`render_letters`) | on | Drawing only |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
 | Discount gamma (`algorithm.gamma` in `configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`) | 0.999 (the codebase's default is 0.99) | Also the reward-shaping discount, passed to the environment |
-| Seeds per configuration | 5 | Fixed |
+| Seeds per configuration | 3; 1 for three ablations (see Experiments and metrics) | Fixed |
 | Evaluation episodes per seed per map (`episodes` in `configs/eval/heist.yaml`) | 500 | Fixed |
-| t-value for a 95% CI with 5 seeds | 2.776 | Fixed |
+| t-value for a 95% CI | 4.303 with 3 seeds, 2.776 with 5 | Fixed |
 
 ## Framework
 
@@ -402,24 +402,29 @@ Key references (details in the design doc's literature review):
 
 ## Experiments and metrics
 
-35 training runs: 10 to compare IA2C with MAA2C, and 25 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 6 hand-crafted evaluation maps.
+The final-run plan (Nov 24) replaces the proposal's 35 runs. `configs/curriculum/README.md` has the run list and the steps to run it.
 
 | Run set | Configurations | Seeds | Runs |
 | --- | --- | --- | --- |
-| Main | IA2C, MAA2C | 5 each | 10 |
-| Ablations (MAA2C only) | No communication; memoryless ground agents; full-duplex radio; no alarm penalty; single exit reward | 5 each | 25 |
+| Main | MAPPO (the backup gate triggered, so it takes MAA2C's place) | 3, plus 4 and 5 if time allows | 3 to 5 |
+| Comparison | IA2C, MAA2C | 3 each | 6 |
+| Ablations (MAPPO) | No communication; full-duplex radio | 3 each | 6 |
+| Ablations (MAPPO) | Memoryless ground agents; no alarm penalty; single exit reward | 1 each | 3 |
 
-If the backup gate triggers, the backup takes MAA2C's place in both rows.
+- **Curriculum**: every run trains from scratch through the 8 stages of its `configs/curriculum/final*.yaml` file, 150M steps a seed. Each stage starts from the one before it and ends at its gate or its step cap.
+- **Values that differ from the spec**: the guard's patrol probability is 0.1, not 0.5; from the `guard_slow` stage on, a catch costs -1.5 and the steal pays 0. No training map is forced to have an unavoidable hall alarm.
+- **The spec's 6 evaluation maps** stay in `heist_env/maps/` and `configs/eval/heist.yaml`, for the tests and for a second result. The final evaluation does not use the 3 with an unavoidable hall alarm.
+- The report states each difference from the proposal (listed in `configs/curriculum/README.md`).
 
-**Smoke runs** are short IA2C runs that come before the 35 runs, in this order, to check that the team can learn at all:
+**Smoke runs** are short IA2C runs that came before the final runs, in this order, to check that the team can learn at all:
 
 1. The baseline map, with the guard (passed Nov 11).
 2. Random maps with no hall alarms (`n_max_hall_alarms: 0`).
 3. The full config.
 
-If a smoke run stops learning, run the baseline map with `guard: false` to find the bug. The 35 runs all use the full config, apart from each ablation's own change, and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
+If a smoke run stops learning, run the baseline map with `guard: false` to find the bug.
 
-Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
+Evaluation: each seed's last checkpoint plays 500 episodes on each of the 8 maps of `configs/eval/final.yaml` (`baseline`, then 7 maps, none with an unavoidable hall alarm), with the run's own patrol speed and rewards. The primary result is the win rate on the 7 maps, reported as the mean across the seeds with a 95% confidence interval, `mean +/- t * s / sqrt(n)`, where s is the standard deviation across the n seeds and t is 4.303 for 3 seeds or 2.776 for 5. A one-seed ablation has no interval.
 
 Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steal rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count, and the unshaped return (return minus the shaping total).
 
@@ -494,7 +499,7 @@ Everything else in this file is decided. If a question comes up that this file d
 - Install: `pip install -e ".[dev]"` (our package plus pytest, Black, flake8). The codebase's own install is in the README's Smoke run section.
 - Tests: `python -m pytest` from the repo root (collects `tests/` only).
 - Format and lint: `python -m black --check .` and `python -m flake8`. Both skip `codebase/`.
-- Training: TBD once the environment skeleton exists. Fill in: install command, how to run training, how to run tests.
+- Training, curriculum and evaluation commands: the README. The final runs: `configs/curriculum/README.md` and the queue scripts in the repo root.
 
 ## AI use
 
