@@ -1,0 +1,54 @@
+# The final evaluation: every run trained with configs/curriculum/final*.yaml.
+# It is configs/eval/heist.yaml with one more ablation key,
+# guard_patrol_move_probability, so each map is played at the run's own patrol
+# speed (0.1) and not the 0.5 in configs/env/heist.yaml. The rewards block is
+# copied from the run too, so the harsher catch and the no-alarm-penalty
+# ablation's 0 apply. Give it the last stage's folder, and always pass --out
+# and --summary, or it overwrites outputs/eval/episodes.csv and maps.csv:
+#
+#     python -m heist_env.evaluate outputs/curriculum/final/heist_mappo/seed1/8_full --config configs/eval/final.yaml --out outputs/eval/final/heist_mappo/seed1/episodes.csv --summary outputs/eval/final/heist_mappo/seed1/maps.csv
+#
+# Each map's environment is configs/env/heist.yaml with map set to the map's
+# name and the run's own values for ablation_keys below, never the run's whole
+# config.yaml. Every episode is one row of episodes.csv, and every map one row
+# of maps.csv (see heist_env/evaluate.py).
+
+# Map names, files in heist_env/maps/ without ".txt", played in this order.
+# baseline shows what a checkpoint kept from its first stage; the other maps
+# give the result. The eval_rand_* maps are random maps from
+# heist_env/map_generator.py (the number is the seed), saved as files.
+maps:
+  - baseline
+  - eval_no_alarms
+  - eval_one_alarm_avoidable
+  - eval_one_alarm_avoidable_large
+  - eval_two_alarms_avoidable
+  - eval_rand_232090_two_alarms
+  - eval_rand_511533_no_alarms
+  - eval_rand_678681_one_alarm
+
+# Episodes per map, per checkpoint. Fixed: 500 (Configuration values).
+episodes: 500
+
+# Episode i on every map is reset with seed base_seed + i, and the policy's
+# action sampling is seeded with the same number. Every run therefore meets the
+# same guard starts, and the same checkpoint gives the same rows again.
+base_seed: 0
+
+# The env keys an ablation changes. Each is copied from the run's own
+# config.yaml (its env block) onto configs/env/heist.yaml, so a run is played
+# with its own ablation switch and nothing else from its training config. A
+# dotted key names one key inside a block; "rewards" copies the whole block
+# (the single-exit-reward ablation sets most of it to 0). The memoryless
+# ablation is in the algorithm config, which the model is always built from.
+ablation_keys:
+  - no_communication
+  - full_duplex
+  - step_cost
+  - rewards
+  - shaping_scale
+  - guard_patrol_move_probability
+
+# Where the model runs. One episode at a time is a batch of 1, which is faster
+# on the CPU than on the GPU.
+device: cpu
