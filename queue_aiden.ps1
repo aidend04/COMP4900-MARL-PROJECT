@@ -1,5 +1,5 @@
-# The final-run queue for Aiden's PC (6 runs, about 72 hours, then 3 extras,
-# about 29 hours more).
+# The final-run queue for Aiden's PC (9 runs, about 101 hours): MAPPO seeds 4
+# and 5, then 3 seeds each of MAA2C and IA2C, then single exit reward.
 #
 # Start it from the repo root, in a PowerShell window that stays open:
 #
@@ -34,20 +34,19 @@ $a2c = 12.0
 $mappo = 9.5
 
 $runs = @(
-    # One seed of each first: neither has run with a curriculum or on random
-    # maps before, so these two are the pilot.
+    # MAPPO seeds 4 and 5 first since the Nov 25 restart: they take the main
+    # result to the 5 seeds of the proposal. The ids keep their first numbers.
+    (New-HeistRun 'A08' 'heist_mappo' 'final' 4 $mappo),
+    (New-HeistRun 'A09' 'heist_mappo' 'final' 5 $mappo),
+    # MAA2C and IA2C, one seed of each at a time.
     (New-HeistRun 'A01' 'heist_maa2c' 'final' 1 $a2c),
     (New-HeistRun 'A02' 'heist_ia2c' 'final' 1 $a2c),
     (New-HeistRun 'A03' 'heist_maa2c' 'final' 2 $a2c),
     (New-HeistRun 'A04' 'heist_ia2c' 'final' 2 $a2c),
     (New-HeistRun 'A05' 'heist_maa2c' 'final' 3 $a2c),
     (New-HeistRun 'A06' 'heist_ia2c' 'final' 3 $a2c),
-    # Extras, in the time full-duplex left free: the single-exit-reward
-    # ablation the TA asked about, then seeds 4 and 5, which take MAPPO to the
-    # 5 seeds of the proposal.
-    (New-HeistRun 'A07' 'heist_mappo' 'final_single_exit_reward' 1 $mappo),
-    (New-HeistRun 'A08' 'heist_mappo' 'final' 4 $mappo),
-    (New-HeistRun 'A09' 'heist_mappo' 'final' 5 $mappo)
+    # The single-exit-reward ablation the TA asked about.
+    (New-HeistRun 'A07' 'heist_mappo' 'final_single_exit_reward' 1 $mappo)
 )
 
 if ($List) {

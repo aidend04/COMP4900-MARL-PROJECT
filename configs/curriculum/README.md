@@ -13,16 +13,16 @@ Each PC runs its list top to bottom with its queue script (`queue_ethan.ps1`, `q
 | Ethan | E07 | Memoryless | `final.yaml` | `heist_mappo_memoryless` | 1 | 8.5 |
 | Ethan | E08 | No alarm penalty | `final_no_alarm_penalty.yaml` | `heist_mappo` | 1 | 8.5 |
 | Ethan | E09 to E11 | Full-duplex | `final_full_duplex.yaml` | `heist_mappo` | 1, 2, 3 | 8.5 each |
+| Aiden | A08, A09 | MAPPO (main), extra seeds | `final.yaml` | `heist_mappo` | 4, 5 | 9.5 each |
 | Aiden | A01, A03, A05 | MAA2C | `final.yaml` | `heist_maa2c` | 1, 2, 3 | 12 each |
 | Aiden | A02, A04, A06 | IA2C | `final.yaml` | `heist_ia2c` | 1, 2, 3 | 12 each |
 | Aiden | A07 | Single exit reward | `final_single_exit_reward.yaml` | `heist_mappo` | 1 | 9.5 |
-| Aiden | A08, A09 | MAPPO (main), extra seeds | `final.yaml` | `heist_mappo` | 4, 5 | 9.5 each |
 
 Ethan's list is about 94 hours and Aiden's about 101. All runs are due Sunday Nov 29.
 
 **Restarted Wednesday Nov 25 evening.** The first start (Tuesday Nov 24, 22:00) used a catch and a timeout of -1 each in `guard_still`. Two of the three MAPPO seeds learned there to hold the painting's alarm until the time limit and ended at 0% wins. Every `final*.yaml` except `final_single_exit_reward.yaml` now makes a timeout cost more than a catch in the guard stages (see the top of `final.yaml`), so every run starts again from scratch. The first start's outputs are in `outputs/_archive/curriculum/final_v1_equal_catch_timeout/`. From a Wednesday evening start, Ethan's list ends Sunday afternoon.
 
-Aiden's PC runs MAA2C and IA2C one seed at a time, turn about, so both first seeds are done by Wednesday 22:00.
+Since the restart, Aiden's PC runs MAPPO seeds 4 and 5 first (A08, A09), then MAA2C and IA2C one seed at a time, turn about.
 
 ## Before starting (both PCs)
 
