@@ -18,7 +18,9 @@ Each PC runs its list top to bottom with its queue script (`queue_ethan.ps1`, `q
 | Aiden | A07 | Single exit reward | `final_single_exit_reward.yaml` | `heist_mappo` | 1 | 9.5 |
 | Aiden | A08, A09 | MAPPO (main), extra seeds | `final.yaml` | `heist_mappo` | 4, 5 | 9.5 each |
 
-Ethan's list is about 94 hours and Aiden's about 101. Started Tuesday Nov 24 at 22:00, Ethan's ends Saturday about 19:30 and Aiden's Sunday about 02:30. All runs are due Sunday Nov 29.
+Ethan's list is about 94 hours and Aiden's about 101. All runs are due Sunday Nov 29.
+
+**Restarted Wednesday Nov 25 evening.** The first start (Tuesday Nov 24, 22:00) used a catch and a timeout of -1 each in `guard_still`. Two of the three MAPPO seeds learned there to hold the painting's alarm until the time limit and ended at 0% wins. Every `final*.yaml` except `final_single_exit_reward.yaml` now makes a timeout cost more than a catch in the guard stages (see the top of `final.yaml`), so every run starts again from scratch. The first start's outputs are in `outputs/_archive/curriculum/final_v1_equal_catch_timeout/`. From a Wednesday evening start, Ethan's list ends Sunday afternoon.
 
 Aiden's PC runs MAA2C and IA2C one seed at a time, turn about, so both first seeds are done by Wednesday 22:00.
 
@@ -80,4 +82,5 @@ Say these in the report:
 - 3 seeds for most runs, not 5 (MAPPO gets 5 if A08 and A09 finish). The memoryless, no-alarm-penalty and single-exit-reward ablations have 1 seed, so no confidence interval.
 - Training uses a curriculum, not the full config from scratch.
 - The guard patrols at 0.1, not 0.5; from `guard_slow` on a catch costs -1.5 and the steal pays 0.
+- A timeout costs more than a catch in the guard stages: in `guard_still` a catch is -0.5 and a timeout -1.5, from `guard_slow` on a catch is -1.5 and a timeout -2 (the spec has -1 for both).
 - No training map is forced to have an unavoidable hall alarm, and no evaluation map has one. `configs/eval/final.yaml` plays baseline and 7 maps. The spec's 6 maps are still in `heist_env/maps/` and `configs/eval/heist.yaml` still plays them, so a checkpoint can be played on them as a second result.

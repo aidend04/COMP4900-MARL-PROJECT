@@ -41,32 +41,32 @@ stages:
     gate:
       - {metric: heist/win, at_least: 0.9}
       - {metric: heist/alarm_trips, at_most: 0.2}
-  - name: guard_still           # sight radius 1; the guard stands still until an alarm calls it
+  - name: guard_still           # sight radius 1; the guard stands still until an alarm calls it; a catch costs less than a timeout
     max_steps: 2.5e+7
-    overrides: {env.guard_patrol_move_probability: 0, env.hall_alarm_cap: 0}
+    overrides: {env.guard_patrol_move_probability: 0, env.hall_alarm_cap: 0, env.rewards.caught: -0.5, env.rewards.timeout: -1.5}
     gate:
       - {metric: heist/win, at_least: 0.6}
       - {metric: heist/timeout, at_most: 0.15}
-      - {metric: heist/caught, at_most: 0.20}
+      - {metric: heist/caught, at_most: 0.35}
   - name: guard_slow            # patrol 0.1 (from common); a catch now costs more
     max_steps: 1.5e+7
-    overrides: {env.hall_alarm_cap: 0, env.rewards.caught: -1.5, env.rewards.steal: 0}
+    overrides: {env.hall_alarm_cap: 0, env.rewards.caught: -1.5, env.rewards.timeout: -2, env.rewards.steal: 0}
     gate:
       - {metric: heist/win, at_least: 0.5}
       - {metric: heist/timeout, at_most: 0.15}
       - {metric: heist/caught, at_most: 0.25}
   - name: one_hall_alarm        # hall alarms with the guard present, none forced unavoidable
     max_steps: 1.5e+7
-    overrides: {env.hall_alarm_cap: 1, env.unavoidable_alarm_share: 0, env.rewards.caught: -1.5, env.rewards.steal: 0}
+    overrides: {env.hall_alarm_cap: 1, env.unavoidable_alarm_share: 0, env.rewards.caught: -1.5, env.rewards.timeout: -2, env.rewards.steal: 0}
     gate:
       - {metric: heist/win, at_least: 0.5}
       - {metric: heist/timeout, at_most: 0.15}
   - name: two_hall_alarms
     max_steps: 1.5e+7
-    overrides: {env.unavoidable_alarm_share: 0, env.rewards.caught: -1.5, env.rewards.steal: 0}
+    overrides: {env.unavoidable_alarm_share: 0, env.rewards.caught: -1.5, env.rewards.timeout: -2, env.rewards.steal: 0}
     gate:
       - {metric: heist/win, at_least: 0.5}
       - {metric: heist/timeout, at_most: 0.15}
   - name: full                  # the spec's environment, with the patrol at 0.1 and the harsher catch
-    overrides: {env.rewards.caught: -1.5, env.rewards.steal: 0}
+    overrides: {env.rewards.caught: -1.5, env.rewards.timeout: -2, env.rewards.steal: 0}
     gate: null
