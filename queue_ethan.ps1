@@ -1,4 +1,5 @@
-# The final-run queue for Ethan's PC (11 runs, about 94 hours).
+# The final-run queue for Ethan's PC (11 runs, about 94 hours, then 3 IPPO
+# runs, about 25 hours more).
 #
 # Start it from the repo root, in a PowerShell window that stays open:
 #
@@ -42,7 +43,12 @@ $runs = @(
     # Full-duplex, moved here from Aiden's PC to even out the two queues.
     (New-HeistRun 'E09' 'heist_mappo' 'final_full_duplex' 1 $mappo),
     (New-HeistRun 'E10' 'heist_mappo' 'final_full_duplex' 2 $mappo),
-    (New-HeistRun 'E11' 'heist_mappo' 'final_full_duplex' 3 $mappo)
+    (New-HeistRun 'E11' 'heist_mappo' 'final_full_duplex' 3 $mappo),
+    # IPPO, added Sunday Nov 29 after the first queue ended: MAPPO with each
+    # agent's critic on its own history only, the PPO counterpart of IA2C.
+    (New-HeistRun 'E12' 'heist_ippo' 'final' 1 $mappo),
+    (New-HeistRun 'E13' 'heist_ippo' 'final' 2 $mappo),
+    (New-HeistRun 'E14' 'heist_ippo' 'final' 3 $mappo)
 )
 
 if ($List) {

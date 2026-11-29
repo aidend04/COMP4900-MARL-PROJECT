@@ -17,8 +17,12 @@ Each PC runs its list top to bottom with its queue script (`queue_ethan.ps1`, `q
 | Aiden | A01, A03, A05 | MAA2C | `final.yaml` | `heist_maa2c` | 1, 2, 3 | 12 each |
 | Aiden | A02, A04, A06 | IA2C | `final.yaml` | `heist_ia2c` | 1, 2, 3 | 12 each |
 | Aiden | A07 | Single exit reward | `final_single_exit_reward.yaml` | `heist_mappo` | 1 | 9.5 |
+| Ethan | E12 to E14 | IPPO | `final.yaml` | `heist_ippo` | 1, 2, 3 | 8.5 each |
+| Aiden | A10, A11 | IPPO, extra seeds | `final.yaml` | `heist_ippo` | 4, 5 | 9.5 each |
 
 Ethan's list is about 94 hours and Aiden's about 101. All runs are due Sunday Nov 29.
+
+**IPPO added Sunday Nov 29.** IPPO is MAPPO with each agent's critic on its own history only (`critic.centralised: False`), the PPO counterpart of IA2C. Its runs go at the end of each list: about 25 more hours on Ethan's PC and 19 on Aiden's, so they end after the Sunday due date.
 
 **Restarted Wednesday Nov 25 evening.** The first start (Tuesday Nov 24, 22:00) used a catch and a timeout of -1 each in `guard_still`. Two of the three MAPPO seeds learned there to hold the painting's alarm until the time limit and ended at 0% wins. Every `final*.yaml` except `final_single_exit_reward.yaml` now makes a timeout cost more than a catch in the guard stages (see the top of `final.yaml`), so every run starts again from scratch. The first start's outputs are in `outputs/_archive/curriculum/final_v1_equal_catch_timeout/`. From a Wednesday evening start, Ethan's list ends Sunday afternoon.
 

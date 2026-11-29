@@ -1,5 +1,6 @@
 # The final-run queue for Aiden's PC (9 runs, about 101 hours): MAPPO seeds 4
-# and 5, then 3 seeds each of MAA2C and IA2C, then single exit reward.
+# and 5, then 3 seeds each of MAA2C and IA2C, then single exit reward; then IPPO
+# seeds 4 and 5, about 19 hours more.
 #
 # Start it from the repo root, in a PowerShell window that stays open:
 #
@@ -46,7 +47,10 @@ $runs = @(
     (New-HeistRun 'A05' 'heist_maa2c' 'final' 3 $a2c),
     (New-HeistRun 'A06' 'heist_ia2c' 'final' 3 $a2c),
     # The single-exit-reward ablation the TA asked about.
-    (New-HeistRun 'A07' 'heist_mappo' 'final_single_exit_reward' 1 $mappo)
+    (New-HeistRun 'A07' 'heist_mappo' 'final_single_exit_reward' 1 $mappo),
+    # IPPO seeds 4 and 5, added Sunday Nov 29 (seeds 1 to 3 run on Ethan's PC).
+    (New-HeistRun 'A10' 'heist_ippo' 'final' 4 $mappo),
+    (New-HeistRun 'A11' 'heist_ippo' 'final' 5 $mappo)
 )
 
 if ($List) {
