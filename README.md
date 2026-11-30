@@ -13,12 +13,14 @@ A communicator with an incomplete map guides a thief and a hacker over a half-du
 
 | Path | What |
 | --- | --- |
-| `heist_env/` | The environment (`Heist-v0`), the curriculum driver and the evaluation script |
+| `heist_env/` | The environment (`Heist-v0`), the curriculum driver, the evaluation script and the results scripts (`win_rate.py`, `plot_results.py`) |
 | `codebase/` | The MARL book's codebase (IA2C, MAA2C, MAPPO), with our changes |
 | `configs/` | Hydra configs: `env/`, `algorithm/`, `curriculum/`, `eval/` |
 | `tests/` | pytest tests for `heist_env` |
 | `queue_*.ps1` | The scripts that run the final runs on each PC |
 | `docs/ai-use.md` | The AI-use log |
+| `docs/run-analysis.md` | What happened in every final run, stage by stage (`run-analysis-archive.md` has the early runs) |
+| `docs/figures/` | The result charts and `summary.csv`, made by `heist_env.plot_results` (`working_seeds/`: the same without the collapsed seeds; `videos/`: the frame sheets of example episodes that `run-analysis.md` shows) |
 | `outputs/` | Runs, checkpoints and videos. Not in Git |
 
 ## Set up
@@ -78,6 +80,46 @@ Evaluate a run folder (always pass `--out` and `--summary`, or the default files
 - A run folder holds `config.yaml`, `results.csv`, `run.log`, `gate.json`, `checkpoints/` and `videos/`. A curriculum seed also has `manifest.json`, which records every stage's steps, gate result and Git commit.
 - A stopped curriculum carries on where it ended when its command is run again. It refuses to resume if its file changed: give the curriculum a new `name`.
 - The comments at the top of each config file, `heist_env/curriculum.py` and `heist_env/evaluate.py` have the details.
+
+## Results: win rates and charts
+
+`heist_env/win_rate.py` gives the mean win rate across seeds with a confidence interval, `mean ± t * s / sqrt(n)` (s is the standard deviation across the n seeds, t is Student's t for n - 1). Give it one or more run folders, each holding one `seed<k>` folder per seed.
+
+The evaluation win rate (the main result): each seed's `maps.csv`, averaged over the 7 maps without `baseline`.
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.win_rate outputs/eval/final/heist_mappo outputs/eval/final/heist_ippo
+```
+
+It prints one line per folder, for example `outputs/eval/final/heist_mappo: win 0.255 +/- 0.225 (90% CI, n=5; seeds: 0.472, 0.000, 0.431, 0.373, 0.000)`.
+
+The training win rate against environment steps: each seed's `results.csv` files, the 8 stages joined end to end and cut into bins.
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.win_rate --training outputs/curriculum/final/heist_mappo --out outputs/mappo_curve.csv
+```
+
+- The interval is 90% by default, the level we report (with at most 5 seeds a 95% interval is mostly noise). `--confidence 0.95` gives a 95% interval; the choices are 0.80, 0.90, 0.95 and 0.99.
+- `--out file.csv` also saves the table: one row per folder, or with `--training` one row per folder and bin (steps, seeds, mean, half-width).
+- `--bin 2e6` sets the training bin in steps (the default is 1M).
+- `--seeds 1 3 4` uses only those seeds of every folder given.
+- A folder with one seed has no interval. A table of t-values in the script covers 2 to 10 seeds.
+
+All the charts and the table of secondary metrics (`summary.csv`: catch rate, timeout rate, messages, hold length and the rest, each with its interval):
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.plot_results --confidence 0.90 --out docs/figures
+```
+
+The runs it reads are listed in `RUNS` at the top of `heist_env/plot_results.py`. It takes about a minute.
+
+A second set of the same charts without the seeds that ended with no working policy, for comparison only:
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.plot_results --min-win 0.05 --out docs/figures/working_seeds
+```
+
+`--min-win 0.05` drops every seed whose evaluation win rate on the 7 maps is under 0.05, prints which seeds it dropped and writes the same line along the bottom of each chart. The seeds are picked after seeing their results, so these charts show what a run reaches when it works; the main result stays the one with every seed.
 
 ## Smoke run
 

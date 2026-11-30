@@ -1,0 +1,154 @@
+run,metric,seeds,mean,ci90_half_width
+MAPPO,win rate,3,0.4253,0.0838
+MAPPO,catch rate,3,0.515,0.0936
+MAPPO,timeout rate,3,0.0597,0.0222
+MAPPO,steal rate,3,0.5926,0.0635
+MAPPO,steps to win,3,80.2561,25.1307
+MAPPO,alarm trips per episode,3,0.4621,0.1235
+MAPPO,TRIP count per episode,3,0.0003,0.0
+MAPPO,thief messages per episode,3,2.2068,3.9372
+MAPPO,hacker messages per episode,3,0.0909,0.1873
+MAPPO,communicator messages per episode,3,61.3678,7.5245
+MAPPO,thief drop rate,3,0.3227,0.0809
+MAPPO,hacker drop rate,3,0.563,0.3453
+MAPPO,communicator drop rate,3,0.0117,0.0237
+MAPPO,holds per episode,3,0.8198,0.1713
+MAPPO,hold length (steps),3,33.2792,16.5923
+MAPPO,episode length (steps),3,69.5255,14.3869
+MAPPO,unshaped return,3,-0.5938,0.2178
+IPPO,win rate,5,0.2752,0.073
+IPPO,catch rate,5,0.5619,0.0687
+IPPO,timeout rate,5,0.1629,0.0372
+IPPO,steal rate,5,0.4322,0.0204
+IPPO,steps to win,5,94.885,28.9065
+IPPO,alarm trips per episode,5,0.3178,0.2076
+IPPO,TRIP count per episode,5,0.0011,0.0009
+IPPO,thief messages per episode,5,5.0005,1.9925
+IPPO,hacker messages per episode,5,0.4678,0.3636
+IPPO,communicator messages per episode,5,95.2658,17.3585
+IPPO,thief drop rate,5,0.4684,0.1317
+IPPO,hacker drop rate,5,0.4615,0.1404
+IPPO,communicator drop rate,5,0.0284,0.0179
+IPPO,holds per episode,5,0.8198,0.102
+IPPO,hold length (steps),5,51.4689,29.7518
+IPPO,episode length (steps),5,99.1001,17.9242
+IPPO,unshaped return,5,-1.0323,0.1895
+MAA2C,win rate,0,,
+MAA2C,catch rate,0,,
+MAA2C,timeout rate,0,,
+MAA2C,steal rate,0,,
+MAA2C,steps to win,0,,
+MAA2C,alarm trips per episode,0,,
+MAA2C,TRIP count per episode,0,,
+MAA2C,thief messages per episode,0,,
+MAA2C,hacker messages per episode,0,,
+MAA2C,communicator messages per episode,0,,
+MAA2C,thief drop rate,0,,
+MAA2C,hacker drop rate,0,,
+MAA2C,communicator drop rate,0,,
+MAA2C,holds per episode,0,,
+MAA2C,hold length (steps),0,,
+MAA2C,episode length (steps),0,,
+MAA2C,unshaped return,0,,
+IA2C,win rate,0,,
+IA2C,catch rate,0,,
+IA2C,timeout rate,0,,
+IA2C,steal rate,0,,
+IA2C,steps to win,0,,
+IA2C,alarm trips per episode,0,,
+IA2C,TRIP count per episode,0,,
+IA2C,thief messages per episode,0,,
+IA2C,hacker messages per episode,0,,
+IA2C,communicator messages per episode,0,,
+IA2C,thief drop rate,0,,
+IA2C,hacker drop rate,0,,
+IA2C,communicator drop rate,0,,
+IA2C,holds per episode,0,,
+IA2C,hold length (steps),0,,
+IA2C,episode length (steps),0,,
+IA2C,unshaped return,0,,
+No communication,win rate,3,0.2838,0.0866
+No communication,catch rate,3,0.664,0.0795
+No communication,timeout rate,3,0.0522,0.0124
+No communication,steal rate,3,0.527,0.1706
+No communication,steps to win,3,113.9157,20.6627
+No communication,alarm trips per episode,3,0.3376,0.2539
+No communication,TRIP count per episode,3,0.006,0.0086
+No communication,thief messages per episode,3,0.0,0.0
+No communication,hacker messages per episode,3,0.0,0.0
+No communication,communicator messages per episode,3,0.0,0.0
+No communication,thief drop rate,0,,
+No communication,hacker drop rate,0,,
+No communication,communicator drop rate,0,,
+No communication,holds per episode,3,0.7955,0.1755
+No communication,hold length (steps),3,43.9479,4.7772
+No communication,episode length (steps),3,81.8322,2.3912
+No communication,unshaped return,3,-0.9406,0.2456
+Full-duplex,win rate,0,,
+Full-duplex,catch rate,0,,
+Full-duplex,timeout rate,0,,
+Full-duplex,steal rate,0,,
+Full-duplex,steps to win,0,,
+Full-duplex,alarm trips per episode,0,,
+Full-duplex,TRIP count per episode,0,,
+Full-duplex,thief messages per episode,0,,
+Full-duplex,hacker messages per episode,0,,
+Full-duplex,communicator messages per episode,0,,
+Full-duplex,thief drop rate,0,,
+Full-duplex,hacker drop rate,0,,
+Full-duplex,communicator drop rate,0,,
+Full-duplex,holds per episode,0,,
+Full-duplex,hold length (steps),0,,
+Full-duplex,episode length (steps),0,,
+Full-duplex,unshaped return,0,,
+Memoryless,win rate,0,,
+Memoryless,catch rate,0,,
+Memoryless,timeout rate,0,,
+Memoryless,steal rate,0,,
+Memoryless,steps to win,0,,
+Memoryless,alarm trips per episode,0,,
+Memoryless,TRIP count per episode,0,,
+Memoryless,thief messages per episode,0,,
+Memoryless,hacker messages per episode,0,,
+Memoryless,communicator messages per episode,0,,
+Memoryless,thief drop rate,0,,
+Memoryless,hacker drop rate,0,,
+Memoryless,communicator drop rate,0,,
+Memoryless,holds per episode,0,,
+Memoryless,hold length (steps),0,,
+Memoryless,episode length (steps),0,,
+Memoryless,unshaped return,0,,
+No alarm penalty,win rate,1,0.3477,
+No alarm penalty,catch rate,1,0.5534,
+No alarm penalty,timeout rate,1,0.0989,
+No alarm penalty,steal rate,1,0.534,
+No alarm penalty,steps to win,1,103.9628,
+No alarm penalty,alarm trips per episode,1,0.3937,
+No alarm penalty,TRIP count per episode,1,0.0,
+No alarm penalty,thief messages per episode,1,5.7614,
+No alarm penalty,hacker messages per episode,1,0.242,
+No alarm penalty,communicator messages per episode,1,84.7737,
+No alarm penalty,thief drop rate,1,0.5011,
+No alarm penalty,hacker drop rate,1,0.4316,
+No alarm penalty,communicator drop rate,1,0.0348,
+No alarm penalty,holds per episode,1,0.7877,
+No alarm penalty,hold length (steps),1,36.3603,
+No alarm penalty,episode length (steps),1,88.5303,
+No alarm penalty,unshaped return,1,-0.7687,
+Single exit reward,win rate,0,,
+Single exit reward,catch rate,0,,
+Single exit reward,timeout rate,0,,
+Single exit reward,steal rate,0,,
+Single exit reward,steps to win,0,,
+Single exit reward,alarm trips per episode,0,,
+Single exit reward,TRIP count per episode,0,,
+Single exit reward,thief messages per episode,0,,
+Single exit reward,hacker messages per episode,0,,
+Single exit reward,communicator messages per episode,0,,
+Single exit reward,thief drop rate,0,,
+Single exit reward,hacker drop rate,0,,
+Single exit reward,communicator drop rate,0,,
+Single exit reward,holds per episode,0,,
+Single exit reward,hold length (steps),0,,
+Single exit reward,episode length (steps),0,,
+Single exit reward,unshaped return,0,,
