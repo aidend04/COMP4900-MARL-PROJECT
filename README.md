@@ -20,7 +20,7 @@ A communicator with an incomplete map guides a thief and a hacker over a half-du
 | `queue_*.ps1` | The scripts that run the final runs on each PC |
 | `docs/ai-use.md` | The AI-use log |
 | `docs/run-analysis.md` | What happened in every final run, stage by stage (`run-analysis-archive.md` has the early runs) |
-| `docs/figures/` | The result charts and `summary.csv`, made by `heist_env.plot_results` (`working_seeds/`: the same without the collapsed seeds; `videos/`: the frame sheets of example episodes that `run-analysis.md` shows) |
+| `docs/figures/` | The result charts and `summary.csv`, made by `heist_env.plot_results` (`working_seeds/`: the same without the collapsed seeds; `frame_sheets/`: the frame sheets of example episodes that `run-analysis.md` shows) |
 | `outputs/` | Runs, checkpoints and videos. Not in Git |
 
 ## Set up

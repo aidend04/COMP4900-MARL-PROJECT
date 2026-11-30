@@ -118,31 +118,31 @@ Examples, each 12 frames spread over one episode (the timer in each frame's pane
 
 **A win (MAPPO seed 1, stage 8, 39 steps).** Both agents walk from the entrance to the painting; the zone turns green (disabled) at step 11 with the hacker and the thief inside; the thief has the painting at step 14; by step 18 the zone is armed again and both walk back; both are gone at step 39. The guard stays by the hall alarm in the top left the whole time.
 
-![A win](figures/videos/win_mappo_seed1_stage8.png)
+![A win](figures/frame_sheets/win_mappo_seed1_stage8.png)
 
 **Stuck holding, the thief exits alone (MAPPO seed 2, stage 3, 214 of 214 steps).** The hacker starts holding at about step 19; the thief has the painting at step 39, walks to the exit and is gone by step 97; the hacker is still on the same cell with the zone disabled in every frame to step 214.
 
-![Stuck holding, the thief exits](figures/videos/stuck_mappo_seed2_stage3.png)
+![Stuck holding, the thief exits](figures/frame_sheets/stuck_mappo_seed2_stage3.png)
 
 **Stuck holding, the thief stays (IA2C seed 1, stage 3, 266 of 266 steps).** The hacker holds from about step 24 to the end; the thief has the painting by step 73 and then moves around inside the disabled zone, next to the painting, until the time limit.
 
-![Stuck holding, the thief stays](figures/videos/stuck_ia2c_seed1_stage3.png)
+![Stuck holding, the thief stays](figures/frame_sheets/stuck_ia2c_seed1_stage3.png)
 
 **A catch after the steal (MAPPO seed 1, stage 8, 31 steps).** The zone is disabled at step 11 and the thief has the painting at step 14. The thief walks off; the hacker keeps holding through step 28 while the guard walks up from the bottom; at step 31 the guard is next to both agents.
 
-![A catch after the steal](figures/videos/caught_mappo_seed1_stage8.png)
+![A catch after the steal](figures/frame_sheets/caught_mappo_seed1_stage8.png)
 
 **After the collapse (MAPPO seed 5, stage 8 at 30M steps, 205 of 205 steps).** A hall alarm goes to alert at step 19 with the thief next to it, which calls the guard there. From step 37 the hacker holds the painting's alarm at the top; the thief stays on or next to the entrance for the rest of the episode and never goes to the painting; the guard stays around the hall alarm between them.
 
-![After the collapse](figures/videos/collapse_mappo_seed5_stage8.png)
+![After the collapse](figures/frame_sheets/collapse_mappo_seed5_stage8.png)
 
 **A2C in the last stage (IA2C seed 2, stage 8, 21 steps).** Both agents stay within two cells of the entrance for 20 steps with the guard a few cells away; the painting's zone stays armed; at step 21 the guard's sight reaches them.
 
-![A2C in the last stage](figures/videos/caught_ia2c_seed2_stage8.png)
+![A2C in the last stage](figures/frame_sheets/caught_ia2c_seed2_stage8.png)
 
 **No shaping (single exit reward, stage 8, 83 steps).** The thief and the hacker move around the lower right of the map and never go near the painting at the top; at step 83 the thief walks into the guard's sight.
 
-![No shaping](figures/videos/random_single_exit_stage8.png)
+![No shaping](figures/frame_sheets/random_single_exit_stage8.png)
 
 ## 5. Final runs, one by one
 
