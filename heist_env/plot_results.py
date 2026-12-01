@@ -395,6 +395,86 @@ def no_curriculum(archive, out, bin_steps=5e5):
     save(figure, out, "no_curriculum_runs.png")
 
 
+def decoys(names, evals, curricula, out):
+    """RQ3: TRIP (a false alarm that calls the guard) per curriculum stage, and
+    the share of evaluation episodes (7 maps) that used one, with their win rate."""
+    figure, (left, right) = plt.subplots(
+        1, 2, figsize=(14, 4.8), gridspec_kw={"width_ratios": [1.35, 1]}
+    )
+    for axes in (left, right):
+        axes.grid(axis="y", color="#e1e0d9", linewidth=0.8)
+        axes.set_axisbelow(True)
+        for side in ("top", "right"):
+            axes.spines[side].set_visible(False)
+
+    stages = []
+    for run, colour in zip(names, COLOURS):
+        per_stage = {}
+        for seed in seed_folders(curricula / RUNS[run], KEEP.get(run)):
+            for stage in seed.iterdir():
+                if not (stage / "results.csv").exists():
+                    continue
+                with open(stage / "results.csv", newline="") as file:
+                    trips = [
+                        float(r["heist/mean_trip_count"])
+                        for r in csv.DictReader(file)
+                        if r.get("heist/mean_trip_count")
+                    ]
+                if trips:
+                    trip_mean = statistics.mean(trips)
+                    per_stage.setdefault(stage.name, []).append(trip_mean)
+        if not per_stage:  # every seed of this run was dropped
+            continue
+        stages = sorted(per_stage, key=lambda s: int(s.split("_")[0]))
+        means = [statistics.mean(per_stage[s]) for s in stages]
+        left.plot(
+            range(len(stages)), means, color=colour, linewidth=2, marker="o", label=run
+        )
+    guard = next((i for i, s in enumerate(stages) if "guard" in s), None)
+    if guard is not None:
+        left.axvline(guard - 0.5, color=INK, linestyle="--", linewidth=1)
+        left.text(guard - 0.4, 4.5, "guard\nadded", fontsize=9, color=INK)
+    left.set_yscale("symlog", linthresh=0.01)
+    left.set_ylim(0, 10)
+    labels = [s.replace("_", "\n", 1).replace("_", " ") for s in stages]
+    left.set_xticks(range(len(stages)), labels, fontsize=8)
+    left.set_ylabel("TRIP actions per episode (log scale)")
+    left.set_title(
+        "Training: TRIP per episode by curriculum stage",
+        loc="left", fontsize=12, fontweight="bold", pad=24,
+    )
+    add_legend(left)
+
+    for x, (run, colour) in enumerate(zip(names, COLOURS)):
+        tripped = won = total = 0
+        for seed in seed_folders(evals / RUNS[run], KEEP.get(run)):
+            with open(seed / "episodes.csv", newline="") as file:
+                for row in csv.DictReader(file):
+                    if row["map"] == "baseline":
+                        continue
+                    total += 1
+                    if float(row["trip_count"]) > 0:
+                        tripped += 1
+                        won += float(row["win"]) > 0
+        if not total:
+            continue
+        share = tripped / total
+        right.bar(x, share, width=0.6, color=colour)
+        rate = f"{won / tripped * 100:.0f}% won" if tripped else "none"
+        right.text(
+            x, share + 0.012, f"{share * 100:.2f}% of eps\n{tripped} eps, {rate}",
+            ha="center", fontsize=8.5,
+        )
+    right.set_xticks(range(len(names)), names, fontsize=9)
+    right.set_ylim(0, 0.45)
+    right.set_ylabel("Share of episodes with a TRIP")
+    right.set_title(
+        "Evaluation (7 maps): episodes with a TRIP",
+        loc="left", fontsize=12, fontweight="bold", pad=24,
+    )
+    save(figure, out, "rq3_trips.png")
+
+
 def write_summary(evals, confidence, out):
     """summary.csv: every metric's mean and interval across seeds, per run."""
     percent = round(confidence * 100)
@@ -453,6 +533,7 @@ def main():
     hold_lengths(["MAPPO", "IPPO", "No communication", "No alarm penalty"], evals, out)
     messages(["MAPPO", "IPPO", "MAA2C", "IA2C", "Full-duplex"], evals, out)
     win_by_stage(ALGORITHMS, curricula, out)
+    decoys(ALGORITHMS, evals, curricula, out)
     learning_curves(ALGORITHMS, curricula, args.confidence, out)
     if archive.exists() and args.min_win is None:  # one seed each: nothing to drop
         no_curriculum(archive, out)
