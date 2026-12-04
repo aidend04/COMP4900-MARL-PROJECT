@@ -26,24 +26,24 @@ common:
 stages:
   - name: steal_and_return      # guard off, no hall alarms, no alarm penalty
     max_steps: 3.0e+7
-    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: 0}
+    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: 0, env.rewards.caught: -1, env.rewards.timeout: -1, env.rewards.steal: 0.5}
     gate:
       - {metric: heist/win, at_least: 0.8}
   - name: hold                  # the alarm penalty comes on
     max_steps: 1.0e+7
-    overrides: {env.guard: false, env.hall_alarm_cap: 0}
+    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.caught: -1, env.rewards.timeout: -1, env.rewards.steal: 0.5}
     gate:
       - {metric: heist/win, at_least: 0.9}
       - {metric: heist/alarm_trips, at_most: 0.3}
   - name: hold_clean            # a larger penalty until the release is clean
     max_steps: 1.5e+7
-    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: -0.5}
+    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: -0.5, env.rewards.caught: -1, env.rewards.timeout: -1, env.rewards.steal: 0.5}
     gate:
       - {metric: heist/win, at_least: 0.9}
       - {metric: heist/alarm_trips, at_most: 0.2}
   - name: guard_still           # sight radius 1; the guard stands still until an alarm calls it; a catch costs less than a timeout
     max_steps: 2.5e+7
-    overrides: {env.guard_patrol_move_probability: 0, env.hall_alarm_cap: 0, env.rewards.caught: -0.5, env.rewards.timeout: -1.5}
+    overrides: {env.guard_patrol_move_probability: 0, env.hall_alarm_cap: 0, env.rewards.caught: -0.5, env.rewards.timeout: -1.5, env.rewards.steal: 0.5}
     gate:
       - {metric: heist/win, at_least: 0.6}
       - {metric: heist/timeout, at_most: 0.15}
@@ -67,6 +67,6 @@ stages:
     gate:
       - {metric: heist/win, at_least: 0.5}
       - {metric: heist/timeout, at_most: 0.15}
-  - name: full                  # the spec's environment, with the patrol at 0.1 and the harsher catch
+  - name: full                  # configs/env/heist.yaml's values (as two_hall_alarms, with no gate)
     overrides: {env.rewards.caught: -1.5, env.rewards.timeout: -2, env.rewards.steal: 0}
     gate: null

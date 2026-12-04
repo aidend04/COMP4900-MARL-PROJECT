@@ -210,8 +210,8 @@ def test_rewards_read_by_key(env):
         env: The environment from gym.make.
     """
     assert env.rewards["win"] == 1
-    assert env.rewards["caught"] == -1
-    assert env.rewards["timeout"] == -1
+    assert env.rewards["caught"] == -1.5
+    assert env.rewards["timeout"] == -2
     assert env.rewards["early_exit"] == -2
     assert env.rewards["safe_exit"] == 0
     assert env.rewards["alarm_triggered"] == -0.125

@@ -278,6 +278,10 @@ def test_default_file_loads():
     assert curriculum.common == {
         "env.rewards.alarm_triggered": -0.125,
         "algorithm.entropy_coef": 0.01,
+        "env.rewards.caught": -1,
+        "env.rewards.timeout": -1,
+        "env.rewards.steal": 0.5,
+        "env.guard_patrol_move_probability": 0.5,
     }
 
 
@@ -649,12 +653,20 @@ def test_stage_overrides_win_over_common():
     assert overrides == {
         "env.rewards.alarm_triggered": 0,
         "algorithm.entropy_coef": 0.01,
+        "env.rewards.caught": -1,
+        "env.rewards.timeout": -1,
+        "env.rewards.steal": 0.5,
+        "env.guard_patrol_move_probability": 0.5,
         "env.map": "baseline",
         "env.guard": False,
     }
     assert list(overrides) == [
         "env.rewards.alarm_triggered",
         "algorithm.entropy_coef",
+        "env.rewards.caught",
+        "env.rewards.timeout",
+        "env.rewards.steal",
+        "env.guard_patrol_move_probability",
         "env.map",
         "env.guard",
     ]
