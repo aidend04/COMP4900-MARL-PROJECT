@@ -1,7 +1,6 @@
 """
-The random-policy run (card "Environment tests and speed check"): play many
-episodes with random valid actions, check nothing crashes, and measure how many
-environment steps run per second.
+The random-policy run: play many episodes with random valid actions, check
+nothing crashes, and measure how many environment steps run per second.
 
 Two random policies are run and reported apart:
     "uniform": every agent picks uniformly from its valid actions
@@ -175,9 +174,7 @@ def run_episodes(
     if not isinstance(heist, HeistEnv):
         raise TypeError(f"expected a HeistEnv, got {type(heist).__name__}")
 
-    # Run episodes
     for episode in range(n_episodes):
-        # Reset the environment
         reset_start = time.perf_counter()
         _, info = env.reset(seed=seed if episode == 0 else None)
         reset_end = time.perf_counter()
@@ -186,7 +183,6 @@ def run_episodes(
         terminated = False
         truncated = False
 
-        # Step until terminated or truncated
         while not (terminated or truncated):
             carrying = heist.thief_carrying_painting
             actions = random_actions(

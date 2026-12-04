@@ -31,7 +31,7 @@ SEEDS = range(1000)
 # least D_min BFS steps from the entrance, so every map needs one.
 LARGEST_GUARD_SPAWN_MIN_DISTANCE = 8
 
-# The regression config from review item 2.4.1: a painting distance lowered in
+# A regression config: a painting distance lowered in
 # tuning to 8, with D_min at the top of its range. The painting cell is not floor,
 # so a map can meet the painting rule while its furthest floor cell is closer
 # than D_min. The defaults (painting 10, D_min 6) never hit this.
@@ -429,7 +429,7 @@ def test_every_map_has_a_guard_spawn_cell(maps):
 def test_every_short_painting_map_has_a_guard_spawn_cell():
     """
     Test that with painting_min_distance 8 and guard_spawn_min_distance 8 (the
-    review's regression config), every map from 1,000 seeds has at least one
+    regression config), every map from 1,000 seeds has at least one
     legal guard spawn cell.
 
     Random walls alone have not made a map without one (0 of 1,000 seeds, even
@@ -444,7 +444,7 @@ def test_every_short_painting_map_has_a_guard_spawn_cell():
 
 def no_spawn_map_first(monkeypatch):
     """
-    Make generate_map draw the review's example map (NO_SPAWN_MAP) on its first
+    Make generate_map draw the no-spawn example map (NO_SPAWN_MAP) on its first
     attempt, and draw at random as usual after that.
 
     The first attempt gets a 10x10 size, walls on every interior row from 2 down,
@@ -486,7 +486,7 @@ def no_spawn_map_first(monkeypatch):
 
 def test_the_review_example_passes_every_other_rule(monkeypatch):
     """
-    Test that the review's example map is only rejected for the guard rule: it
+    Test that the no-spawn example map is only rejected for the guard rule: it
     loads with painting_min_distance 8, and with guard_spawn_min_distance 7 (its
     furthest floor cell) generate_map keeps it on the first attempt. Without this
     check, the rejection test below could pass because of some other rule.
@@ -511,7 +511,7 @@ def test_the_review_example_passes_every_other_rule(monkeypatch):
 
 def test_the_review_example_is_rejected(monkeypatch):
     """
-    Test that generate_map rejects the review's example map with
+    Test that generate_map rejects the no-spawn example map with
     guard_spawn_min_distance 8, and that the rejected map uses up an attempt:
     with one attempt it raises RuntimeError.
 
@@ -527,7 +527,7 @@ def test_the_review_example_is_rejected(monkeypatch):
 
 def test_a_rejected_map_is_replaced_by_one_with_a_spawn_cell(monkeypatch):
     """
-    Test that after rejecting the review's example map, generate_map draws a new
+    Test that after rejecting the no-spawn example map, generate_map draws a new
     map on its next attempt, and that one has a guard spawn cell.
 
     Parameters:
@@ -582,7 +582,7 @@ def test_placement_never_needs_the_safety_net(monkeypatch, kwargs):
     Test that the placement steps alone make valid maps: _validate_map never
     rejects one. generate_map retries on a rejection, so without this test a
     placement bug would only make generation slower, and every rule test above
-    would still pass. It also runs on the review's regression config, where the
+    would still pass. It also runs on the regression config, where the
     guard-spawn step rejects maps before they reach _validate_map.
 
     Parameters:

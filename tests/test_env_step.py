@@ -1,5 +1,5 @@
 """
-Tests for HeistEnv.step (card "Step function and reset").
+Tests for HeistEnv.step.
 
 Most tests use the baseline map and set up a scene by writing the episode's
 state through the attributes reset sets: thief_position, hacker_position,

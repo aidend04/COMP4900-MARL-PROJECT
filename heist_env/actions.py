@@ -108,7 +108,7 @@ def move(
     action: GroundAgentAction,
 ) -> tuple[int, int]:
     """
-    Return a ground agent's position after a move action (card "Moving").
+    Return a ground agent's position after a move action.
 
     A move goes one cell. Moving into a wall, padding or off the grid leaves the
     agent where it is; this is not masked. Both ground agents may stand on the
@@ -142,7 +142,7 @@ def steal(
     painting_alarm_held: bool,
 ) -> bool:
     """
-    Return whether the thief carries the painting after STEAL (card "Stealing").
+    Return whether the thief carries the painting after STEAL.
 
     STEAL works only for the thief, only on the painting cell, only while it
     is not already carrying, and only while the hacker holds the painting's
@@ -167,7 +167,7 @@ def steal(
 
 class ExitOutcome(Enum):
     """
-    What an EXIT does (card "EXIT"; see "Episode end" in CLAUDE.md).
+    What an EXIT does (see "Episode end" in CLAUDE.md).
 
     SAFE: after the steal. The agent leaves the grid for good: it is safe,
     cannot come back, and can no longer move or use the radio. The episode goes
@@ -187,7 +187,7 @@ def exit_outcome(
     painting_stolen: bool,
 ) -> Optional[ExitOutcome]:
     """
-    Return what a ground agent's EXIT does this step (card "EXIT").
+    Return what a ground agent's EXIT does this step.
 
     EXIT works only on the entrance/exit cell. Whether it is safe depends on
     whether the painting has been stolen yet, for either ground agent: the

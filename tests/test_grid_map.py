@@ -485,7 +485,7 @@ def test_the_zone_check_uses_the_maps_radius():
 
 def test_load_map_rejects_overlapping_zones(tmp_path):
     """
-    Test Ethan's request: load_map itself rejects a map file whose zones
+    Test that load_map itself rejects a map file whose zones
     overlap, instead of the file loading and failing later at reset.
     """
     path = tmp_path / "map.txt"
@@ -504,7 +504,7 @@ NO_SPAWN_LIMITS = dict(LIMITS, painting_min_distance=8)
 
 def test_a_map_with_no_guard_spawn_cell_is_rejected():
     """
-    Test that parse_map rejects the review's example map when no floor cell is
+    Test that parse_map rejects the no-spawn example map when no floor cell is
     guard_spawn_min_distance (8) steps from the entrance, and that the message
     names the config key to change.
     """
@@ -527,7 +527,7 @@ def test_a_map_with_a_guard_spawn_cell_loads(distance):
 
 def test_load_map_rejects_a_map_with_no_guard_spawn_cell(tmp_path):
     """
-    Test Ethan's request: load_map itself rejects such a file, instead of the
+    Test that load_map itself rejects such a file, instead of the
     file loading and failing later when the guard spawns at reset.
     """
     path = tmp_path / "map.txt"

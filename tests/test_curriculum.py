@@ -393,7 +393,7 @@ def test_default_file_commands_are_valid_hydra_overrides():
         (gate_of([{"metric": "heist/win", "at_most": float("-inf")}]), "finite"),
         (changed(total_steps=float("inf")), "total_steps"),
         (changed_stage(0, max_steps=float("nan")), "max_steps"),
-        # The last stage's guaranteed minimum (Aiden's Nov 22 review note).
+        # The last stage's guaranteed minimum.
         (removed("last_stage_min_steps"), "last_stage_min_steps"),
         (changed(last_stage_min_steps=0), "last_stage_min_steps"),
         (changed(last_stage_min_steps=-1.0e6), "last_stage_min_steps"),
@@ -578,7 +578,7 @@ def test_stop_when_matches_the_codebase_gate(tmp_path):
             "algorithm.stop_when={window:5,"
             "conditions:[{metric:heist/win,at_most:0.5}]}",
         ),
-        # Plain paths stay unquoted; odd ones are quoted (Aiden's Nov 22 note).
+        # Plain paths stay unquoted; odd ones are quoted.
         ("x", "C:/runs/a-b_c.1/model_s5.pt", "x=C:/runs/a-b_c.1/model_s5.pt"),
         ("x", "C:/runs/a[1]/m=2.pt", "x='C:/runs/a[1]/m=2.pt'"),
         ("x", "C:/My Runs/model_s5.pt", "x='C:/My Runs/model_s5.pt'"),
@@ -1164,7 +1164,7 @@ def test_write_manifest_gives_up_after_its_tries(tmp_path, monkeypatch):
     assert cur.load_manifest(path) == old
 
 
-# --- Start from a checkpoint (Aiden's Nov 22 list item 2) ------------------------
+# --- Start from a checkpoint ---------------------------------------------------
 
 SEED_DIR = "outputs/curriculum/two_stage_test/heist_maa2c/seed7"
 

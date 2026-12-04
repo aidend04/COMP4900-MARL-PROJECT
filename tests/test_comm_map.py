@@ -86,7 +86,7 @@ def test_starting_map_keeps_walls_exit_and_painting(comm_map, grid_map):
 def test_starting_map_hides_alarms_and_the_guard(comm_map):
     """
     Test that the starting map shows no alarms (the hall alarm's cell reads as
-    floor) and no guard position (requirement 7.1).
+    floor) and no guard position.
     """
     assert comm_map.known_alarms == set()
     assert comm_map.guard_last_reported is None
@@ -107,7 +107,7 @@ def test_layout_is_read_only(comm_map):
 
 def test_a_reported_alarm_is_marked(comm_map):
     """
-    Test that a delivered REPORT_ALARM marks that alarm (requirement 7.2).
+    Test that a delivered REPORT_ALARM marks that alarm.
     """
     comm_map.write_alarm(HALL_ALARM)
 
@@ -137,7 +137,7 @@ def test_reporting_the_same_alarm_twice_keeps_one_mark(comm_map):
 def test_a_reported_guard_is_stored_and_replaced(comm_map):
     """
     Test that a delivered REPORT_GUARD stores the guard's position, and a later
-    report replaces it (requirement 7.3).
+    report replaces it.
     """
     comm_map.write_guard((4, 4))
     assert comm_map.guard_last_reported == (4, 4)
@@ -159,7 +159,7 @@ def test_a_guard_report_with_no_position_keeps_the_last_one(comm_map):
 def test_marks_never_fade(comm_map):
     """
     Test that marks stay on the map however many other reports follow: there
-    are no staleness levels (requirement 7.4).
+    are no staleness levels.
     """
     comm_map.write_alarm(HALL_ALARM)
 

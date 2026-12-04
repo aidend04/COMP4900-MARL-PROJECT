@@ -28,7 +28,7 @@ def draw_grid(
 ) -> np.ndarray:
     """
     Draw the padded frame's tiles, one cell_pixels square per cell, in their
-    GRID_COLOURS (card "Display Grid"). The map sits at its centring offset and
+    GRID_COLOURS. The map sits at its centring offset and
     padding is drawn in the padding colour.
 
     Parameters:
@@ -205,7 +205,7 @@ def draw_figures(
 ) -> None:
     """
     Draw the thief, the hacker and the guard as discs in their cells, each with
-    its letter from FIGURES when show_letters is on (card "Agent Lettering").
+    its letter from FIGURES when show_letters is on.
     A figure whose position is None (an agent that has exited) is not drawn.
 
     While the thief carries the painting, its disc gets a small square in the

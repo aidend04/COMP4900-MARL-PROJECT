@@ -1,5 +1,5 @@
 """
-Tests for the guard switch (card "Add guard on/off switch").
+Tests for the guard switch.
 
 With guard: false no guard spawns, so nobody is caught and alerts go unheard,
 but every observation and true-state shape stays the same: the guard channel,

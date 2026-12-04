@@ -86,7 +86,6 @@ def _add_interior_walls(
     # Number of walls to place based on density
     num_walls = int(interior_cells * wall_density)
 
-    # Randomly select indices for walls
     wall_indices = rng.choice(interior_cells, size=num_walls, replace=False)
 
     # The interior is a view of grid, so setting its flat indices sets the walls

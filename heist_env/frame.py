@@ -83,7 +83,6 @@ def pad_to_frame(grid: np.ndarray, max_map_size: Sequence[int]) -> np.ndarray:
         col_offset : col_offset + grid_width,
     ] = grid
 
-    # Make the frame read-only
     frame.setflags(write=False)
 
     return frame

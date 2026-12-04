@@ -23,7 +23,7 @@ MAP = [
 ]
 ENTRANCE, HALL_ALARM, PAINTING = (1, 0), (3, 3), (8, 8)
 
-# The review's example of a map with no guard spawn cell (review item 2.4.1). The
+# An example of a map with no guard spawn cell. The
 # entrance is at (0, 1) and the painting at (1, 8), 8 steps away, with walls
 # across interior row 2. Everything below row 1 is wall too, so no floor is cut
 # off. It passes every loader rule with painting_min_distance 8, but its furthest
