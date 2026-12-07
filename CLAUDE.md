@@ -512,7 +512,7 @@ Everything else in this file is decided. If a question comes up that this file d
 ## AI use
 
 - Review every change Claude makes before committing it.
-- Log each meaningful use as a new row in `docs/ai-use.md`, following the format and steps in that file (entry ID, date and contributor, tool, purpose, affected files, Kanban card, PR, human review). The course requires us to cite AI use.
+- Log each meaningful use as a new entry in `docs/ai-use.md` (a heading and a short field list, plus a row in its index), following the format and steps in that file (entry ID, date and contributor, tool, purpose, affected files, Kanban card, PR, human checks written as results). The course requires us to cite AI use.
 - List the entry IDs in the PR description's "AI use" section.
 
 ## Where things live
