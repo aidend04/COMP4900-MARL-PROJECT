@@ -102,6 +102,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 | [AI-095](#ai-095) | 2026-11-30 | Ethan | Config defaults follow the full stage |
 | [AI-096](#ai-096) | 2026-12-04 | Ethan | Repo clean-up |
 | [AI-097](#ai-097) | 2026-12-07 | Ethan | Human checks and log layout |
+| [AI-098](#ai-098) | 2026-12-07 | Ethan | Queue setup step points at `main` |
 
 ## Entries
 
@@ -1231,6 +1232,18 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **What Claude did:** Card [Finish the AI log human checks and fix the table layout](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6af294448f080cb36fbab090), from the TA's feedback: Claude turned the log's table into one heading per entry with an index, and rewrote every entry's human checks as results. It read each PR's reviews with the GitHub CLI to record who approved it and whether they asked for changes first, and wrote the proposal-stage checks (AI-002 to AI-008) from what the final proposal and the requirements doc settled.
 - **Files:** `docs/ai-use.md`, `CLAUDE.md` (AI-use line).
 - **Human checks:** Ethan chose the layout and reviewed the diff; every PR named in the log was checked against GitHub. PR #107 is still open, waiting for Aiden's approval.
+- **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
+
+### AI-098
+
+**Queue setup step points at `main`**
+
+- **Date:** 2026-12-07
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
+- **What Claude did:** From a review comment on PR #107: the first "Before starting" step told users to pull `aiden/slow-guard-curriculum`, a pre-merge branch a fresh clone won't have. Claude changed it to check out and pull `main`.
+- **Files:** `configs/curriculum/README.md`.
+- **Human checks:** Ethan passed on the review comment and reviewed the one-line diff; no other file names the old branch. PR #107 is still open, waiting for Aiden's approval.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ## Keeping the log up to date

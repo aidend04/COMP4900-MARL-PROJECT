@@ -30,7 +30,7 @@ Since the restart, Aiden's PC runs MAPPO seeds 4 and 5 first (A08, A09), then MA
 
 ## Before starting (both PCs)
 
-1. `git pull` on `aiden/slow-guard-curriculum`, with nothing uncommitted (`git status` is clean). The queue prints the commit when it starts: both PCs must show the same one.
+1. `git checkout main` and `git pull`, with nothing uncommitted (`git status` is clean). The queue prints the commit when it starts: both PCs must show the same one.
 2. Pause Windows Update until Nov 30 and check the PC does not go to sleep. The queue keeps Windows awake while it runs, but it cannot stop an update's restart.
 3. Close anything else that uses the GPU. Run nothing else on the PC: two training runs at once run out of Windows paging file.
 4. Print the plan and read it: every run should say `not started`, none `CONFIG FILE MISSING`.
