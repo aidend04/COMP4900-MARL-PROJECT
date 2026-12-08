@@ -37,7 +37,7 @@ def scale_position(
     The position is shifted into the frame by the centring offset first, then
     x = col / (frame width - 1) and y = row / (frame height - 1), so the
     frame's top-left cell is (0, 0) and its bottom-right cell is (1, 1). The
-    ground agents' own (x, y) uses this too (card "Observations").
+    ground agents' own (x, y) uses this too.
 
     Parameters:
         position: (row, col) of the cell, in map coordinates.
@@ -70,7 +70,7 @@ def message_slot(
     DROPPED never carry a position.
 
     The message type comes from LineResult, and the position from the
-    coordinate fill (card "Message types and coordinate fill").
+    coordinate fill.
 
     Parameters:
         message: The Message that arrived on this line (NONE if nothing did).

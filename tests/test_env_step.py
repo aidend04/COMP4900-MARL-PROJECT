@@ -1,5 +1,5 @@
 """
-Tests for HeistEnv.step (card "Step function and reset").
+Tests for HeistEnv.step.
 
 Most tests use the baseline map and set up a scene by writing the episode's
 state through the attributes reset sets: thief_position, hacker_position,
@@ -31,6 +31,7 @@ from heist_env.actions import ThiefAction as T
 from heist_env.agents import Agent
 from heist_env.alarms import PAINTING_ALARM, AlarmState
 from heist_env.comm_map import CHANNELS
+from heist_env.env import CATCH_KEYS
 from heist_env.guard import guard_sight, search_path
 from heist_env.observations import (
     GROUND_CHANNELS,
@@ -42,7 +43,7 @@ from heist_env.observations import (
     message_slot,
     true_state_size,
 )
-from heist_env.radio import Message
+from heist_env.radio import MESSAGE_COUNT_KEYS, Message
 from heist_env.tiles import is_walkable
 
 ENTRANCE = (0, 1)
@@ -55,6 +56,9 @@ IN_ZONE = (5, 5)
 FAR = (8, 1)
 
 STEP_COST = 0.001
+# The end rewards in configs/env/heist.yaml.
+CAUGHT = -1.5
+TIMEOUT = -2
 ALARM = 0.125
 
 QUIET = (T.STAY, H.STAY, C.SILENT)
@@ -71,6 +75,8 @@ METRIC_KEYS = {
     "trip_count",
     "shaping",
     "stolen",
+    "message_counts",
+    *CATCH_KEYS,
 }
 
 
@@ -637,6 +643,8 @@ def test_report_uses_positions_from_the_start_of_the_step(env):
     """
     env.hacker_position = (2, 5)
     env.guard.position = (2, 7)
+    # Make the patrol step always move, so the guard leaves (2, 7).
+    env.guard.patrol_move_probability = 1.0
 
     obs, *_ = env.step((T.STAY, H.REPORT_GUARD, C.SILENT))
 
@@ -1083,7 +1091,7 @@ def test_caught_when_the_guard_steps_next_to_an_agent(env):
     """
     Test the catch: the hacker stands on the guard's cell, so the guard sees it
     after its one patrol step, whichever way it goes. The catch ends the
-    episode with -1 for all three agents.
+    episode with CAUGHT for all three agents.
 
     Parameters:
         env: The baseline environment.
@@ -1092,7 +1100,7 @@ def test_caught_when_the_guard_steps_next_to_an_agent(env):
     env.hacker_position = (2, 7)
     _, rewards, terminated, _, info = env.step(QUIET)
 
-    assert_rewards(rewards, -1 - STEP_COST)
+    assert_rewards(rewards, CAUGHT - STEP_COST)
     assert terminated is True
     assert info["metrics"]["outcome"] == "caught"
     assert info["metrics"]["caught"] is True
@@ -1161,7 +1169,7 @@ def test_sight_is_checked_from_every_cell(env, cells_moved, seen_from):
     """
     Test that the guard checks its sight from its cell before it moves, then
     after each cell it moves: an agent in sight from only one of those cells is
-    caught, with -1 for all three agents.
+    caught, with CAUGHT for all three agents.
 
     Parameters:
         env: The baseline environment.
@@ -1173,7 +1181,7 @@ def test_sight_is_checked_from_every_cell(env, cells_moved, seen_from):
     _, rewards, terminated, _, info = env.step(QUIET)
 
     assert terminated is True
-    assert_rewards(rewards, -1 - STEP_COST)
+    assert_rewards(rewards, CAUGHT - STEP_COST)
     assert info["metrics"]["outcome"] == "caught"
 
 
@@ -1193,7 +1201,7 @@ def test_guard_that_does_not_move_still_sees(env):
 
     assert env.guard.position == (2, 7)
     assert terminated is True
-    assert_rewards(rewards, -1 - STEP_COST)
+    assert_rewards(rewards, CAUGHT - STEP_COST)
 
 
 def test_exited_agent_cannot_be_caught(env):
@@ -1235,8 +1243,8 @@ def test_no_timeout_before_t_max(env):
 
 def test_timeout_at_t_max(env):
     """
-    Test that the episode ends when t reaches T_max, with -1 for all three
-    agents, as terminated, not truncated.
+    Test that the episode ends when t reaches T_max, with TIMEOUT for all
+    three agents, as terminated, not truncated.
 
     Parameters:
         env: The baseline environment.
@@ -1244,7 +1252,7 @@ def test_timeout_at_t_max(env):
     env.t = env.T_max - 1
     _, rewards, terminated, truncated, info = env.step(QUIET)
 
-    assert_rewards(rewards, -1 - STEP_COST)
+    assert_rewards(rewards, TIMEOUT - STEP_COST)
     assert terminated is True and truncated is False
     assert info["metrics"]["outcome"] == "timeout"
     assert info["metrics"]["timeout"] is True
@@ -1277,7 +1285,7 @@ def test_catch_on_the_last_step_beats_the_timeout(env):
     env.hacker_position = (2, 7)
     _, rewards, _, _, info = env.step(QUIET)
 
-    assert_rewards(rewards, -1 - STEP_COST)
+    assert_rewards(rewards, CAUGHT - STEP_COST)
     assert info["metrics"]["outcome"] == "caught"
 
 
@@ -1312,6 +1320,132 @@ def test_message_metrics(env):
 
     assert list(info["metrics"]["messages_sent"]) == [1, 1, 1]
     assert list(info["metrics"]["messages_dropped"]) == [1, 0, 1]
+
+
+def test_message_counts_by_type(env):
+    """
+    Test the count of each message by its type: every message has a key, a
+    sent message adds one to its own key, and a dropped one still counts.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    # The thief's report and the communicator's WAIT collide and are dropped.
+    env.step((T.REPORT_DONE, H.STAY, C.WAIT_THIEF))
+    env.step((T.STAY, H.REPORT_DONE, C.SILENT))
+    env.step((T.STAY, H.REPORT_DONE, C.GO_ALARM_HACKER))
+    *_, info = env.step((T.EXIT, H.STAY, C.SILENT))
+
+    counts = info["metrics"]["message_counts"]
+    assert tuple(counts) == MESSAGE_COUNT_KEYS
+    sent = {key: count for key, count in counts.items() if count}
+    assert sent == {
+        "thief_report_done": 1,
+        "hacker_report_done": 2,
+        "comm_wait_thief": 1,
+        "comm_go_alarm_hacker": 1,
+    }
+
+
+def test_message_count_keys():
+    """
+    Test the 15 message names: 3 reports for each ground agent and the
+    communicator's 9 instructions, with no name twice.
+    """
+    assert len(MESSAGE_COUNT_KEYS) == len(set(MESSAGE_COUNT_KEYS)) == 15
+    assert MESSAGE_COUNT_KEYS[0] == "thief_report_alarm"
+    assert MESSAGE_COUNT_KEYS[5] == "hacker_report_done"
+    assert MESSAGE_COUNT_KEYS[6] == "comm_go_painting_thief"
+    assert MESSAGE_COUNT_KEYS[-1] == "comm_go_alarm_hacker"
+
+
+def catch_metrics(info):
+    """
+    Return the names of the catch metrics that are True in the last step's
+    info.
+    """
+    return {key for key in CATCH_KEYS if info["metrics"][key]}
+
+
+def test_catch_metrics_are_false_without_a_catch(env):
+    """
+    Test that an episode that ends another way has every catch metric False.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    *_, info = env.step((T.EXIT, H.STAY, C.SILENT))
+
+    assert all(info["metrics"][key] is False for key in CATCH_KEYS)
+
+
+def test_catch_metrics_for_the_hacker_on_patrol(env):
+    """
+    Test a patrolling guard that catches the hacker alone: only hacker_caught
+    is True.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.guard.position = (2, 7)
+    env.hacker_position = (2, 7)
+
+    *_, info = env.step(QUIET)
+
+    assert catch_metrics(info) == {"hacker_caught"}
+
+
+def test_catch_metrics_for_a_holding_hacker(env):
+    """
+    Test a hacker caught while it holds an alarm, the HACK of this step
+    included: hacker_caught_holding is True.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.hacker_position = IN_ZONE
+    env.guard.position = IN_ZONE
+
+    *_, info = env.step((T.STAY, H.HACK, C.SILENT))
+
+    assert info["metrics"]["outcome"] == "caught"
+    assert catch_metrics(info) == {"hacker_caught", "hacker_caught_holding"}
+
+
+def test_catch_metrics_for_a_carrying_thief(env):
+    """
+    Test a thief caught with the painting: thief_caught and
+    thief_caught_carrying are True, and the hacker's are not.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    env.guard.position = (2, 7)
+    env.thief_position = (2, 7)
+    env.thief_carrying_painting = True
+
+    *_, info = env.step(QUIET)
+
+    assert catch_metrics(info) == {"thief_caught", "thief_caught_carrying"}
+
+
+def test_catch_metrics_for_a_searching_guard(env):
+    """
+    Test a searching guard that catches both agents on one cell: both are
+    caught, and caught_guard_searching is True.
+
+    Parameters:
+        env: The baseline environment.
+    """
+    search_scene(env, cells_moved=2, seen_from=2)
+
+    *_, info = env.step(QUIET)
+
+    assert catch_metrics(info) == {
+        "thief_caught",
+        "hacker_caught",
+        "caught_guard_searching",
+    }
 
 
 def test_alarm_and_trip_metrics(env):

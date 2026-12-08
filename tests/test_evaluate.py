@@ -39,7 +39,9 @@ from test_codebase_critic import build, compose  # noqa: E402
 
 from heist_env import evaluate as ev  # noqa: E402
 from heist_env.evaluate import EpisodeResult, EvalConfig, Run  # noqa: E402
+from heist_env.env import CATCH_KEYS  # noqa: E402
 from heist_env.metrics import OUTCOMES, PREFIX, flatten_metrics  # noqa: E402
+from heist_env.radio import MESSAGE_COUNT_KEYS  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,6 +55,20 @@ SEVEN_MAPS = [
     "eval_two_alarms_avoidable",
     "eval_two_alarms_unavoidable",
     "baseline",
+]
+
+# The final runs' evaluation (configs/curriculum/README.md): its own file and
+# map list, baseline first.
+FINAL_CONFIG = REPO_ROOT / "configs" / "eval" / "final.yaml"
+FINAL_MAPS = [
+    "baseline",
+    "eval_no_alarms",
+    "eval_one_alarm_avoidable",
+    "eval_one_alarm_avoidable_large",
+    "eval_two_alarms_avoidable",
+    "eval_rand_232090_two_alarms",
+    "eval_rand_511533_no_alarms",
+    "eval_rand_678681_one_alarm",
 ]
 
 # Every env key an ablation changes (CLAUDE.md, "Experiments and metrics"):
@@ -102,6 +118,8 @@ SAMPLE_METRICS = {
     "trip_count": 1,
     "shaping": 0.75,
     "stolen": True,
+    "message_counts": {key: index % 3 for index, key in enumerate(MESSAGE_COUNT_KEYS)},
+    **{key: False for key in CATCH_KEYS},
 }
 
 
@@ -221,13 +239,42 @@ def test_config_file_lists_the_six_evaluation_maps_then_baseline():
     assert config.device == "cpu"
 
 
-def test_config_file_lists_every_map_file():
+def test_config_files_list_every_map_file():
     """
-    Every map file in heist_env/maps/ is in the list, so a new evaluation map
-    added there is not left out of the evaluation.
+    Every map file in heist_env/maps/ is in configs/eval/heist.yaml (the
+    spec's maps) or configs/eval/final.yaml (the final runs' maps), so a new
+    evaluation map added there is not left out of both evaluations.
     """
     files = {path.stem for path in ev.MAPS_DIR.glob("*.txt")}
-    assert set(ev.load_eval_config().maps) == files
+    listed = set(ev.load_eval_config().maps)
+    listed |= set(ev.load_eval_config(FINAL_CONFIG).maps)
+    assert listed == files
+
+
+def test_final_config_file_lists_the_final_maps():
+    """
+    configs/eval/final.yaml loads: it plays baseline and then the 7 maps of
+    the final runs, none with an unavoidable hall alarm, 500 episodes each on
+    the CPU, and every one is a map file.
+    """
+    config = ev.load_eval_config(FINAL_CONFIG)
+    assert config.maps == FINAL_MAPS
+    assert not [name for name in config.maps if "unavoidable" in name]
+    files = {path.stem for path in ev.MAPS_DIR.glob("*.txt")}
+    assert set(config.maps) <= files
+    assert config.episodes == 500
+    assert isinstance(config.base_seed, int) and config.base_seed >= 0
+    assert config.device == "cpu"
+
+
+def test_final_config_file_adds_the_patrol_speed_to_the_ablation_keys():
+    """
+    configs/eval/final.yaml copies the same env keys as configs/eval/heist.yaml
+    plus guard_patrol_move_probability, so a final run is played at the
+    patrol speed it trained with.
+    """
+    keys = ev.load_eval_config(FINAL_CONFIG).ablation_keys
+    assert sorted(keys) == sorted(ABLATION_KEYS + ["guard_patrol_move_probability"])
 
 
 def test_config_file_ablation_keys_cover_every_ablation_switch():

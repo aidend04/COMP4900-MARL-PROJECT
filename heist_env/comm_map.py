@@ -22,7 +22,7 @@ CHANNELS = (
 
 class CommunicatorMap:
     """
-    The communicator's partial map for one episode (requirements 7.1 to 7.4).
+    The communicator's partial map for one episode.
 
     It starts with the layout only: walls, the exit and the painting. Alarms
     and the guard are unknown until a ground agent reports them. A delivered
@@ -61,7 +61,7 @@ class CommunicatorMap:
     ) -> "CommunicatorMap":
         """
         Build the communicator's starting map: walls, exit and painting only, no
-        alarms and no guard (card "Empty Map Generator", requirement 7.1).
+        alarms and no guard.
 
         Parameters:
             grid_map: The episode's map.
@@ -84,8 +84,8 @@ class CommunicatorMap:
 
     def write_alarm(self, position: Optional[tuple[int, int]]) -> None:
         """
-        Mark an alarm from a delivered REPORT_ALARM (card "Write", requirement
-        7.2). A report with no position (nothing was visible) changes nothing.
+        Mark an alarm from a delivered REPORT_ALARM. A report with no position
+        (nothing was visible) changes nothing.
 
         Parameters:
             position: (row, col) of the reported alarm, or None.
@@ -95,9 +95,8 @@ class CommunicatorMap:
 
     def write_guard(self, position: Optional[tuple[int, int]]) -> None:
         """
-        Store the guard's position from a delivered REPORT_GUARD (card "Write",
-        requirement 7.3). A report with no position (the guard was not visible)
-        keeps the previous position.
+        Store the guard's position from a delivered REPORT_GUARD. A report with no
+        position (the guard was not visible) keeps the previous position.
 
         Parameters:
             position: (row, col) of the reported guard, or None.
@@ -111,7 +110,7 @@ class CommunicatorMap:
         hacker_position: Optional[tuple[int, int]],
     ) -> np.ndarray:
         """
-        Turn the map into the communicator's observation channels (card "Read").
+        Turn the map into the communicator's observation channels.
 
         Parameters:
             thief_position: (row, col) of the thief in map coordinates, or None

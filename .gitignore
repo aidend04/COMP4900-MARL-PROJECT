@@ -231,3 +231,6 @@ videos/
 
 # configs/env/ is ours; keep it tracked even though ENV/ above matches it on case-insensitive filesystems
 !configs/env/
+
+# macOS
+.DS_Store

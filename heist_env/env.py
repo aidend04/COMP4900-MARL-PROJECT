@@ -36,10 +36,21 @@ from heist_env.observations import (
 )
 from heist_env.tiles import Tile
 from heist_env.radio import (
+    MESSAGE_COUNT_KEYS,
     Message,
+    message_key,
     resolve_lines,
     report_position,
     instruction_position,
+)
+
+# The catch metrics, in order: who the guard caught and how (see _move_guard).
+CATCH_KEYS = (
+    "thief_caught",
+    "hacker_caught",
+    "hacker_caught_holding",
+    "thief_caught_carrying",
+    "caught_guard_searching",
 )
 
 
@@ -285,7 +296,6 @@ class HeistEnv(gym.Env):
             A GridMap object representing the map for the episode.
         """
         if self.map is None:
-            # Generate a new map
             grid_map = generate_map(
                 seed=int(self.np_random.integers(0, 2**32)),
                 painting_min_distance=self.painting_min_distance,
@@ -305,7 +315,6 @@ class HeistEnv(gym.Env):
                 map_generation_attempts=self.map_generation_attempts,
             )
         elif self.map == "baseline":
-            # Load the baseline map
             grid_map = load_baseline_map(
                 painting_min_distance=self.painting_min_distance,
                 min_map_size=self.min_map_size,
@@ -440,7 +449,6 @@ class HeistEnv(gym.Env):
             (Message.NONE, None),
         )  # thief, hacker
 
-        # Each metric counter is 0.
         alarm_trips = 0
         messages_sent = [0, 0, 0]  # thief, hacker, communicator (agent order)
         messages_dropped = [0, 0, 0]
@@ -456,6 +464,15 @@ class HeistEnv(gym.Env):
             "hold_lengths": hold_lengths,
             "current_hold": current_hold,
             "shaping": 0.0,
+            # How many times each message was sent, dropped or not.
+            "message_counts": {key: 0 for key in MESSAGE_COUNT_KEYS},
+            # Who the guard caught and how (see _move_guard). All False unless
+            # the episode ends in a catch.
+            "thief_caught": False,
+            "hacker_caught": False,
+            "hacker_caught_holding": False,
+            "thief_caught_carrying": False,
+            "caught_guard_searching": False,
         }
 
         # Reward shaping: BFS steps from every cell to the painting and to the
@@ -695,6 +712,12 @@ class HeistEnv(gym.Env):
             self.metrics["messages_sent"][agent] += line_result.sent[agent]
             self.metrics["messages_dropped"][agent] += line_result.dropped[agent]
 
+            # Count the message by its type too. A dropped message still counts:
+            # the agent chose to send it.
+            key = message_key(agent, actions[agent])
+            if key is not None:
+                self.metrics["message_counts"][key] += 1
+
     def _handle_report(
         self, message: Message, sender: Agent
     ) -> Optional[tuple[int, int]]:
@@ -888,6 +911,8 @@ class HeistEnv(gym.Env):
 
         # Guard hears the alarms and moves
         self.guard.hear(self.alarms.alerts)
+        # Read before the guard moves: reaching its last alarm empties the queue.
+        searching = self.guard.searching
         guard_start = self.guard.position
         cells = self.guard.step(self.np_random, self.grid_map.grid)
 
@@ -899,6 +924,21 @@ class HeistEnv(gym.Env):
             {agent: self._position_on_grid(agent) for agent in GROUND_AGENTS},
             self.guard_sight_radius,
         )
+
+        # Metrics: who was caught, and how. A catch ends the episode, so these
+        # are set at most once.
+        if caught:
+            thief_caught = Agent.THIEF in caught
+            hacker_caught = Agent.HACKER in caught
+            self.metrics["thief_caught"] = thief_caught
+            self.metrics["hacker_caught"] = hacker_caught
+            self.metrics["hacker_caught_holding"] = (
+                hacker_caught and self.alarms.held is not None
+            )
+            self.metrics["thief_caught_carrying"] = (
+                thief_caught and self.thief_carrying_painting
+            )
+            self.metrics["caught_guard_searching"] = searching
 
         return bool(caught)
 
@@ -1220,6 +1260,16 @@ class HeistEnv(gym.Env):
                 shaping: The reward-shaping bonus summed over the episode's
                     steps (not discounted), already included in the rewards.
                 stolen: True if the thief took the painting this episode.
+                message_counts: How many times each message was sent, dropped
+                    or not, by name (MESSAGE_COUNT_KEYS in heist_env/radio.py).
+                thief_caught, hacker_caught: True if the guard saw that agent
+                    on the last step. Both can be True.
+                hacker_caught_holding: True if the hacker was caught while
+                    holding an alarm.
+                thief_caught_carrying: True if the thief was caught with the
+                    painting.
+                caught_guard_searching: True if the guard was searching (going
+                    to an alarm) on the step of the catch, False if patrolling.
         """
         # A hold still open when the episode ends counts too
         hold_lengths = self.metrics["hold_lengths"][:]
@@ -1238,7 +1288,10 @@ class HeistEnv(gym.Env):
             "trip_count": self.metrics["trip_count"],
             "shaping": self.metrics["shaping"],
             "stolen": self.thief_carrying_painting,
+            "message_counts": dict(self.metrics["message_counts"]),
         }
+        for key in CATCH_KEYS:
+            metrics[key] = self.metrics[key]
         return metrics
 
     def render(self) -> Optional[np.ndarray]:

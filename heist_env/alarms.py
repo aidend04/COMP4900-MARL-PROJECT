@@ -329,7 +329,6 @@ class Alarms:
         if self.states[index] != AlarmState.ARMED:
             raise ValueError("Alarm is not ARMED.")
 
-        # Set the alarm to ALERT
         self.states[index] = AlarmState.ALERT
 
         # Add the alarm's position to alerts

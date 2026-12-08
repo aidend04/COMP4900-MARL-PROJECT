@@ -29,6 +29,11 @@ Every map is a grid from 10x10 up to 16 wide by 12 high, with one entrance and o
   - `eval_one_alarm_unavoidable_large`: 1 not avoidable, large zone (16x12, r = 2).
   - `eval_two_alarms_avoidable`: 2 avoidable (16x12, r = 2).
   - `eval_two_alarms_unavoidable`: 2 not avoidable (12x12, r = 1).
+- **Final evaluation maps**: the final runs (see Experiments and metrics) play `configs/eval/final.yaml`: `baseline`, then the 3 avoidable or alarm-free maps above, then 4 more files in `heist_env/maps/`, never used in training. Every hall alarm on them is avoidable. The `eval_rand_*` maps are random maps from `heist_env/map_generator.py`, saved as files; the number in the name is the seed.
+  - `eval_one_alarm_avoidable_large`: 1 avoidable, large zone (16x12, r = 2).
+  - `eval_rand_232090_two_alarms`: 2 avoidable (10x10, r = 1).
+  - `eval_rand_511533_no_alarms`: 0 hall alarms (16x12, r = 2).
+  - `eval_rand_678681_one_alarm`: 1 avoidable (11x10, r = 1).
 - The communicator's observation is padded to 16x12 too, so network input size never changes between maps.
 - **Padding placement**: a smaller map sits in the centre of the frame. When the leftover rows or columns are odd, the extra one goes to the bottom or the right (a 10x10 map gets 1 row above and below, 3 columns each side). `heist_env/frame.py` holds the offset and the padding.
 - Padding reads as wall in the communicator's `wall` channel, as it does in the ground window and for line of sight.
@@ -80,13 +85,13 @@ The guard walks at random until an alarm goes off, then runs to each alarm in tu
 - One guard. It is part of the environment, not a learning agent.
 - **Guard switch** (`guard`, default on): off spawns no guard, so nobody can be caught and alerts go unheard. It is the fallback for finding a bug when a smoke run stops learning (see Experiments and metrics). The observation and true-state shapes stay the same: the `guard` and `guard_last_reported` channels and the alert queue stay all zero, and REPORT_GUARD carries no position.
 - **Spawn**: a random floor cell at least `D_min` = 6 shortest-path steps from the entrance (tunable 4 to 8); `spawn_guard` in `heist_env/guard.py` picks it. A random training map with no such cell is regenerated (the painting cell is not floor, so the painting-distance rule alone does not guarantee one). On the baseline map, see above.
-- **Patrol**: each step the guard picks a random walkable neighbour (the entrance, the painting and alarm cells included), then moves onto it with probability `guard_patrol_move_probability` (0.5) or stays on its cell. A guard that stays still checks its sight. At 1 it moves every step and draws nothing extra from the random number generator. `patrol_step` in `heist_env/guard.py` takes the step. For any probability above 0, it covers every floor cell over a long run. Searching ignores this probability.
+- **Patrol**: each step the guard picks a random walkable neighbour (the entrance, the painting and alarm cells included), then moves onto it with probability `guard_patrol_move_probability` (0.1; the proposal had 0.5) or stays on its cell. A guard that stays still checks its sight. At 1 it moves every step and draws nothing extra from the random number generator. `patrol_step` in `heist_env/guard.py` takes the step. For any probability above 0, it covers every floor cell over a long run. Searching ignores this probability.
 - Hears every alert on the map, at any distance. Cannot hear the radio.
 - **Search**: BFS shortest path to the alarm cell, moving 1, 2, 1, 2 cells on alternating steps. When several shortest paths exist, each step takes the first neighbour in `MOVES` order (up, down, left, right) that keeps the path shortest. The pace carries on across queued alarms and restarts at 1 only after every queued alarm has been reached. A cell left over after reaching a queued alarm carries on toward the next one. `search_path` and `search_step` in `heist_env/guard.py` do this.
 - **Queue**: alarms are visited oldest first. An alarm that alerts while it is still queued keeps its place and is not queued again, so the queue holds each alarm at most once (the true state has one queue slot per alarm); once reached, a new alert queues it again at the back. The guard hears alerts at stage 6, before it moves, so it starts searching on the step an alarm goes off. On reaching an alarm with an empty queue, the guard goes back to patrol from that cell on the next step; an alarm that goes off under it is reached without moving. `Guard` in `heist_env/guard.py` keeps the position, queue and pace.
 - **Sight**: the 3x3 square around the guard (r = 1), cut by walls using the line-of-sight rule. The guard's own cell and the entrance are in sight (the entrance is only safe from alarm zones). `guard_sight` in `heist_env/guard.py` gives the cells.
 - Sight is checked from the guard's cell before it moves (after the agents' moves at stage 3), then after every cell it moves, so twice on a 2-cell step. A guard that does not move still checks from its cell. `caught_agents` in `heist_env/guard.py` does this.
-- Any ground agent in sight is caught, including the hacker. One catch ends the episode as a loss (-1).
+- Any ground agent in sight is caught, including the hacker. One catch ends the episode as a loss (-1.5).
 
 ## Agents and actions
 
@@ -231,7 +236,7 @@ Every step, for every agent:
 - `info["action_mask"]`: that agent's mask over its own action set, padded with False to 12 (see Action rules and masks).
 - `info["state"]`: the true state above, for the critics during training only.
 
-On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count; the episode's reward-shaping total; whether the painting was stolen), which is what the evaluation script reads.
+On the episode's last step, `info` also carries the metrics (outcome; catch; timeout; steps to win; alarm trips; messages sent and dropped per agent; hold lengths; TRIP count; the episode's reward-shaping total; whether the painting was stolen; how many times each message was sent; which agent was caught, whether the hacker was holding or the thief carrying, and whether the guard was searching), which is what the evaluation script reads.
 
 In training runs, the config's `heist_env.metrics:HeistMetrics` wrapper turns that last step's `info["metrics"]` into flat numbers under `heist/` keys (and drops `state` and `action_mask` from it), because the codebase's CSV logger can only average plain numbers. Every key is present in every episode; ratios such as steps to win or drop rate are worked out from the CSV (see `heist_env/metrics.py`). `gym.make("Heist-v0")` on its own is unchanged.
 
@@ -254,16 +259,18 @@ Episode end:
 | Outcome | When | Reward | Ends the episode |
 | --- | --- | --- | --- |
 | Win | The thief has the painting and both ground agents have used EXIT, nobody caught | +1 | Yes |
-| Caught | The guard sees a ground agent | -1 | Yes |
-| Timeout | t reaches `T_max` without a win | -1 | Yes |
+| Caught | The guard sees a ground agent | -1.5 | Yes |
+| Timeout | t reaches `T_max` without a win | -2 | Yes |
 | Early exit | Any ground agent uses EXIT before the painting is stolen. The mask rules out EXIT before the steal, so this only happens when an action is sent that ignores the mask | -2 | Yes, at once |
 | Safe exit | An agent uses EXIT after the steal | 0 | No: the agent leaves the grid and is safe; the episode goes on until both are out |
 
-Per-step rewards, added on top: -c every step (c = 0.001), -0.125 each time the thief sets off an alarm, +0.5 on the step the thief's STEAL takes the painting (once per episode), and the shaping bonus below. **All three agents get the same reward each step.**
+These are the values the final runs trained with (the `full` stage of `configs/curriculum/final.yaml`), which `configs/env/heist.yaml` holds. The proposal had -1 for both a catch and a timeout. A catch costs less than a timeout, so hiding until the time limit is never the safe choice.
+
+Per-step rewards, added on top: -c every step (c = 0.001), -0.125 each time the thief sets off an alarm, `rewards.steal` on the step the thief's STEAL takes the painting (once per episode; 0 in the final runs, +0.5 in the proposal), and the shaping bonus below. **All three agents get the same reward each step.**
 
 ```
 r_t = -c + (-0.125 x alarms the thief set off) + end reward   (the outcomes above)
-      + 0.5 if the thief stole this step                      (rewards.steal)
+      + rewards.steal if the thief stole this step           (0 by default)
       + gamma x Phi(s') - Phi(s)                              (reward shaping)
 ```
 
@@ -320,7 +327,7 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Alarm radius r (`alarm_radius_small`, `alarm_radius_large`, `alarm_radius_max_side`) | 1 (both sides 12 or less), 2 (wider) | Fixed |
 | Guard sight radius (`guard_sight_radius`) | 1 | Fixed |
 | Guard search pace (`guard_search_pace`) | 1, 2, 1, 2 cells per step | Fixed |
-| Chance a patrol step moves rather than stays (`guard_patrol_move_probability`) | 0.5 | 0 (always stays) to 1 (always moves) |
+| Chance a patrol step moves rather than stays (`guard_patrol_move_probability`) | 0.1 (the proposal had 0.5) | 0 (always stays) to 1 (always moves) |
 | Ground observation window (`ground_observation_window`) | 5x5 | Fixed |
 | `T_max` (`t_max_cells_multiplier`, `t_max_leeway_divisor`) | 2N + ceil(N / 4) | Leeway can be tuned |
 | Codebase time limit (`time_limit`) | 432, the largest `T_max` | Fixed |
@@ -328,11 +335,12 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Codebase wrappers (`wrappers`) | `[FlattenObservation, "heist_env.metrics:HeistMetrics"]`: each agent's observation tuple becomes one flat vector, as the training loop needs; the last step's metrics become flat numbers for the CSV log | Fixed |
 | Step cost c (`step_cost`) | 0.001 | c x `T_max` <= 0.5; 0 for the single-exit-reward ablation |
 | Win reward (`rewards.win`) | +1 | — |
-| Caught or timeout (`rewards.caught`, `rewards.timeout`) | -1 | 0 for the single-exit-reward ablation |
+| Caught (`rewards.caught`) | -1.5 (the proposal had -1) | 0 for the single-exit-reward ablation |
+| Timeout (`rewards.timeout`) | -2 (the proposal had -1) | 0 for the single-exit-reward ablation |
 | Early exit (`rewards.early_exit`) | -2 | 0 for the single-exit-reward ablation |
 | Safe exit (`rewards.safe_exit`) | 0 | — |
 | Thief sets off an alarm (`rewards.alarm_triggered`) | -0.125 | 0 for the no-alarm-penalty and single-exit-reward ablations |
-| Thief steals the painting (`rewards.steal`) | +0.5, once per episode | 0 turns it off; 0 for the single-exit-reward ablation |
+| Thief steals the painting (`rewards.steal`) | 0 (the proposal had +0.5, once per episode) | 0 turns it off; 0 for the single-exit-reward ablation |
 | Reward-shaping scale (`shaping_scale`) | 1.0: the whole route's worth, on every map | 0 turns shaping off; 0 for the single-exit-reward ablation |
 | Pass the algorithm's discount to the environment (`pass_gamma`) | on, so reward shaping uses `algorithm.gamma` (change 10.10); there is no separate shaping discount | Fixed |
 | No-communication switch (`no_communication`) | off | on for its ablation |
@@ -341,9 +349,9 @@ The environment values are in `configs/env/heist.yaml`, and each row below names
 | Letters on the agents in rendered frames (`render_letters`) | on | Drawing only |
 | GRU per agent | on for all three | thief and hacker off for the memoryless ablation |
 | Discount gamma (`algorithm.gamma` in `configs/algorithm/heist_ia2c.yaml` and `heist_maa2c.yaml`) | 0.999 (the codebase's default is 0.99) | Also the reward-shaping discount, passed to the environment |
-| Seeds per configuration | 5 | Fixed |
+| Seeds per configuration | 3; 1 for three ablations (see Experiments and metrics) | Fixed |
 | Evaluation episodes per seed per map (`episodes` in `configs/eval/heist.yaml`) | 500 | Fixed |
-| t-value for a 95% CI with 5 seeds | 2.776 | Fixed |
+| t-value for a 90% CI | 2.920 with 3 seeds, 2.132 with 5 | Fixed |
 
 ## Framework
 
@@ -361,7 +369,7 @@ Changes we make inside the codebase:
 | 10.2 | A GRU switch per agent instead of one switch for all actors |
 | 10.3 | Turn off the time-limit wrapper through the env key `time_limit_wrapper` (off for Heist, on by default for other environments); the environment ends at `T_max` |
 | 10.4 | The evaluation script, `heist_env/evaluate.py` (`python -m heist_env.evaluate <run folder> ...`), outside `codebase/`: it plays a run's checkpoint on every map in `configs/eval/heist.yaml` (the 6 evaluation maps, then `baseline`; 500 episodes each, episode i with seed `base_seed` + i) and writes one row per episode to `episodes.csv` and one row of metrics per map to `maps.csv`. Each map's environment is `configs/env/heist.yaml` with only the run's own `ablation_keys` copied from its `config.yaml`, never the last curriculum stage's settings, and without the `HeistMetrics` wrapper, so the hold list is kept |
-| 10.5 | The plot script shows 95% confidence intervals instead of standard deviation |
+| 10.5 | The plot script shows 90% confidence intervals instead of standard deviation |
 | 10.6 | `get_dist` cuts each padded action mask to its agent's own action count before masking the logits |
 | 10.7 | `record_episodes` (A2C and QMIX) saves videos at the environment's `render_fps` instead of the recorder's default 30 |
 | 10.8 | `record_episodes` (A2C and PPO) turns each agent's observation into its own tensor, since the agents' observations differ in length |
@@ -387,7 +395,7 @@ IA2C and MAA2C differ **only** in what the critic sees; everything else (actors,
 
 - Formal model: a partially observable stochastic game with a common reward (Albrecht et al., 2024, §3.4–3.5). Each agent sees part of the state, all three act at the same time, and all get the same reward. Each agent has its own actor and its own critic.
 - All methods are recurrent: every agent runs a GRU over its history of observations and messages.
-- **Backup gate (Nov 21)**: if MAA2C fails to learn, or its mean win rate is below IA2C's with non-overlapping 95% CIs, switch to MAPPO and tune it. If MAPPO also fails, try QMIX. If all fail, the report concludes IA2C is better in this setting.
+- **Backup gate (Nov 21)**: if MAA2C fails to learn, or its mean win rate is below IA2C's with non-overlapping 90% CIs, switch to MAPPO and tune it. If MAPPO also fails, try QMIX. If all fail, the report concludes IA2C is better in this setting.
 - Both algorithms get the same environment steps and the same tuning budget. Nothing is tuned on the evaluation maps.
 - Reproducibility: fixed seeds in config; a README whose commands reproduce a main run and its evaluation from a fresh clone; the book's codebase and every AI use cited.
 
@@ -402,28 +410,33 @@ Key references (details in the design doc's literature review):
 
 ## Experiments and metrics
 
-35 training runs: 10 to compare IA2C with MAA2C, and 25 ablations of MAA2C. Every run is trained once on random maps and then evaluated on all 6 hand-crafted evaluation maps.
+The final-run plan (Nov 24) replaces the proposal's 35 runs. `configs/curriculum/README.md` has the run list and the steps to run it.
 
 | Run set | Configurations | Seeds | Runs |
 | --- | --- | --- | --- |
-| Main | IA2C, MAA2C | 5 each | 10 |
-| Ablations (MAA2C only) | No communication; memoryless ground agents; full-duplex radio; no alarm penalty; single exit reward | 5 each | 25 |
+| Main | MAPPO (the backup gate triggered, so it takes MAA2C's place) | 3, plus 4 and 5 if time allows | 3 to 5 |
+| Comparison | IA2C, MAA2C | 3 each | 6 |
+| Ablations (MAPPO) | No communication; full-duplex radio | 3 each | 6 |
+| Ablations (MAPPO) | Memoryless ground agents; no alarm penalty; single exit reward | 1 each | 3 |
 
-If the backup gate triggers, the backup takes MAA2C's place in both rows.
+- **Curriculum**: every run trains from scratch through the 8 stages of its `configs/curriculum/final*.yaml` file, 150M steps a seed. Each stage starts from the one before it and ends at its gate or its step cap.
+- **Values that differ from the proposal**: the guard's patrol probability is 0.1, not 0.5; a catch costs -1.5 and a timeout -2, not -1 each; the steal pays 0, not +0.5. These are the `full` stage's values and the defaults in `configs/env/heist.yaml`. Earlier curriculum stages set their own (see `configs/curriculum/final.yaml`). No training map is forced to have an unavoidable hall alarm.
+- **The spec's 6 evaluation maps** stay in `heist_env/maps/` and `configs/eval/heist.yaml`, for the tests and for a second result. The final evaluation does not use the 3 with an unavoidable hall alarm.
+- The report states each difference from the proposal (listed in `configs/curriculum/README.md`).
 
-**Smoke runs** are short IA2C runs that come before the 35 runs, in this order, to check that the team can learn at all:
+**Smoke runs** are short IA2C runs that came before the final runs, in this order, to check that the team can learn at all:
 
 1. The baseline map, with the guard (passed Nov 11).
 2. Random maps with no hall alarms (`n_max_hall_alarms: 0`).
 3. The full config.
 
-If a smoke run stops learning, run the baseline map with `guard: false` to find the bug. The 35 runs all use the full config, apart from each ablation's own change, and train from scratch. There is no curriculum: no run starts from a smoke run's checkpoint or from an easier setting.
+If a smoke run stops learning, run the baseline map with `guard: false` to find the bug.
 
-Evaluation: each seed's final checkpoint plays 500 episodes on each of the 6 evaluation maps. The primary result is the win rate, reported as the mean across the 5 seeds with a 95% confidence interval, `mean +/- 2.776 * s / sqrt(5)`, where s is the standard deviation across seeds.
+Evaluation: each seed's last checkpoint plays 500 episodes on each of the 8 maps of `configs/eval/final.yaml` (`baseline`, then 7 maps, none with an unavoidable hall alarm), with the run's own patrol speed and rewards. The primary result is the win rate on the 7 maps, reported as the mean across the seeds with a 90% confidence interval, `mean +/- t * s / sqrt(n)`, where s is the standard deviation across the n seeds and t is 2.920 for 3 seeds or 2.132 for 5. A one-seed ablation has no interval.
 
 Secondary metrics, read from each episode's last `info`: catch rate, timeout rate, steal rate, steps to win, alarm trips, messages per agent, drop rate, hold lengths, TRIP count, and the unshaped return (return minus the shaping total).
 
-Charts for the report and the defence: learning curves (win rate against environment steps, both algorithms, 95% CI band); win rate per evaluation map; ablation comparison; secondary metrics table; one figure per research question.
+Charts for the report and the defence: learning curves (win rate against environment steps, both algorithms, 90% CI band); win rate per evaluation map; ablation comparison; secondary metrics table; one figure per research question.
 
 ## Research questions
 
@@ -456,7 +469,7 @@ Stub anchor: a mix of B/C (blocked channels) and D (freeze event). F (learning a
 - [ ] Messages to an agent that has exited: can the communicator still send to it, or are those actions masked?
 - [x] Where the environment code and tests live in the repo (decided):
   - `heist_env/`: the environment package. Its `__init__.py` registers `Heist-v0` with gymnasium.
-  - `heist_env/maps/`: the map files (`baseline.txt` and the 6 evaluation maps listed under Evaluation maps), shipped with the package.
+  - `heist_env/maps/`: the map files (`baseline.txt`, the 6 evaluation maps listed under Evaluation maps and the 4 under Final evaluation maps), shipped with the package.
   - `tests/`: pytest tests for `heist_env`.
   - `configs/env/`: our Hydra env configs, added on top of the codebase's with `--config-dir configs`.
   - `pyproject.toml`: makes `heist_env` installable (`pip install -e .`) and excludes `codebase/` from Black.
@@ -494,12 +507,12 @@ Everything else in this file is decided. If a question comes up that this file d
 - Install: `pip install -e ".[dev]"` (our package plus pytest, Black, flake8). The codebase's own install is in the README's Smoke run section.
 - Tests: `python -m pytest` from the repo root (collects `tests/` only).
 - Format and lint: `python -m black --check .` and `python -m flake8`. Both skip `codebase/`.
-- Training: TBD once the environment skeleton exists. Fill in: install command, how to run training, how to run tests.
+- Training, curriculum and evaluation commands: the README. The final runs: `configs/curriculum/README.md` and the queue scripts in the repo root.
 
 ## AI use
 
 - Review every change Claude makes before committing it.
-- Log each meaningful use as a new row in `docs/ai-use.md`, following the format and steps in that file (entry ID, date and contributor, tool, purpose, affected files, Kanban card, PR, human review). The course requires us to cite AI use.
+- Log each meaningful use as a new entry in `docs/ai-use.md` (a heading and a short field list, plus a row in its index), following the format and steps in that file (entry ID, date and contributor, tool, purpose, affected files, Kanban card, PR, human checks written as results). The course requires us to cite AI use.
 - List the entry IDs in the PR description's "AI use" section.
 
 ## Where things live

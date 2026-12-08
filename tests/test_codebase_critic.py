@@ -1,8 +1,7 @@
 """
-Tests for the MAA2C critic input (change 10.1, card "Change the MAA2C critic
-input"): a centralised critic reads its own agent's observation history plus
-the true state from info["state"], not every agent's observation joined. IA2C's
-critics, and every actor, are unchanged.
+Tests for the MAA2C critic input (change 10.1): a centralised critic reads its own
+agent's observation history plus the true state from info["state"], not every
+agent's observation joined. IA2C's critics, and every actor, are unchanged.
 
 The tests need torch, hydra and the codebase (marlbase) installed. They are
 skipped where those are missing, so the rest of the suite runs without them.

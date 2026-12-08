@@ -201,7 +201,6 @@ def spawn_guard(
             f"requirement {guard_spawn_min_distance} steps from entrance."
         )
 
-    # Pick a random spawn cell
     index = rng.integers(0, len(spawn_cells))
     row, col = spawn_cells[index]
 
@@ -252,11 +251,11 @@ def patrol_step(
     Take one patrol step: pick a walkable neighbour uniformly at random, then
     move onto it with probability move_probability, or stay put otherwise.
 
-    move_probability 1 always moves (the old patrol), and 0 always stays. At 1
-    no stay-or-move number is drawn, so rng gives the same walk, and the same
-    later maps, as before this option existed. For any value above 0, every
-    floor cell of a valid map can be reached from the entrance, so over a long
-    run this random walk visits every floor cell.
+    move_probability 1 always moves, and 0 always stays. At 1 no stay-or-move number is
+    drawn, so rng's later draws, the next maps included, are the same as for a guard
+    that always moves. For any value above 0, every floor cell of a valid map can be
+    reached from the entrance, so over a long run this random walk visits every floor
+    cell.
 
     Parameters:
         rng: The environment's random number generator.
@@ -274,13 +273,11 @@ def patrol_step(
             walkable neighbour.
     """
 
-    # Check move_probability is valid
     if not (0 <= move_probability <= 1):
         raise ValueError(
             f"move_probability {move_probability} is outside the range [0, 1]."
         )
 
-    # Get walkable neighbours
     neighbours = walkable_neighbours(grid, position)
     if len(neighbours) == 0:
         raise ValueError(f"Guard at {position} has no walkable neighbour.")
@@ -289,10 +286,8 @@ def patrol_step(
     next_cell = neighbours[rng.integers(0, len(neighbours))]
 
     if move_probability < 1.0 and rng.random() >= move_probability:
-        # Stay put
         return int(position[0]), int(position[1])
 
-    # Move to the picked neighbour
     return int(next_cell[0]), int(next_cell[1])
 
 
@@ -452,11 +447,9 @@ def guard_sight(
         for d_col in range(-guard_sight_radius, guard_sight_radius + 1):
             cell = (row + d_row, col + d_col)
 
-            # Skip off-grid cells
             if not (0 <= cell[0] < grid.shape[0] and 0 <= cell[1] < grid.shape[1]):
                 continue
 
-            # Skip non-walkable cells
             if not is_walkable(grid[cell]):
                 continue
 

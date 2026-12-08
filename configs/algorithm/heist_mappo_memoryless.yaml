@@ -1,0 +1,12 @@
+# @package _global_
+# Memoryless ground agents ablation for MAPPO: the thief and hacker actors have
+# no GRU. The same change as heist_maa2c_memoryless.yaml.
+defaults:
+  - heist_mappo
+  - _self_
+
+algorithm:
+  name: "heist_mappo_memoryless"
+  model:
+    actor:
+      use_rnn: [False, False, True]  # thief, hacker, communicator

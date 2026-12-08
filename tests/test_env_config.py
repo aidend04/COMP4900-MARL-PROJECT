@@ -242,14 +242,15 @@ def test_patrol_move_probability_matches_the_config(config):
     assert 0 <= value <= 1
 
 
-def test_being_caught_costs_1(config):
+def test_being_caught_costs_1_5(config):
     """
-    Test that rewards.caught is -1, the loss a catch ends the episode with.
+    Test that rewards.caught is -1.5, the loss a catch ends the episode with
+    (the final runs' value; the proposal had -1).
 
     Parameters:
         config: The loaded config.
     """
-    assert config["rewards"]["caught"] == -1
+    assert config["rewards"]["caught"] == -1.5
 
 
 def test_generator_runs_with_the_config_values(config):

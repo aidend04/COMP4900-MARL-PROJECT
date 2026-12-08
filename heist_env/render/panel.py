@@ -25,12 +25,12 @@ def draw_panel(
     t_max: int,
 ) -> None:
     """
-    Draw the panel right of the frame: the timer "t / T_max" at the top
-    (card "Display a Timer"), then the legend (card "Map Legend"): a colour
-    square and label for each tile type in TILE_NAMES and each zone state in
-    ZONE_NAMES, then a lettered disc for the thief, the hacker and the guard,
-    then the thief's disc with the carry badge, and last an outlined square
-    for the guard's sight.
+    Draw the panel right of the frame: the timer "t / T_max" at the top, then the
+    legend: a colour square and label for each tile type in TILE_NAMES and each zone
+    state in ZONE_NAMES, then a lettered disc for the thief, the hacker and the guard,
+    then the thief's disc with the carry badge, and last an outlined square for the
+    guard's sight.
+
 
     Parameters:
         draw: A Pillow ImageDraw on the whole image, made in "RGBA" mode so

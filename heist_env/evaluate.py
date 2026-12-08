@@ -122,6 +122,28 @@ METRIC_COLUMNS = (
     "hold_steps",
     "shaping",
     "steal",
+    # How many times each message was sent (MESSAGE_COUNT_KEYS).
+    "thief_report_alarm",
+    "thief_report_guard",
+    "thief_report_done",
+    "hacker_report_alarm",
+    "hacker_report_guard",
+    "hacker_report_done",
+    "comm_go_painting_thief",
+    "comm_go_exit_thief",
+    "comm_wait_thief",
+    "comm_guard_warning_thief",
+    "comm_go_painting_hacker",
+    "comm_go_exit_hacker",
+    "comm_wait_hacker",
+    "comm_guard_warning_hacker",
+    "comm_go_alarm_hacker",
+    # Who the guard caught and how (CATCH_KEYS).
+    "thief_caught",
+    "hacker_caught",
+    "hacker_caught_holding",
+    "thief_caught_carrying",
+    "caught_guard_searching",
 )
 COLUMNS = RUN_COLUMNS + METRIC_COLUMNS + ("hold_lengths",)
 
@@ -264,7 +286,6 @@ def _check_config(config: EvalConfig) -> None:
     Raises:
         ValueError: As load_eval_config describes.
     """
-    # check maps
     if not isinstance(config.maps, list):
         raise ValueError("maps must be a list.")
     if not config.maps:
@@ -292,7 +313,6 @@ def _check_config(config: EvalConfig) -> None:
     ):
         raise ValueError("base_seed must be an integer >= 0.")
 
-    # check ablation_keys
     if not isinstance(config.ablation_keys, list):
         raise ValueError("ablation_keys must be a list.")
     env_config = yaml.safe_load(ENV_CONFIG.read_text(encoding="utf-8"))
@@ -304,7 +324,6 @@ def _check_config(config: EvalConfig) -> None:
         except KeyError:
             raise ValueError(f"Ablation key not found in env config: {key}")
 
-    # check device
     if not isinstance(config.device, str):
         raise ValueError("device must be a string.")
 
@@ -416,7 +435,6 @@ def load_run(folder: Path, step: Optional[int] = None) -> Run:
             f"Run {folder} is not an actor-critic run: "
             f"algorithm._target_ = {config.algorithm._target_}"
         )
-    # Find the checkpoint to evaluate
     checkpoint_path, checkpoint_step = find_checkpoint(folder, step)
 
     # Determine the run name relative to the repo root if possible

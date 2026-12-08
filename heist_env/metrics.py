@@ -1,5 +1,5 @@
 """
-Episode metrics for the codebase's training log (card "Episode metrics").
+Episode metrics for the codebase's training log.
 
 On an episode's last step, HeistEnv puts the episode's metrics in
 info["metrics"] as a dict (see HeistEnv._metrics). The codebase's logger
@@ -24,6 +24,8 @@ counts that average well, and the ratios are worked out from the CSV:
     drop rate (agent)   mean of heist/<agent>_dropped / mean of heist/<agent>_sent
     mean hold length    mean of heist/hold_steps / mean of heist/holds
     unshaped return     mean of agent0/episode_returns - mean of heist/shaping
+    share of catches    mean of heist/hacker_caught_holding (or another catch
+                        key) / mean of heist/caught
 """
 
 from collections.abc import Mapping
@@ -32,6 +34,8 @@ from typing import Any
 import gymnasium as gym
 
 from heist_env.agents import Agent
+from heist_env.env import CATCH_KEYS
+from heist_env.radio import MESSAGE_COUNT_KEYS
 
 # Prefix for every metric key, so the Heist columns sort together in the CSV.
 PREFIX = "heist/"
@@ -64,6 +68,12 @@ def flatten_metrics(metrics: Mapping[str, Any]) -> dict[str, float]:
             shaping is off). Subtract it from the return to get the
             unshaped return.
         steal: 1.0 if the thief took the painting this episode, else 0.0.
+        thief_report_alarm, ..., comm_go_alarm_hacker: how many times each
+            message was sent, dropped or not (MESSAGE_COUNT_KEYS: the sender,
+            then the action's name).
+        thief_caught, hacker_caught, hacker_caught_holding,
+            thief_caught_carrying, caught_guard_searching: 1.0 or 0.0, who the
+            guard caught and how (CATCH_KEYS; see HeistEnv._metrics).
 
     Parameters:
         metrics: info["metrics"] from the episode's last step.
@@ -107,6 +117,17 @@ def flatten_metrics(metrics: Mapping[str, Any]) -> dict[str, float]:
     # Whether the painting was stolen: its mean is the steal rate, the first
     # sign of progress before any win.
     flat[PREFIX + "steal"] = float(metrics["stolen"])
+
+    # How many times each message was sent, one key per message. The mean over
+    # episodes is that message's count per episode.
+    for key in MESSAGE_COUNT_KEYS:
+        flat[PREFIX + key] = float(metrics["message_counts"][key])
+
+    # Who the guard caught and how: 1.0 or 0.0 each, so the mean over episodes
+    # is a rate over all episodes. Divide by the mean of heist/caught for the
+    # share of catches.
+    for key in CATCH_KEYS:
+        flat[PREFIX + key] = float(metrics[key])
 
     return flat
 

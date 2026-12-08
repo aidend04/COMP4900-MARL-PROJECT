@@ -1,0 +1,98 @@
+# A trial curriculum after nine_stage_slow_guard_v1 (configs/curriculum/slow_guard.yaml).
+# Stages 1 to 3 are the same, so this run starts from that run's hold_clean
+# checkpoint:
+#
+#     python -m heist_env.curriculum --algorithm heist_mappo --config configs/curriculum/still_guard_first.yaml --seeds 1 --start-from outputs/curriculum/nine_stage_slow_guard_v1/heist_mappo/seed1/3_hold_clean/checkpoints/model_s15013920.pt --start-stage guard_still
+#     python -m heist_env.curriculum --algorithm heist_mappo --config configs/curriculum/still_guard_first.yaml --dry-run
+#
+# What differs from configs/curriculum/slow_guard.yaml, and why:
+#   - No guard_blind stage (sight radius 0). A catch only on the guard's own
+#     cell taught the team that standing next to the guard is safe. The still
+#     guard with sight 1 comes straight after hold_clean, so the team learns
+#     the size of the guard's sight before the guard moves.
+#   - From guard_slow on, a catch costs more and the steal pays nothing:
+#     rewards.caught -1.5, rewards.steal 0. In the old run's evaluation a catch
+#     after the steal returned +0.17 (the steal reward plus the shaping already
+#     earned), and a catch before the steal beat a timeout. Winning should now
+#     beat timing out whenever the win rate is above about 15%.
+#   - Every guard stage gates on heist/timeout at most 0.15, so a team that
+#     learns to hide until the time limit cannot pass. guard_still ended the
+#     old run at 0.06 timeouts.
+#   - No forced unavoidable alarms: unavoidable_alarm_share is 0, so hall
+#     alarms are placed as before PR #104. A random map can still have one by
+#     chance. The old one_hall_alarm stage, with half its maps unavoidable,
+#     ended at 0 wins and 0.67 timeouts.
+#
+# If guard_still stalls (a team with no guard experience gave up against a
+# guard that can see), a softer start that keeps sight 1 is
+# env.guard_spawn_min_distance: 8 in that stage.
+#
+# Watch guard_still for timeouts: with patrol 0, a guard called to the
+# painting's alarm stays there for the rest of the episode. If that bites, give
+# the stage a small patrol, such as 0.02.
+#
+# Evaluate the last stage with configs/eval/heist_slow_guard.yaml (it keeps the
+# run's patrol speed and rewards), on the avoidable maps only:
+#
+#     python -m heist_env.evaluate outputs/curriculum/eight_stage_still_guard_v1/heist_mappo/seed1/8_full --config configs/eval/heist_slow_guard.yaml --maps eval_no_alarms eval_one_alarm_avoidable eval_two_alarms_avoidable baseline
+name: eight_stage_still_guard_v2
+total_steps: 1.5e+8
+seeds: [1]
+on_cap: continue
+gate_window: 1.0e+6
+gate_min_steps: 1.0e+6
+last_stage_gets_rest: true
+last_stage_min_steps: 1.5e+7
+
+common:
+  env.rewards.alarm_triggered: -0.125
+  env.guard_patrol_move_probability: 0.1
+  algorithm.entropy_coef: 0.001
+
+stages:
+  - name: steal_and_return      # guard off, no hall alarms, no alarm penalty
+    max_steps: 3.0e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.8}
+  - name: hold                  # the alarm penalty comes on
+    max_steps: 1.0e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+      - {metric: heist/alarm_trips, at_most: 0.3}
+  - name: hold_clean            # a larger penalty until the release is clean
+    max_steps: 1.5e+7
+    overrides: {env.guard: false, env.hall_alarm_cap: 0, env.rewards.alarm_triggered: -0.5}
+    gate:
+      - {metric: heist/win, at_least: 0.9}
+      - {metric: heist/alarm_trips, at_most: 0.2}
+  - name: guard_still           # sight radius 1; the guard stands still until an alarm calls it
+    max_steps: 2.5e+7
+    overrides: {env.guard_patrol_move_probability: 0, env.hall_alarm_cap: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.6}
+      - {metric: heist/timeout, at_most: 0.15}
+      - {metric: heist/caught, at_most: 0.20}
+  - name: guard_slow            # patrol 0.1 (from common); a catch now costs more
+    max_steps: 1.5e+7
+    overrides: {env.hall_alarm_cap: 0, env.rewards.caught: -1.5, env.rewards.steal: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.5}
+      - {metric: heist/timeout, at_most: 0.15}
+      - {metric: heist/caught, at_most: 0.25}
+  - name: one_hall_alarm        # hall alarms with the guard present, none forced unavoidable
+    max_steps: 1.5e+7
+    overrides: {env.hall_alarm_cap: 1, env.unavoidable_alarm_share: 0, env.rewards.caught: -1.5, env.rewards.steal: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.5}
+      - {metric: heist/timeout, at_most: 0.15}
+  - name: two_hall_alarms
+    max_steps: 1.5e+7
+    overrides: {env.unavoidable_alarm_share: 0, env.rewards.caught: -1.5, env.rewards.steal: 0}
+    gate:
+      - {metric: heist/win, at_least: 0.5}
+      - {metric: heist/timeout, at_most: 0.15}
+  - name: full                  # the spec's environment, with the patrol at 0.1 and the harsher catch
+    overrides: {env.rewards.caught: -1.5, env.rewards.steal: 0}
+    gate: null

@@ -102,16 +102,54 @@ COMMUNICATOR_MESSAGES = MappingProxyType(
 )
 
 
+# The metric name of each message an agent can send, by its action: the
+# sender, then the action's name in lower case (the communicator's names end
+# with the receiver). The episode metrics count each one (HeistEnv._metrics).
+MESSAGE_KEYS = MappingProxyType(
+    {
+        Agent.THIEF: MappingProxyType(
+            {action: f"thief_{action.name.lower()}" for action in THIEF_MESSAGES}
+        ),
+        Agent.HACKER: MappingProxyType(
+            {action: f"hacker_{action.name.lower()}" for action in HACKER_MESSAGES}
+        ),
+        Agent.COMMUNICATOR: MappingProxyType(
+            {action: f"comm_{action.name.lower()}" for action in COMMUNICATOR_MESSAGES}
+        ),
+    }
+)
+
+# Every message metric name, in a fixed order: the thief's 3 reports, the
+# hacker's 3, then the communicator's 9 instructions.
+MESSAGE_COUNT_KEYS = tuple(
+    key for agent in Agent for key in MESSAGE_KEYS[agent].values()
+)
+
+
+def message_key(agent: Agent, action: int) -> Optional[str]:
+    """
+    Return the metric name of the message an agent's action sends, or None if
+    the action sends none.
+
+    Parameters:
+        agent: The agent that acts.
+        action: That agent's action ID this step.
+
+    Returns:
+        A name from MESSAGE_COUNT_KEYS, or None.
+    """
+    return MESSAGE_KEYS[agent].get(action)
+
+
 @dataclass(frozen=True)
 class LineResult:
     """
-    What the radio delivers in one step (card "Line resolution"): the message
+    What the radio delivers in one step: the message
     type each receiver gets on each line, and who sent or lost a message.
 
     Each receiver gets NONE when nothing arrived on that line, and DROPPED after
     a collision on it. The positions that go with a message are filled in
-    separately (card "Message types and coordinate fill"), so only the message
-    types are here.
+    separately, so only the message types are here.
 
     Requirement 6.5 says a message sent at step t arrives at step t+1, so the
     step function keeps this result until then.
@@ -156,7 +194,7 @@ def _resolve_line(
     full_duplex: bool,
 ) -> tuple[Message, Message, bool]:
     """
-    Resolve one line's transmissions (requirements 6.4 and 6.9).
+    Resolve one line's transmissions.
 
     Parameters:
         ground_tx: The message the ground agent sent this step, or None.
@@ -185,8 +223,7 @@ def resolve_lines(
     full_duplex: bool,
 ) -> LineResult:
     """
-    Resolve this step's transmissions on both lines (step 2 of the step order;
-    requirements 6.1 to 6.6 and 6.9).
+    Resolve this step's transmissions on both lines (step 2 of the step order).
 
     Rules:
         - Each ground agent has its own line to the communicator.
@@ -250,10 +287,9 @@ def resolve_lines(
     )
 
 
-# Coordinate fill (card "Message types and coordinate fill"): the environment
-# fills in the position each message carries (see the Communication protocol
-# table in CLAUDE.md). Every position here is (row, col) in map coordinates;
-# message_slot in heist_env.observations shifts it into the frame.
+# Coordinate fill: the environment fills in the position each message carries (see the
+# Communication protocol table in CLAUDE.md). Every position here is (row, col) in map
+# coordinates; message_slot in heist_env.observations shifts it into the frame.
 #
 # Call these in stage 2, with the positions at the start of the step, for each
 # message that was sent. A message that is dropped carries nothing, so only
