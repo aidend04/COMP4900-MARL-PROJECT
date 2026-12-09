@@ -23,17 +23,19 @@ A communicator with an incomplete map guides a thief and a hacker over a half-du
 
 ## Set up
 
-Python 3.12, from the repo root:
+Windows with Python 3.12.10 and an NVIDIA GPU (the final runs used an RTX 5070):
 
 ```powershell
+git clone https://github.com/aidend04/COMP4900-MARL-PROJECT.git
+cd COMP4900-MARL-PROJECT
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r codebase/requirements.txt
 .\.venv\Scripts\python.exe -m pip install -e codebase
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
 ```
 
-The last line replaces the pinned torch 2.4.0, which fails on Windows with `WinError 126 ... fbgemm.dll`. Training on the GPU needs a CUDA build of torch instead (Aiden's PC has 2.7.1+cu128).
+The last line replaces the pinned torch 2.4.0, which fails on Windows with `WinError 126 ... fbgemm.dll` and has no build for the RTX 50 series. Every Heist algorithm config trains on `cuda`. To run only the tests on a PC without a GPU, install `torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu` instead.
 
 ## Tests and linting
 
@@ -44,6 +46,22 @@ The last line replaces the pinned torch 2.4.0, which fails on Windows with `WinE
 ```
 
 `codebase/` is left out of Black and flake8. `python -m pytest -m "not slow"` skips the slow tests.
+
+## Reproduce a main run
+
+The main result is MAPPO trained with the final curriculum (8 stages, 150M steps). One seed takes about 8.5 hours on an RTX 5070. Train seed 1:
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.curriculum --algorithm heist_mappo --config configs/curriculum/final.yaml --seeds 1
+```
+
+It writes `outputs/curriculum/final/heist_mappo/seed1/`, one folder per stage, and `manifest.json` with every stage's steps and gate result. Then evaluate the last stage, 500 episodes on each of the 8 maps of `configs/eval/final.yaml`:
+
+```powershell
+.\.venv\Scripts\python.exe -m heist_env.evaluate outputs/curriculum/final/heist_mappo/seed1/8_full --config configs/eval/final.yaml --out outputs/eval/final/heist_mappo/seed1/episodes.csv --summary outputs/eval/final/heist_mappo/seed1/maps.csv
+```
+
+`maps.csv` has one row per map; `mean_win` is the win rate. Evaluating the same checkpoint again gives the same rows. Seeds 2 and 3 use `--seeds 2` and `seed2` in the paths. Combining seeds is left to the reader: the per-seed `maps.csv` and `episodes.csv` files hold the raw results.
 
 ## Final runs
 
