@@ -6,6 +6,12 @@ from marlbase.ac.train import record_episodes, state_space_from_info
 
 
 def main(env, ckpt_path, **cfg):
+    """
+    Load an actor-critic checkpoint and record videos of it.
+
+    Heist change 10.1: the critics are built with the true state's size, as in
+    training, so the checkpoint's weights fit.
+    """
     cfg = DictConfig(cfg)
 
     # Heist change 10.1: build the critics with the same true-state size as in

@@ -63,7 +63,16 @@ def _log_progress(infos, step, updates, logger):
 def _collect_trajectories(
     envs, model, max_ep_length, parallel_envs, n_agents, device, use_proper_termination
 ):
-    running = torch.ones(parallel_envs, device=device, dtype=torch.bool)
+    """
+    Play one rollout of up to max_ep_length steps in every parallel
+    environment and return the last step, the Batch and the finished
+    episodes' infos.
+
+    Heist changes: the Batch keeps the true state at every step when the
+    critics read it (10.1); an environment's episode is logged only while it
+    is still running, so each environment logs at most one episode (10.14).
+    """
+    running =torch.ones(parallel_envs, device=device, dtype=torch.bool)
 
     # creates and initialises storage
     obss, info = envs.reset()
@@ -161,7 +170,7 @@ def _collect_trajectories(
             batch_action_masks[t + 1, running] = action_mask[running]
             action_mask = action_mask.swapaxes(0, 1)
 
-        # Heist Change 10.1:
+        # Heist change 10.1:
         # Store the true state at the start of step t + 1 in row [t + 1]
         # for the running environments.
         if batch_state is not None:
@@ -204,6 +213,14 @@ def _collect_trajectories(
 
 
 def record_episodes(env, model, n_timesteps, path, device):
+    """
+    Play the model for n_timesteps steps in one environment and save the
+    frames as a video at path.
+
+    Heist changes: the video plays at the environment's render_fps (10.7);
+    each agent's observation becomes its own tensor, and the per-agent masks
+    are stacked into one, since the agents' sizes differ (10.8).
+    """
     # Heist change 10.7: play the video at the environment's own frame rate
     # (render_fps in its metadata), or at 30 if it does not set one.
     recorder = VideoRecorder(fps=env.unwrapped.metadata.get("render_fps", 30))
@@ -214,7 +231,7 @@ def record_episodes(env, model, n_timesteps, path, device):
             obss, info = env.reset()
             hiddens = model.init_actor_hiddens(1)
             if "action_mask" in info:
-                # Heist change 10.10: the action mask is a list of arrays,
+                # Heist change 10.8: the action mask is a list of arrays,
                 # one per agent, so we need to stack them into a single array
                 # and then convert to a tensor. (Fixes issue #63)
                 mask = np.stack(info["action_mask"], dtype=np.float32)
@@ -234,7 +251,7 @@ def record_episodes(env, model, n_timesteps, path, device):
                 actions, hiddens = model.act(obss, hiddens, action_mask)
                 obss, _, done, truncated, info = env.step([a.item() for a in actions])
                 if "action_mask" in info:
-                    # Heist change 10.10: the action mask is a list of arrays,
+                    # Heist change 10.8: the action mask is a list of arrays,
                     # one per agent, so we need to stack them into a single array
                     # and then convert to a tensor. (Fixes issue #63)
                     mask = np.stack(info["action_mask"], dtype=np.float32)
@@ -338,6 +355,15 @@ def finish_run(model, step, gate):
 
 
 def main(envs, eval_env, logger, time_limit, **cfg):
+    """
+    Train an actor-critic model (IA2C, MAA2C, IPPO, MAPPO) for
+    total_steps environment steps.
+
+    Heist changes: the critics are sized from the true state (10.1); the
+    model can start from a checkpoint, algorithm.load_path (10.15); a gate,
+    algorithm.stop_when, can stop the run early, and every run ends by saving
+    its last model and writing gate.json (10.16).
+    """
     cfg = DictConfig(cfg)
 
     # Heist change 10.1: size the critics from the true state in a reset's

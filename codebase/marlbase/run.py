@@ -13,7 +13,14 @@ OmegaConf.register_new_resolver(
 
 @hydra.main(config_path="configs", config_name="default", version_base="1.3")
 def main(cfg: DictConfig):
-    logger = hydra.utils.instantiate(cfg.logger, cfg=cfg, _recursive_=False)
+    """
+    Build the logger and environments from the Hydra config and run the
+    algorithm's training loop.
+
+    Heist change 10.10: the algorithm's gamma goes to make_env, which passes
+    it to the environment when env.pass_gamma is set.
+    """
+    logger =hydra.utils.instantiate(cfg.logger, cfg=cfg, _recursive_=False)
 
     # Heist change 10.10: the algorithm's discount goes to make_env, which
     # passes it to the environment only when env.pass_gamma is set.

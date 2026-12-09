@@ -24,6 +24,17 @@ def _split_batch(splits):
 
 
 class A2CNetwork(nn.Module):
+    """
+    The actors and critics for IA2C and MAA2C (and, through PPONetwork, IPPO
+    and MAPPO), one per agent, with the A2C update.
+
+    Heist changes: the centralised critic reads its own agent's history plus
+    the true state (10.1); each agent has its own GRU switch (10.2, in
+    utils/models.py); masks are cut to each agent's action count (10.6); the
+    update logs grad_norm and update_norm (10.12), keeps padded steps done
+    (10.11) and refreshes the target critics by update count (10.13).
+    """
+
     def __init__(
         self,
         obs_space,
@@ -34,6 +45,17 @@ class A2CNetwork(nn.Module):
         device,
         state_space=None,
     ):
+        """
+        Build the actors, critics, target critics and optimiser.
+
+        Parameters:
+            obs_space, action_space: One space per agent.
+            cfg: The algorithm config.
+            actor, critic: The model config's actor and critic sections.
+            device: The torch device.
+            state_space: The true state's Box (change 10.1), or None for an
+                environment without one, which keeps the codebase's critic.
+        """
         super(A2CNetwork, self).__init__()
         self.gamma = cfg.gamma
         self.entropy_coef = cfg.entropy_coef
@@ -153,6 +175,13 @@ class A2CNetwork(nn.Module):
         )
 
     def get_dist(self, action_logits, action_mask=None):
+        """
+        Return the agents' action distribution, with masked actions given a
+        logit of -1e8.
+
+        Heist change 10.6: each agent's mask is cut to its own action count,
+        since the environment pads every mask to the longest action set.
+        """
         if action_mask is not None:
             masked_logits = []
             for logits, mask in zip(action_logits, action_mask):
@@ -178,10 +207,20 @@ class A2CNetwork(nn.Module):
         return torch.stack(actions, dim=0), actor_hiddens
 
     def get_value(self, inputs, critic_hiddens, target=False, states=None):
-        # Heist change 10.1: states is the true state at every step, shaped
-        # like one agent's input but with state_dim features: (steps, envs,
-        # state_dim). Only a critic that reads the state uses it; IA2C ignores
-        # it.
+        """
+        Return every agent's value estimate and the critics' new hidden states.
+
+        Heist change 10.1: a critic that reads the state gets its own agent's
+        input joined with the true state, not every agent's input joined. IA2C
+        ignores states.
+
+        Parameters:
+            inputs: One tensor per agent.
+            critic_hiddens: The critics' hidden states, or None.
+            target: Use the target critics.
+            states: The true state at every step, (steps, envs, state_dim), or
+                None. Required when the critic reads the state.
+        """
         if self.critic_reads_state:
             # raise if states is None
             if states is None:
@@ -210,10 +249,15 @@ class A2CNetwork(nn.Module):
         action_mask=None,
         states=None,
     ):
-        # Heist change 10.1: the critics read the agents' own inputs, plus the
-        # true state when one is given. The codebase's `state` argument (passed
-        # to the critic in place of the inputs) was never used, so it becomes
-        # `states`.
+        """
+        Return the values, the actions' log probabilities, the entropy and both
+        sets of hidden states, for the update.
+
+        Heist change 10.1: the critics read the agents' own inputs, plus the
+        true state when one is given. The codebase's `state` argument (passed
+        to the critic in place of the inputs) was never used, so it became
+        `states`.
+        """
         value, critic_hiddens = self.get_value(inputs, critic_hiddens, states=states)
         actor_features, actor_hiddens = self.actor(inputs, actor_hiddens)
         dist = self.get_dist(actor_features, action_mask)
@@ -279,9 +323,15 @@ class A2CNetwork(nn.Module):
             self.soft_update(self.target_update_interval_or_tau)
 
     def update(self, batch, step):
-        # Heist change 10.1: batch.states holds the true state at every step,
-        # (steps + 1, envs, state_dim) like batch.obss, or None when the
-        # environment gives none.
+        """
+        Take one A2C update on a rollout and return its metrics for the log.
+
+        Heist changes: the critics read batch.states, the true state at every
+        step, (steps + 1, envs, state_dim) like batch.obss, or None (10.1);
+        padded steps after an episode's end count as done (10.11); the log
+        gains grad_norm and update_norm (10.12); the target critics refresh by
+        update count (10.13).
+        """
         states = batch.states
 
         with torch.no_grad():
@@ -345,6 +395,11 @@ class A2CNetwork(nn.Module):
 
 
 class PPONetwork(A2CNetwork):
+    """
+    A2CNetwork with the PPO update, for IPPO and MAPPO. It carries every Heist
+    change in A2CNetwork, so MAPPO's critic reads the same input as MAA2C's.
+    """
+
     def __init__(
         self,
         obs_space,
@@ -355,7 +410,10 @@ class PPONetwork(A2CNetwork):
         device,
         state_space=None,
     ):
-        # Heist change 10.1: pass the true state's space on to A2CNetwork.
+        """
+        Build the network as A2CNetwork does, passing on the true state's
+        space (change 10.1), and read the PPO settings.
+        """
         super(PPONetwork, self).__init__(
             obs_space, action_space, cfg, actor, critic, device, state_space
         )
@@ -363,9 +421,14 @@ class PPONetwork(A2CNetwork):
         self.ppo_clip = cfg.ppo_clip
 
     def update(self, batch, step):
-        # Heist change 10.1: the same as A2CNetwork.update, so the MAPPO backup
-        # reads the same critic input as MAA2C. batch.states is None when the
-        # environment gives none.
+        """
+        Take one PPO update (num_epochs epochs) on a rollout and return the
+        metrics averaged over the epochs.
+
+        Heist changes: the same as A2CNetwork.update (10.1, 10.11, 10.12,
+        10.13). The target critics refresh once per update, after the last
+        epoch.
+        """
         states = batch.states
 
         # compute returns
