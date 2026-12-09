@@ -1,3 +1,7 @@
+"""
+The agent order every observation, reward, action and mask list uses.
+"""
+
 from enum import IntEnum
 
 

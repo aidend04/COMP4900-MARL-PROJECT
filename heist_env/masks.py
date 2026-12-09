@@ -1,3 +1,7 @@
+"""
+Each agent's action mask, padded to one length for info["action_mask"].
+"""
+
 from typing import Sequence
 
 import numpy as np

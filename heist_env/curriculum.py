@@ -1,5 +1,5 @@
 """
-The curriculum driver (roadmap step 1.6): train one seed through every stage
+The curriculum driver: train one seed through every stage
 of configs/curriculum/heist.yaml, each stage starting from the last one's
 model.
 

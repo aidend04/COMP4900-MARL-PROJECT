@@ -21,6 +21,27 @@ A communicator with an incomplete map guides a thief and a hacker over a half-du
 | `docs/ai-use.md` | The AI-use log |
 | `outputs/` | Runs, checkpoints and videos. Not in Git |
 
+### Where each part of the model lives
+
+| Part | File |
+| --- | --- |
+| Environment, step order, rewards and reward shaping | `heist_env/env.py` |
+| Maps: file format, rules, BFS | `heist_env/grid_map.py`, `heist_env/maps/` |
+| Random training maps | `heist_env/map_generator.py` |
+| Alarm zones and states | `heist_env/alarms.py` |
+| Line of sight | `heist_env/line_of_sight.py` |
+| Scripted guard | `heist_env/guard.py` |
+| Actions and action rules | `heist_env/actions.py`, `heist_env/masks.py` |
+| Radio and messages | `heist_env/radio.py`, `heist_env/comm_map.py` |
+| Observations and the critics' true state | `heist_env/observations/` |
+| Episode metrics | `heist_env/metrics.py` |
+| Actors and critics (IA2C, MAA2C, IPPO, MAPPO) | `codebase/marlbase/ac/model.py`, `codebase/marlbase/utils/models.py` |
+| Training loop, checkpoints, gate | `codebase/marlbase/ac/train.py`, `codebase/marlbase/utils/gate.py` |
+| Curriculum | `heist_env/curriculum.py`, `configs/curriculum/` |
+| Evaluation | `heist_env/evaluate.py`, `configs/eval/` |
+
+Every change to `codebase/` is marked `Heist change 10.x`, numbered as in the table of changes in `CLAUDE.md`.
+
 ## Set up
 
 Windows with Python 3.12.10 and an NVIDIA GPU (the final runs used an RTX 5070):

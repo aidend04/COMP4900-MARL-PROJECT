@@ -1,3 +1,9 @@
+"""
+HeistEnv, the Heist-v0 environment: reset, the 9-stage step, the reward
+and its shaping, and the observations, masks, true state and metrics each
+step returns.
+"""
+
 from collections.abc import Mapping, Sequence
 from importlib import resources
 from math import ceil

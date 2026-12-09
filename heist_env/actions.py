@@ -1,3 +1,8 @@
+"""
+The three agents' action IDs and the action rules that act on the grid:
+moves, STEAL, EXIT and the hacker's HACK, RELEASE and TRIP.
+"""
+
 from enum import Enum, IntEnum
 from types import MappingProxyType
 from typing import Optional

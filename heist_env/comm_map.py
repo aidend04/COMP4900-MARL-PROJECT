@@ -1,3 +1,9 @@
+"""
+The communicator's map and observation grid: the layout without alarms or
+the guard, plus the alarms it has been told about and the guard's last
+reported position.
+"""
+
 from typing import Optional, Sequence
 
 import numpy as np

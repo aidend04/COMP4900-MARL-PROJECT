@@ -1,3 +1,7 @@
+"""
+The cell types a map grid holds, and which of them can be walked on.
+"""
+
 from enum import IntEnum
 from types import MappingProxyType
 
