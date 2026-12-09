@@ -137,8 +137,10 @@ guard_search_pace: [1, 2]
 # guard stays on its cell (and still checks its sight). 1 always moves, 0
 # always stays. Searching ignores it: a searching guard always moves at the
 # search pace. At 1 the patrol draws exactly what it did before this key.
+# 0.1, the value the final runs trained with (the `full` stage of
+# configs/curriculum/final.yaml); the proposal had 0.5.
 # Tunable: 0 to 1.
-guard_patrol_move_probability: 0.5
+guard_patrol_move_probability: 0.1
 
 # --- Observations --------------------------------------------------------------
 
@@ -163,18 +165,22 @@ t_max_leeway_divisor: 4
 # Tunable, as long as step_cost * T_max stays at or below 0.5.
 step_cost: 0.001
 
-# Every agent gets the same reward each step.
+# Every agent gets the same reward each step. caught, timeout and steal are the
+# values the final runs trained with (the `full` stage of
+# configs/curriculum/final.yaml); the proposal had -1, -1 and +0.5. A catch
+# costs less than a timeout, so hiding until the time limit is never the safe
+# choice, and the steal pays nothing, so a catch after the steal is a loss.
 # Fixed: every reward below.
 rewards:
   win: 1                  # thief has the painting and both ground agents exited
-  caught: -1              # the guard sees a ground agent; episode ends
-  timeout: -1             # t reaches T_max without a win; episode ends
+  caught: -1.5            # the guard sees a ground agent; episode ends
+  timeout: -2             # t reaches T_max without a win; episode ends
   early_exit: -2          # a ground agent uses EXIT before the steal; ends at once
   safe_exit: 0            # an agent uses EXIT after the steal; episode goes on
   alarm_triggered: -0.125  # each alert the thief sets off (added on top)
   # The thief's STEAL takes the painting (once per episode, added on top).
-  # Tunable; 0 turns it off.
-  steal: 0.5
+  # Tunable; 0 turns it off (0 in the final runs' last stages).
+  steal: 0
 
 # Reward shaping toward the goal. Each step adds
 #   gamma * Phi(next state) - Phi(current state)

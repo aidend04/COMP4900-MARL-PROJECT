@@ -42,8 +42,8 @@ PLACED_KWARGS = dict(SHARE_KWARGS, unavoidable_alarm_share=1.0, **{KEY: DISTANCE
 # zone is at least 3 steps from the entrance.
 SEEDS = range(300)
 
-# sha256 of the maps seeds 0 to 199 gave on PR #104's branch with the share at
-# 0.5 and no distance key (map_to_text of each grid, each followed by a blank
+# sha256 of the maps seeds 0 to 199 gave before the distance key existed,
+# with the share at 0.5 (map_to_text of each grid, each followed by a blank
 # line), with no cap and with cap 1. With the key at null, the generator must
 # give the same maps. The share's own tests check the share at null.
 SHARE_HALF_DIGESTS = {

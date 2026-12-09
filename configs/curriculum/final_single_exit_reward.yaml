@@ -78,6 +78,6 @@ stages:
     gate:
       - {metric: heist/win, at_least: 0.5}
       - {metric: heist/timeout, at_most: 0.15}
-  - name: full                  # the spec's environment, with the patrol at 0.1 and only the +1 for a win
+  - name: full                  # configs/env/heist.yaml's maps and guard, with only the +1 for a win
     overrides: {}
     gate: null

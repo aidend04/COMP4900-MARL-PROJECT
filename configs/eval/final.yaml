@@ -1,9 +1,8 @@
 # The final evaluation: every run trained with configs/curriculum/final*.yaml.
 # It is configs/eval/heist.yaml with one more ablation key,
 # guard_patrol_move_probability, so each map is played at the run's own patrol
-# speed (0.1) and not the 0.5 in configs/env/heist.yaml. The rewards block is
-# copied from the run too, so the harsher catch and the no-alarm-penalty
-# ablation's 0 apply. Give it the last stage's folder, and always pass --out
+# speed. The rewards block is copied from the run too, so each ablation's
+# rewards apply (the no-alarm-penalty ablation's 0, for one). Give it the last stage's folder, and always pass --out
 # and --summary, or it overwrites outputs/eval/episodes.csv and maps.csv:
 #
 #     python -m heist_env.evaluate outputs/curriculum/final/heist_mappo/seed1/8_full --config configs/eval/final.yaml --out outputs/eval/final/heist_mappo/seed1/episodes.csv --summary outputs/eval/final/heist_mappo/seed1/maps.csv

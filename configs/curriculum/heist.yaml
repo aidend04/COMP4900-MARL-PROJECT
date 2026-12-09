@@ -28,6 +28,12 @@ last_stage_min_steps: 5.0e+6   # the least the last stage gets with every earlie
 common:                  # applied to every stage; an ablation adds its one line here
   env.rewards.alarm_triggered: -0.125
   algorithm.entropy_coef: 0.01
+  # The values configs/env/heist.yaml had when this curriculum ran (it now
+  # holds the final runs' values), so every stage still runs as it did.
+  env.rewards.caught: -1
+  env.rewards.timeout: -1
+  env.rewards.steal: 0.5
+  env.guard_patrol_move_probability: 0.5
 
 # A gate is a list of stop_when conditions (change 10.16). A metric is a
 # finished episode's key, so heist/win is what the CSV logs as heist/mean_win.

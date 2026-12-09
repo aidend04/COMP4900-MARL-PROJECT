@@ -1,7 +1,6 @@
 """
-Tests for heist_env/benchmark.py and the card's "done when": 1,000
-random-policy episodes run with no crash (card "Environment tests and speed
-check").
+Tests for heist_env/benchmark.py: 1,000 random-policy episodes run with no
+crash.
 
 The 1,000-episode runs take about 40 s together. They are marked slow, so
 `python -m pytest -m "not slow"` skips them; the default run keeps them.

@@ -113,7 +113,6 @@ def bfs_distances(grid: np.ndarray, start: tuple[int, int]) -> np.ndarray:
         2D array of the same shape as grid, with distances
         or -1 for unreachable from start.
     """
-    # Create grid of distances
     distances = np.full(grid.shape, -1, dtype=np.int32)
     distances[start] = 0
 
@@ -366,7 +365,7 @@ def parse_map(
         )
 
     # No two alarm zones may share a cell, the painting's alarm included. This
-    # uses Ethan's zone functions from alarms.py. They are imported here, inside
+    # uses the zone functions from alarms.py. They are imported here, inside
     # the function, not at the top of the file: alarms.py imports this file, so
     # a top-of-file import would go round in a circle. By the time parse_map
     # runs, both files are fully loaded, so importing here is safe.
@@ -387,7 +386,7 @@ def parse_map(
     check_zones_disjoint(zones)
 
     # The guard needs at least one floor cell to spawn on, far enough from the
-    # entrance. This uses Ethan's guard_spawn_cells, imported here for the same
+    # entrance. This uses guard_spawn_cells, imported here for the same
     # reason as the alarms import above: guard.py imports this file.
     from heist_env.guard import guard_spawn_cells
 

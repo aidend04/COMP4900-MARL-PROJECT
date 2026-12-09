@@ -296,7 +296,6 @@ class HeistEnv(gym.Env):
             A GridMap object representing the map for the episode.
         """
         if self.map is None:
-            # Generate a new map
             grid_map = generate_map(
                 seed=int(self.np_random.integers(0, 2**32)),
                 painting_min_distance=self.painting_min_distance,
@@ -316,7 +315,6 @@ class HeistEnv(gym.Env):
                 map_generation_attempts=self.map_generation_attempts,
             )
         elif self.map == "baseline":
-            # Load the baseline map
             grid_map = load_baseline_map(
                 painting_min_distance=self.painting_min_distance,
                 min_map_size=self.min_map_size,
@@ -451,7 +449,6 @@ class HeistEnv(gym.Env):
             (Message.NONE, None),
         )  # thief, hacker
 
-        # Each metric counter is 0.
         alarm_trips = 0
         messages_sent = [0, 0, 0]  # thief, hacker, communicator (agent order)
         messages_dropped = [0, 0, 0]

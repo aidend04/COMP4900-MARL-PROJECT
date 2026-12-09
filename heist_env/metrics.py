@@ -1,5 +1,5 @@
 """
-Episode metrics for the codebase's training log (card "Episode metrics").
+Episode metrics for the codebase's training log.
 
 On an episode's last step, HeistEnv puts the episode's metrics in
 info["metrics"] as a dict (see HeistEnv._metrics). The codebase's logger

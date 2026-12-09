@@ -1,5 +1,5 @@
 """
-Tests for HeistEnv.reset (card "Step function and reset").
+Tests for HeistEnv.reset.
 
 The tests read the episode's state through these attributes, which reset sets:
 grid_map, alarms, guard, comm_map, thief_position, hacker_position, t and T_max.

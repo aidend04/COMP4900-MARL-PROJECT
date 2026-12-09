@@ -30,7 +30,7 @@ Since the restart, Aiden's PC runs MAPPO seeds 4 and 5 first (A08, A09), then MA
 
 ## Before starting (both PCs)
 
-1. `git pull` on `aiden/slow-guard-curriculum`, with nothing uncommitted (`git status` is clean). The queue prints the commit when it starts: both PCs must show the same one.
+1. `git checkout main` and `git pull`, with nothing uncommitted (`git status` is clean). The queue prints the commit when it starts: both PCs must show the same one.
 2. Pause Windows Update until Nov 30 and check the PC does not go to sleep. The queue keeps Windows awake while it runs, but it cannot stop an update's restart.
 3. Close anything else that uses the GPU. Run nothing else on the PC: two training runs at once run out of Windows paging file.
 4. Print the plan and read it: every run should say `not started`, none `CONFIG FILE MISSING`.
@@ -85,6 +85,6 @@ Say these in the report:
 - MAPPO is the main algorithm (the backup gate); IA2C and MAA2C run as proposed, 3 seeds each.
 - 3 seeds for most runs, not 5 (MAPPO gets 5 if A08 and A09 finish). The memoryless, no-alarm-penalty and single-exit-reward ablations have 1 seed, so no confidence interval.
 - Training uses a curriculum, not the full config from scratch.
-- The guard patrols at 0.1, not 0.5; from `guard_slow` on a catch costs -1.5 and the steal pays 0.
-- A timeout costs more than a catch in the guard stages: in `guard_still` a catch is -0.5 and a timeout -1.5, from `guard_slow` on a catch is -1.5 and a timeout -2 (the spec has -1 for both).
+- The guard patrols at 0.1, not 0.5; from `guard_slow` on a catch costs -1.5, a timeout -2 and the steal pays 0. These `full`-stage values are now the defaults in `configs/env/heist.yaml`; stages 1 to 4 set the proposal's catch, timeout and steal (-1, -1, +0.5) themselves.
+- A timeout costs more than a catch in the guard stages: in `guard_still` a catch is -0.5 and a timeout -1.5, from `guard_slow` on a catch is -1.5 and a timeout -2 (the proposal has -1 for both).
 - No training map is forced to have an unavoidable hall alarm, and no evaluation map has one. `configs/eval/final.yaml` plays baseline and 7 maps. The spec's 6 maps are still in `heist_env/maps/` and `configs/eval/heist.yaml` still plays them, so a checkpoint can be played on them as a second result.

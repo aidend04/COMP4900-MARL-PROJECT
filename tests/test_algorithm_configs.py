@@ -1,8 +1,7 @@
 """
-Tests that the IA2C and MAA2C configs match outside the critic (card "Match
-the baseline config", review item 5.2), so the comparison between them is
-fair: the same actors, hyperparameters, environment and training budget, with
-only the critic's input changed.
+Tests that the IA2C and MAA2C configs match outside the critic, so the comparison
+between them is fair: the same actors, hyperparameters, environment and training
+budget, with only the critic's input changed.
 
 Any value tuned later (card 5.4) has to go into both files, or these tests
 fail.
