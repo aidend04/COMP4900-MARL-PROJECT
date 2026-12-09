@@ -20,7 +20,7 @@ def main(cfg: DictConfig):
     Heist change 10.10: the algorithm's gamma goes to make_env, which passes
     it to the environment when env.pass_gamma is set.
     """
-    logger =hydra.utils.instantiate(cfg.logger, cfg=cfg, _recursive_=False)
+    logger = hydra.utils.instantiate(cfg.logger, cfg=cfg, _recursive_=False)
 
     # Heist change 10.10: the algorithm's discount goes to make_env, which
     # passes it to the environment only when env.pass_gamma is set.

@@ -72,7 +72,7 @@ def _collect_trajectories(
     critics read it (10.1); an environment's episode is logged only while it
     is still running, so each environment logs at most one episode (10.14).
     """
-    running =torch.ones(parallel_envs, device=device, dtype=torch.bool)
+    running = torch.ones(parallel_envs, device=device, dtype=torch.bool)
 
     # creates and initialises storage
     obss, info = envs.reset()
