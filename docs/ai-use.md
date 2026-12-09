@@ -1323,8 +1323,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Card [README: install, train, evaluate, reproduce](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f084080712c25d4): Claude checked the README against a fresh clone, switched its torch install to the CUDA build every Heist config trains with, added the clone step, and added a section that trains and evaluates MAPPO seed 1. At Ethan's direction, combining seeds into intervals is left to the reader.
 - **Files:** `README.md`.
-- **Human checks:** Ethan decided the seed-aggregation question; a curriculum `--dry-run` and the evaluation script's `--help` matched the commands; pytest (without the slow tests) passed locally. The PR is not open yet.
-- **PR:** Not opened yet
+- **Human checks:** Ethan decided the seed-aggregation question; a curriculum `--dry-run` and the evaluation script's `--help` matched the commands; pytest (without the slow tests) passed locally. PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
 
 ### AI-105
 
@@ -1335,8 +1335,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Card [Code documentation pass](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f08dc41144799d7): Claude listed every function our codebase changes touch and every `heist_env` module without a docstring, wrote the missing docstrings (each naming its change numbers), fixed two comments labelled 10.10 that belong to 10.8, updated stale docstrings in `evaluate.py` and `curriculum.py`, and added a README table naming the file behind each part of the model.
 - **Files:** Docstrings and comments in `codebase/marlbase/` and `heist_env/`, `README.md`. No code changed.
-- **Human checks:** Ethan had the `codebase/` part committed on its own; both docstring checks came back clean apart from one nested helper; pytest (without the slow tests), Black and flake8 passed locally. The PR is not open yet.
-- **PR:** Not opened yet
+- **Human checks:** Ethan had the `codebase/` part committed on its own; both docstring checks came back clean apart from one nested helper; pytest (without the slow tests), Black and flake8 passed locally. PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
 
 ### AI-106
 
@@ -1347,8 +1347,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Card [Credit contribution statement and AI use log](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f08640fc3b6c35a): Claude checked every PR on GitHub against this log, recorded Aiden's approval of PR #107 on nine entries, linked four entries to their second PR, and added AI-099 to AI-103 for the PRs with Claude co-authored commits and no entry.
 - **Files:** `docs/ai-use.md`.
-- **Human checks:** Every PR's co-author lines, AI-use section and reviews were read with the GitHub CLI; the remaining PRs with no entry used no AI (#1, #3, #4, #70, #71) or were closed without merging (#31, #73, #100, #101, #103). The PR is not open yet.
-- **PR:** Not opened yet
+- **Human checks:** Every PR's co-author lines, AI-use section and reviews were read with the GitHub CLI; the remaining PRs with no entry used no AI (#1, #3, #4, #70, #71) or were closed without merging (#31, #73, #100, #101, #103). PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
 
 ## Keeping the log up to date
 
