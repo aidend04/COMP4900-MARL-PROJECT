@@ -20,6 +20,7 @@ A communicator with an incomplete map guides a thief and a hacker over a half-du
 | `queue_*.ps1` | The scripts that run the final runs on each PC |
 | `docs/ai-use.md` | The AI-use log |
 | `outputs/` | Runs, checkpoints and videos. Not in Git |
+| `results-archive/` | The combined outputs of our runs, plus the docs folder from the results analysis (graphs and summary CSVs), as a split 7-Zip archive. Not in Git: download every part from the [Results archive release](https://github.com/aidend04/COMP4900-MARL-PROJECT/releases/tag/results-archive) and open `results.7z.001` with 7-Zip |
 
 ### Where each part of the model lives
 

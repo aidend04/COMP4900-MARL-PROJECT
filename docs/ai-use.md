@@ -111,6 +111,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 | [AI-104](#ai-104) | 2026-12-09 | Ethan | README reproduces a main run |
 | [AI-105](#ai-105) | 2026-12-09 | Ethan | Code documentation pass |
 | [AI-106](#ai-106) | 2026-12-09 | Ethan | AI-use log completed |
+| [AI-107](#ai-107) | 2026-12-10 | Ethan | Results archive as a GitHub release |
 
 ## Entries
 
@@ -1348,6 +1349,18 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **What Claude did:** Card [Credit contribution statement and AI use log](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f08640fc3b6c35a): Claude checked every PR on GitHub against this log, recorded Aiden's approval of PR #107 on nine entries, linked four entries to their second PR, and added AI-099 to AI-103 for the PRs with Claude co-authored commits and no entry.
 - **Files:** `docs/ai-use.md`.
 - **Human checks:** Every PR's co-author lines, AI-use section and reviews were read with the GitHub CLI; the remaining PRs with no entry used no AI (#1, #3, #4, #70, #71) or were closed without merging (#31, #73, #100, #101, #103). PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
+
+### AI-107
+
+**Results archive as a GitHub release**
+
+- **Date:** 2026-12-10
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
+- **What Claude did:** Card [README: install, train, evaluate, reproduce](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f084080712c25d4): Claude found the push was failing because the untracked 16 GB `results-archive/` (164 split 7-Zip parts of 100 MiB) exceeds GitHub's file and push limits, uploaded the parts to the [Results archive release](https://github.com/aidend04/COMP4900-MARL-PROJECT/releases/tag/results-archive), linked it from the README, and added `results-archive/` to `.gitignore`.
+- **Files:** `README.md`, `.gitignore`.
+- **Human checks:** Ethan chose a GitHub release over Google Drive; all 164 uploaded parts matched the local files by name and size before the release was published. PR #108 is open as a draft, waiting for Aiden's approval.
 - **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
 
 ## Keeping the log up to date

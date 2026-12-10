@@ -224,6 +224,9 @@ outputs/
 multirun/
 evals/
 
+# The results archive is a GitHub release asset, not in Git
+results-archive/
+
 # Training artefacts
 results/
 checkpoints/
