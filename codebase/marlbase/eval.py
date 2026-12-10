@@ -15,6 +15,12 @@ OmegaConf.register_new_resolver(
 
 @hydra.main(config_path="configs", config_name="eval", version_base="1.3")
 def main(cfg: DictConfig):
+    """
+    Rebuild a finished run's environment and play its checkpoint for videos.
+
+    Heist change 10.10: the environment gets the run's own discount, as in
+    run.py.
+    """
     path = Path(__file__).parent / cfg.path
     assert path.exists(), f"Path {path} does not exist."
     assert path.is_dir(), f"Path {path} is not a directory."

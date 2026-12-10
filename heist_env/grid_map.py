@@ -1,3 +1,8 @@
+"""
+GridMap and the map rules: parsing and checking map files, BFS distances,
+reachability, and the baseline map's fixed guard start.
+"""
+
 from collections import deque
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -77,9 +82,11 @@ class GridMap:
 
     # Override == and hash so GridMap is comparable and hashable (np.ndarray is not).
     def _positions(self) -> tuple:
+        """The fields besides the grid that make two maps equal."""
         return (self.entrance, self.painting, self.alarms, self.guard_start)
 
     def __eq__(self, other: object) -> bool:
+        """Equal when the grids and every position match (numpy grids need it)."""
         if not isinstance(other, GridMap):
             return NotImplemented
         return (
@@ -88,6 +95,7 @@ class GridMap:
         )
 
     def __hash__(self) -> int:
+        """Hash the grid's bytes and the positions, to match __eq__."""
         return hash((self.grid.shape, self.grid.tobytes(), self._positions()))
 
     @property
@@ -512,6 +520,7 @@ def _load_baseline_map(
     alarm_radius_max_side: int,
     guard_spawn_min_distance: int,
 ) -> GridMap:
+    """load_baseline_map's cached body: its arguments must be hashable."""
     baseline = resources.files("heist_env.maps").joinpath("baseline.txt")
     text = baseline.read_text(encoding="utf-8-sig")
     grid_map = parse_map(

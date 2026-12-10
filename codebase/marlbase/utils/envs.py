@@ -10,10 +10,15 @@ from marlbase.utils.smaclite_wrapper import SMACliteWrapper
 
 
 def _with_gamma(kwargs, pass_gamma, gamma):
-    # Heist change 10.10: env.pass_gamma hands the algorithm's discount to the
-    # environment as the keyword argument gamma, for an env whose reward
-    # shaping must use the same discount as the algorithm. Off by default, so
-    # other environments are built as before.
+    """
+    Heist change 10.10: return the environment's keyword arguments, with the
+    algorithm's discount added as gamma when env.pass_gamma is set, so an
+    environment's reward shaping uses the same discount as the algorithm. Off
+    by default, so other environments are built as before.
+
+    Raises:
+        ValueError: If pass_gamma is set but gamma is None.
+    """
     if not pass_gamma:
         return kwargs
     if gamma is None:
@@ -39,6 +44,13 @@ def _make_parallel_envs(
     gamma=None,
     **kwargs,
 ):
+    """
+    Build parallel_envs copies of the environment in an async vector env.
+
+    Heist changes: time_limit_wrapper False skips the TimeLimit wrapper (10.3);
+    a "module:Class" entry in wrappers loads a wrapper from outside the
+    codebase (10.9); pass_gamma hands gamma to the environment (10.10).
+    """
     kwargs = _with_gamma(kwargs, pass_gamma, gamma)
 
     def _env_thunk(seed):
@@ -109,6 +121,11 @@ def _make_env(
     gamma=None,
     **kwargs,
 ):
+    """
+    Build one environment with the configured wrappers.
+
+    Heist changes: the same as _make_parallel_envs (10.3, 10.9, 10.10).
+    """
     kwargs = _with_gamma(kwargs, pass_gamma, gamma)
     if "smaclite" in name:
         import smaclite  # noqa
@@ -156,8 +173,13 @@ def _make_env(
 
 
 def make_env(seed, enable_video=False, gamma=None, **env_config):
-    # Heist change 10.10: gamma is the algorithm's discount, from run.py and
-    # eval.py. It only reaches the environment when env.pass_gamma is set.
+    """
+    Build the environment from the env config: a vector env when
+    parallel_envs is set, otherwise one environment.
+
+    Heist change 10.10: gamma is the algorithm's discount, from run.py and
+    eval.py. It only reaches the environment when env.pass_gamma is set.
+    """
     env_config = DictConfig(env_config)
     if "parallel_envs" in env_config and env_config.parallel_envs:
         return _make_parallel_envs(

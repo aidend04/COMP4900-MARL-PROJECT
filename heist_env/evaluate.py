@@ -1,6 +1,7 @@
 """
-The evaluation script (roadmap step 1.7, change 10.4): play one run's
-checkpoint on every map of configs/eval/heist.yaml, and write one row per
+The evaluation script (change 10.4): play one run's checkpoint on every map
+of an evaluation config (configs/eval/heist.yaml by default; the final runs
+use configs/eval/final.yaml), and write one row per
 episode to one CSV (--out) and one row of metrics per map to another
 (--summary).
 
@@ -33,8 +34,8 @@ list as JSON. Any metric can be split by any other.
 Each summary row is one run, checkpoint and map (SUMMARY_COLUMNS, from
 summarize_rows): the mean of every episode column (mean_win is the win rate)
 and the ratios heist_env/metrics.py describes (steps to win, drop rates, mean
-hold length, unshaped return). The 6 evaluation maps give 6 rows per
-checkpoint; the primary result is the mean of mean_win over the 5 seeds.
+hold length, unshaped return). Each map in the config gives one row per
+checkpoint (8 with configs/eval/final.yaml).
 
 Only actor-critic runs (IA2C, MAA2C, IPPO, MAPPO: ac/train.py) can be
 evaluated. QMIX's checkpoints are a different model.

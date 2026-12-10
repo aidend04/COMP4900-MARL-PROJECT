@@ -103,6 +103,15 @@ Every entry's human checks record what was done, not what was planned. Each merg
 | [AI-096](#ai-096) | 2026-12-04 | Ethan | Repo clean-up |
 | [AI-097](#ai-097) | 2026-12-07 | Ethan | Human checks and log layout |
 | [AI-098](#ai-098) | 2026-12-07 | Ethan | Queue setup step points at `main` |
+| [AI-099](#ai-099) | 2026-10-28 | Ethan | Codebase import |
+| [AI-100](#ai-100) | 2026-10-28 | Ethan | Codebase setup and repo layout |
+| [AI-101](#ai-101) | 2026-10-29 | Aiden | Hall-alarm limit in the map loader |
+| [AI-102](#ai-102) | 2026-11-13 | Ethan | Guard switch and smoke-run order in CLAUDE.md |
+| [AI-103](#ai-103) | 2026-11-14 | Ethan | Reward ablations in CLAUDE.md |
+| [AI-104](#ai-104) | 2026-12-09 | Ethan | README reproduces a main run |
+| [AI-105](#ai-105) | 2026-12-09 | Ethan | Code documentation pass |
+| [AI-106](#ai-106) | 2026-12-09 | Ethan | AI-use log completed |
+| [AI-107](#ai-107) | 2026-12-10 | Ethan | Results archive as a GitHub release |
 
 ## Entries
 
@@ -271,8 +280,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Fixed map and reachability check (cards [EA-2.1.2.1: Fixed Map](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf73a5e9aeb9000000015f) and [Reachability check](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88038f08f3950557617f)): Claude wrote the tests for the map loader and `bfs_distances` and a step-by-step plan for the rest of the card. Ethan wrote the loader and the search. Claude then reviewed the code and applied the review fixes, including moving the guard-start pick to the baseline loader.
 - **Files:** `heist_env/grid_map.py`, `tests/test_grid_map.py`, `configs/env/heist.yaml`, `pyproject.toml`.
-- **Human checks:** Ethan reviewed the diff; pytest, Black and flake8 passed locally. Aiden asked for changes on PR #15, then approved it.
-- **PR:** [#15](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/15)
+- **Human checks:** Ethan reviewed the diff; pytest, Black and flake8 passed locally. Aiden asked for changes on PR #15, then approved it. Aiden approved PR #16.
+- **PR:** [#15](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/15), [#16](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/16)
 
 ### AI-015
 
@@ -415,8 +424,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Random Map generator (card [Random Map generator](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf7397e9aeb90000000158)): Claude wrote the `heist_env/map_generator.py` skeleton with TODOs and the tests. Ethan wrote the function bodies. Claude then reviewed the code and applied the review fixes.
 - **Files:** `heist_env/map_generator.py`, `heist_env/alarms.py`, `tests/test_map_generator.py`.
-- **Human checks:** Ethan reviewed the diff; pytest, Black and flake8 passed locally. Aiden approved PR #34.
-- **PR:** [#34](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/34)
+- **Human checks:** Ethan reviewed the diff; pytest, Black and flake8 passed locally. Aiden approved PRs #34 and #36.
+- **PR:** [#34](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/34), [#36](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/36)
 
 ### AI-027
 
@@ -499,8 +508,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (VS Code extension); model: Claude Opus 5.5
 - **What Claude did:** True state (card [Observations](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88048f08dc411447911b), part 4): Claude wrote the skeleton with TODOs and the tests. Aiden wrote the functions and formulated the split. Claude then reviewed them and fixed the grid writes, and reviewed the split and applied the change to make `observations.py` into a package.
 - **Files:** `heist_env/observations/`, `tests/test_observations.py`, `CLAUDE.md`, `pyproject.toml`.
-- **Human checks:** Aiden reviewed the diff; pytest, Black and flake8 passed locally. Ethan asked for changes on PR #41, then approved it.
-- **PR:** [#41](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/41)
+- **Human checks:** Aiden reviewed the diff; pytest, Black and flake8 passed locally. Ethan asked for changes on PR #41, then approved it. Ethan approved PR #43.
+- **PR:** [#41](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/41), [#43](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/43)
 
 ### AI-034
 
@@ -571,8 +580,8 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Step function and reset (card [Step function and reset](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88048f081c311c3a6ab8)): Claude wrote the `step` skeleton with TODOs and the tests. Ethan wrote `__init__`, `reset` and `step`. Claude then reviewed them and fixed the holding flag, the hold lengths and exited agents in the true state.
 - **Files:** `heist_env/env.py`, `tests/`, `pyproject.toml`.
-- **Human checks:** Ethan reviewed the diff; pytest, Black and flake8 passed locally. Aiden asked for changes on PR #50, then approved it.
-- **PR:** [#50](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/50)
+- **Human checks:** Ethan reviewed the diff; pytest, Black and flake8 passed locally. Aiden asked for changes on PR #50, then approved it. Aiden approved PR #49.
+- **PR:** [#50](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/50), [#49](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/49)
 
 ### AI-040
 
@@ -1147,7 +1156,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Fable 5.2
 - **What Claude did:** Final-run schedule: Claude compared Ethan's final-run plan with the proposal, CLAUDE.md and the TA's feedback and proposed a schedule. On Aiden's request it then wrote the queue scripts (`queue_common.ps1`, `queue_ethan.ps1`, `queue_aiden.ps1`, written entirely by Claude), the single-exit-reward curriculum, fixes for 38 failing tests and the README's run instructions.
 - **Files:** `queue_common.ps1`, `queue_ethan.ps1`, `queue_aiden.ps1`, `configs/curriculum/`, `tests/test_evaluate.py`, three restored evaluation maps, `CLAUDE.md`, `README.md`, `.flake8`.
-- **Human checks:** Pytest, Black and flake8 passed locally, and the queue was tested against a stand-in for Python. The final runs used these scripts. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Pytest, Black and flake8 passed locally, and the queue was tested against a stand-in for Python. The final runs used these scripts. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-090
@@ -1159,7 +1168,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Fable 5.2
 - **What Claude did:** Metrics for the presentation: at Aiden's request Claude proposed and built counts per message type and five details on who was caught and why, in training and evaluation.
 - **Files:** `heist_env/radio.py`, `heist_env/env.py`, `heist_env/metrics.py`, `heist_env/evaluate.py`, `tests/`, `CLAUDE.md`. The environment's behaviour is unchanged.
-- **Human checks:** Pytest, Black and flake8 passed locally. The final runs logged these metrics. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Pytest, Black and flake8 passed locally. The final runs logged these metrics. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-091
@@ -1171,7 +1180,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Diagnosed why MAPPO seeds 2 and 3 of the first final run ended at 0% wins: from the logs, a replay video and policy probes, the team had learned to hold the painting's alarm until the time limit. On Ethan's request Claude ran two `guard_still` tests with changed catch and timeout costs and, on his approval, applied the better one to the final configs.
 - **Files:** `configs/curriculum/final.yaml`, `final_no_communication.yaml`, `final_full_duplex.yaml`, `final_no_alarm_penalty.yaml` (a timeout costs more than a catch in the guard stages), `configs/curriculum/README.md`.
-- **Human checks:** Ethan watched the replay and chose each test; a dry run of each config and the curriculum, config and evaluation tests passed locally. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Ethan watched the replay and chose each test; a dry run of each config and the curriculum, config and evaluation tests passed locally. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-092
@@ -1183,7 +1192,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Fable 5.2
 - **What Claude did:** Queue order for the restart. On Aiden's request Claude moved MAPPO seeds 4 and 5 (A08, A09) to the front of Aiden's queue and moved the first start's outputs into `outputs/_archive/` (not in Git).
 - **Files:** `queue_aiden.ps1`, `configs/curriculum/README.md`.
-- **Human checks:** Aiden reviewed the order; `queue_aiden.ps1 -List` printed the new plan; no tests were run. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Aiden reviewed the order; `queue_aiden.ps1 -List` printed the new plan; no tests were run. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-093
@@ -1195,7 +1204,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** IPPO runs: on Ethan's request Claude added IPPO seeds 1 to 5 with `final.yaml` to both queues, and watched Ethan's queue hourly (read only).
 - **Files:** `queue_ethan.ps1`, `queue_aiden.ps1`, `configs/curriculum/README.md`.
-- **Human checks:** Ethan asked for the runs; both queues' `-List`, a `--dry-run` and the config tests passed locally. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Ethan asked for the runs; both queues' `-List`, a `--dry-run` and the config tests passed locally. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-095
@@ -1207,7 +1216,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (VS Code extension); model: Claude Opus 5.5
 - **What Claude did:** Config defaults follow the trained `full` stage: on Ethan's request Claude set `configs/env/heist.yaml` to the final runs' last-stage values, pinned the proposal's values in the earlier curriculum stages so no stage changes, and updated the tests, CLAUDE.md, the curriculum README and config comments.
 - **Files:** `configs/env/heist.yaml`, `configs/curriculum/`, `configs/eval/final.yaml` (comment), `CLAUDE.md`, `tests/`.
-- **Human checks:** Ethan reviewed the diff; every curriculum stage resolves to the same env before and after; pytest passed apart from one test that also fails without this change, and Black and flake8 passed. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Ethan reviewed the diff; every curriculum stage resolves to the same env before and after; pytest passed apart from one test that also fails without this change, and Black and flake8 passed. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-096
@@ -1219,7 +1228,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Repo clean-up: on Ethan's request Claude rebuilt `ethan/clean-up` without the run-analysis commits (they stay on `ethan/analyze-output`), rewrote the AI-use rows to one short standard (filling in PR links from GitHub, naming Copilot as AI-055's reviewer and marking the queue scripts as written entirely by Claude), and cut comments that repeat the code, Kanban card and requirement numbers, history notes and people's names from `heist_env/` and `tests/`.
 - **Files:** `docs/ai-use.md`, `CLAUDE.md`, comments and docstrings in `heist_env/` and `tests/` (no code changed).
-- **Human checks:** Ethan chose each cut and reviewed the diff; pytest, Black and flake8 passed locally. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Ethan chose each cut and reviewed the diff; pytest, Black and flake8 passed locally. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-097
@@ -1231,7 +1240,7 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** Card [Finish the AI log human checks and fix the table layout](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6af294448f080cb36fbab090), from the TA's feedback: Claude turned the log's table into one heading per entry with an index, and rewrote every entry's human checks as results. It read each PR's reviews with the GitHub CLI to record who approved it and whether they asked for changes first, and wrote the proposal-stage checks (AI-002 to AI-008) from what the final proposal and the requirements doc settled.
 - **Files:** `docs/ai-use.md`, `CLAUDE.md` (AI-use line).
-- **Human checks:** Ethan chose the layout and reviewed the diff; every PR named in the log was checked against GitHub. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Ethan chose the layout and reviewed the diff; every PR named in the log was checked against GitHub. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
 
 ### AI-098
@@ -1243,8 +1252,116 @@ Every entry's human checks record what was done, not what was planned. Each merg
 - **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
 - **What Claude did:** From a review comment on PR #107: the first "Before starting" step told users to pull `aiden/slow-guard-curriculum`, a pre-merge branch a fresh clone won't have. Claude changed it to check out and pull `main`.
 - **Files:** `configs/curriculum/README.md`.
-- **Human checks:** Ethan passed on the review comment and reviewed the one-line diff; no other file names the old branch. PR #107 is still open, waiting for Aiden's approval.
+- **Human checks:** Ethan passed on the review comment and reviewed the one-line diff; no other file names the old branch. Aiden approved PR #107.
 - **PR:** [#107](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/107)
+
+### AI-099
+
+**Codebase import**
+
+- **Date:** 2026-10-28
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (client not shown); model: Claude Opus 5.5
+- **What Claude did:** Card 1.7, PR 1 of 2: Claude added the MARL book's codebase unchanged from upstream commit 23a5ed2, re-ran its smoke run, ignored its run outputs, excluded `codebase/` from Black and flake8, and documented it in CLAUDE.md. The PR's AI-use section described this but no entry was made; this one was added on 2026-12-09 from the PR and its co-author lines.
+- **Files:** `codebase/`, `.gitignore`, `.flake8`, `CLAUDE.md`.
+- **Human checks:** Ethan ran the smoke run himself first; Copilot left review comments. Aiden approved PR #10.
+- **PR:** [#10](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/10)
+
+### AI-100
+
+**Codebase setup and repo layout**
+
+- **Date:** 2026-10-28
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (client not shown); model: Claude Opus 5.5
+- **What Claude did:** Card 1.7, PR 2 of 2: Claude removed `hydra-ax-sweeper` from the codebase's requirements, wrote the README's smoke-run section, and set up the repo layout (`heist_env/`, `tests/`, `configs/env/`, `pyproject.toml`). The PR's AI-use section said None; this entry was added on 2026-12-09 from the commits' co-author lines.
+- **Files:** `codebase/requirements.txt`, `README.md`, `CLAUDE.md`, `pyproject.toml`, `heist_env/__init__.py`.
+- **Human checks:** Copilot left review comments. Aiden approved PR #11.
+- **PR:** [#11](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/11)
+
+### AI-101
+
+**Hall-alarm limit in the map loader**
+
+- **Date:** 2026-10-29
+- **Contributor:** Aiden D'Souza
+- **Tool:** Anthropic, Claude Code (client not shown); model: Claude Opus 5.5
+- **What Claude did:** Claude co-authored the change that makes the map loader reject a map with more than `N_max` hall alarms, and its test. The PR's AI-use section said None apart from the card's writing; this entry was added on 2026-12-09 from the commit's co-author line.
+- **Files:** `heist_env/grid_map.py`, `tests/test_grid_map.py`.
+- **Human checks:** Ethan approved PR #19.
+- **PR:** [#19](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/19)
+
+### AI-102
+
+**Guard switch and smoke-run order in CLAUDE.md**
+
+- **Date:** 2026-11-13
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (client not shown); model: Claude Opus 5.5
+- **What Claude did:** Claude wrote the CLAUDE.md text for the guard on/off switch, the order of the IA2C smoke runs, and the guard-off fallback on the baseline map. The PR called it a decision record and logged no entry; this one was added on 2026-12-09 from the commits' co-author lines.
+- **Files:** `CLAUDE.md`.
+- **Human checks:** Copilot left review comments. Aiden approved PR #74.
+- **PR:** [#74](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/74)
+
+### AI-103
+
+**Reward ablations in CLAUDE.md**
+
+- **Date:** 2026-11-14
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (client not shown); model: Claude Opus 5.5
+- **What Claude did:** Claude wrote the CLAUDE.md text for the no-alarm-penalty and single-exit-reward ablations. The PR called it a decision record and logged no entry; this one was added on 2026-12-09 from the commit's co-author line.
+- **Files:** `CLAUDE.md`.
+- **Human checks:** Copilot left review comments. Aiden approved PR #75.
+- **PR:** [#75](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/75)
+
+### AI-104
+
+**README reproduces a main run**
+
+- **Date:** 2026-12-09
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
+- **What Claude did:** Card [README: install, train, evaluate, reproduce](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f084080712c25d4): Claude checked the README against a fresh clone, switched its torch install to the CUDA build every Heist config trains with, added the clone step, and added a section that trains and evaluates MAPPO seed 1. At Ethan's direction, combining seeds into intervals is left to the reader.
+- **Files:** `README.md`.
+- **Human checks:** Ethan decided the seed-aggregation question; a curriculum `--dry-run` and the evaluation script's `--help` matched the commands; pytest (without the slow tests) passed locally. PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
+
+### AI-105
+
+**Code documentation pass**
+
+- **Date:** 2026-12-09
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
+- **What Claude did:** Card [Code documentation pass](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f08dc41144799d7): Claude listed every function our codebase changes touch and every `heist_env` module without a docstring, wrote the missing docstrings (each naming its change numbers), fixed two comments labelled 10.10 that belong to 10.8, updated stale docstrings in `evaluate.py` and `curriculum.py`, and added a README table naming the file behind each part of the model.
+- **Files:** Docstrings and comments in `codebase/marlbase/` and `heist_env/`, `README.md`. No code changed.
+- **Human checks:** Ethan had the `codebase/` part committed on its own; both docstring checks came back clean apart from one nested helper; pytest (without the slow tests), Black and flake8 passed locally. PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
+
+### AI-106
+
+**AI-use log completed**
+
+- **Date:** 2026-12-09
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
+- **What Claude did:** Card [Credit contribution statement and AI use log](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f08640fc3b6c35a): Claude checked every PR on GitHub against this log, recorded Aiden's approval of PR #107 on nine entries, linked four entries to their second PR, and added AI-099 to AI-103 for the PRs with Claude co-authored commits and no entry.
+- **Files:** `docs/ai-use.md`.
+- **Human checks:** Every PR's co-author lines, AI-use section and reviews were read with the GitHub CLI; the remaining PRs with no entry used no AI (#1, #3, #4, #70, #71) or were closed without merging (#31, #73, #100, #101, #103). PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
+
+### AI-107
+
+**Results archive as a GitHub release**
+
+- **Date:** 2026-12-10
+- **Contributor:** Ethan Abraham
+- **Tool:** Anthropic, Claude Code (desktop app); model: Claude Opus 5.5
+- **What Claude did:** Card [README: install, train, evaluate, reproduce](https://ticktick.com/webapp/#p/6ac65cb7e9aeb90001000072/tasks/6adf88468f084080712c25d4): Claude found the push was failing because the untracked 16 GB `results-archive/` (164 split 7-Zip parts of 100 MiB) exceeds GitHub's file and push limits, uploaded the parts to the [Results archive release](https://github.com/aidend04/COMP4900-MARL-PROJECT/releases/tag/results-archive), linked it from the README, and added `results-archive/` to `.gitignore`. At Ethan's request it then re-cut the same archive into 9 parts of 1,900 MiB (under the 2 GiB release limit) and replaced the 164 release files with them.
+- **Files:** `README.md`, `.gitignore`.
+- **Human checks:** Ethan chose a GitHub release over Google Drive; all 164 uploaded parts matched the local files by name and size before the release was published. The 9 new parts had the same SHA-256 as the 164 old ones joined, 7-Zip tested them, and the release files matched them by name and size. PR #108 is open as a draft, waiting for Aiden's approval.
+- **PR:** [#108](https://github.com/aidend04/COMP4900-MARL-PROJECT/pull/108)
 
 ## Keeping the log up to date
 

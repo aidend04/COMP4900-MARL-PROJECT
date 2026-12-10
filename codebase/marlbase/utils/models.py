@@ -131,6 +131,8 @@ def make_network(
 
 
 class MultiAgentIndependentNetwork(nn.Module):
+    """One network per agent, with no parameters shared."""
+
     def __init__(
         self,
         input_sizes,
@@ -139,6 +141,13 @@ class MultiAgentIndependentNetwork(nn.Module):
         use_rnn=False,
         use_orthogonal_init=True,
     ):
+        """
+        Build one network per agent.
+
+        Heist change 10.2: use_rnn is one bool for every agent, or a list with
+        one bool per agent, so the memoryless ablation can drop the thief's
+        and hacker's GRUs and keep the communicator's.
+        """
         super().__init__()
         assert len(input_sizes) == len(
             output_sizes
@@ -190,6 +199,8 @@ class MultiAgentIndependentNetwork(nn.Module):
 
 
 class MultiAgentSharedNetwork(nn.Module):
+    """Networks shared between groups of agents, chosen by sharing_indices."""
+
     def __init__(
         self,
         input_sizes,
@@ -199,6 +210,12 @@ class MultiAgentSharedNetwork(nn.Module):
         use_rnn=False,
         use_orthogonal_init=True,
     ):
+        """
+        Build one network per sharing group.
+
+        Heist change 10.2: use_rnn is one bool or one bool per agent. Agents
+        that share a network must have the same flag.
+        """
         super().__init__()
         assert len(input_sizes) == len(
             output_sizes
@@ -280,6 +297,13 @@ class MultiAgentSharedNetwork(nn.Module):
         inputs: Union[List[torch.Tensor], torch.Tensor],
         hiddens: Optional[List[torch.Tensor]] = None,
     ):
+        """
+        Run each group's network on its agents' inputs and return one output
+        and one hidden state per agent.
+
+        Heist change 10.2: a group without a GRU gets None as its hidden
+        state, even when another group has one.
+        """
         assert all(
             x.dim() == 3 for x in inputs
         ), "Expect each agent input to be 3D tensor (seq_len, batch, input_size)"

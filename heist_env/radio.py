@@ -1,3 +1,8 @@
+"""
+The half-duplex radio: message IDs, which action sends which message,
+dropped messages on a shared line, and the positions a message carries.
+"""
+
 from dataclasses import dataclass
 from enum import IntEnum
 from types import MappingProxyType
